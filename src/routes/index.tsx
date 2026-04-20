@@ -5,13 +5,13 @@ export const Route = createFileRoute("/")({
   component: Index,
   head: () => ({
     meta: [
-      { title: "Lovable Chat — AI assistant with multi-model support" },
+      { title: "Bhavya AI — Chat with multiple AI models" },
       {
         name: "description",
         content:
-          "ChatGPT-style AI chat with streaming, markdown, code highlighting, and multiple free models including Gemini, GPT-5, Llama, and Mixtral.",
+          "Bhavya AI: a modern AI chat with streaming, markdown, code highlighting, and multiple models including Gemini, GPT-5, Llama, and Mixtral.",
       },
-      { property: "og:title", content: "Lovable Chat" },
+      { property: "og:title", content: "Bhavya AI" },
       {
         property: "og:description",
         content:

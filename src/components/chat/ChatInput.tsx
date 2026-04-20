@@ -49,7 +49,7 @@ export function ChatInput({
           ref={taRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="Message Lovable Chat…"
+          placeholder="Message Bhavya AI…"
           rows={1}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
