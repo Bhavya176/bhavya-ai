@@ -20,6 +20,7 @@ import {
 import { useChatStore } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
+import { AccountButton } from "./AccountButton";
 
 interface SidebarProps {
   onClose?: () => void;
