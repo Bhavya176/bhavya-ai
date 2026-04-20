@@ -1,0 +1,120 @@
+// Server route: /api/health — pings each Lovable AI model once with a 1-token
+// request to verify it's still available. Results cached in-memory for 24h.
+//
+// Returns: { checkedAt: number, models: Record<modelId, { ok: boolean; status?: number; error?: string }> }
+
+import { createFileRoute } from "@tanstack/react-router";
+import { MODELS } from "@/lib/models";
+
+interface HealthEntry {
+  ok: boolean;
+  status?: number;
+  error?: string;
+}
+
+interface HealthCache {
+  checkedAt: number;
+  models: Record<string, HealthEntry>;
+}
+
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h
+let cache: HealthCache | null = null;
+let inflight: Promise<HealthCache> | null = null;
+
+const LOVABLE_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+
+async function pingModel(modelId: string, apiKey: string): Promise<HealthEntry> {
+  try {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(LOVABLE_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: modelId,
+        messages: [{ role: "user", content: "hi" }],
+        max_tokens: 1,
+        stream: false,
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timeout);
+
+    // 429 = rate-limited (model is alive, just throttled). Treat as OK.
+    if (res.ok || res.status === 429) {
+      return { ok: true, status: res.status };
+    }
+    let errText = "";
+    try {
+      errText = (await res.text()).slice(0, 200);
+    } catch {
+      /* ignore */
+    }
+    return { ok: false, status: res.status, error: errText || `HTTP ${res.status}` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "fetch failed",
+    };
+  }
+}
+
+async function runHealthCheck(): Promise<HealthCache> {
+  const apiKey = process.env.LOVABLE_API_KEY || "";
+  const lovableModels = MODELS.filter((m) => m.provider === "lovable");
+
+  const results: Record<string, HealthEntry> = {};
+
+  if (!apiKey) {
+    // No key configured — mark all unknown but ok so we don't hide them.
+    for (const m of lovableModels) {
+      results[m.id] = { ok: true, error: "no server key" };
+    }
+    return { checkedAt: Date.now(), models: results };
+  }
+
+  // Run pings in parallel (small set, low cost)
+  const entries = await Promise.all(
+    lovableModels.map(async (m) => [m.id, await pingModel(m.modelId, apiKey)] as const),
+  );
+  for (const [id, entry] of entries) results[id] = entry;
+
+  return { checkedAt: Date.now(), models: results };
+}
+
+async function getHealth(force = false): Promise<HealthCache> {
+  if (!force && cache && Date.now() - cache.checkedAt < CACHE_TTL_MS) {
+    return cache;
+  }
+  if (inflight) return inflight;
+  inflight = runHealthCheck()
+    .then((res) => {
+      cache = res;
+      return res;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+}
+
+export const Route = createFileRoute("/api/health")({
+  server: {
+    handlers: {
+      GET: async ({ request }) => {
+        const url = new URL(request.url);
+        const force = url.searchParams.get("force") === "1";
+        const data = await getHealth(force);
+        return new Response(JSON.stringify(data), {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "public, max-age=3600",
+          },
+        });
+      },
+    },
+  },
+});
