@@ -37,6 +37,10 @@ export const Route = createRootRoute({
       { property: "og:description", content: "Bhavya AI — chat with multiple AI models" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
+      { name: "twitter:title", content: "Bhavya AI" },
+      { name: "twitter:description", content: "Bhavya AI — chat with multiple AI models" },
+      { property: "og:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c" },
+      { name: "twitter:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c" },
     ],
     links: [
       {
