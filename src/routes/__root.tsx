@@ -1,5 +1,7 @@
 import { Outlet, Link, createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { Toaster } from "sonner";
+import { AuthProvider } from "@/lib/auth";
+import { CloudSyncBridge } from "@/lib/cloudSync";
 
 import appCss from "../styles.css?url";
 
@@ -80,9 +82,10 @@ function RootShell({ children }: { children: React.ReactNode }) {
 
 function RootComponent() {
   return (
-    <>
+    <AuthProvider>
+      <CloudSyncBridge />
       <Outlet />
       <Toaster richColors position="top-center" />
-    </>
+    </AuthProvider>
   );
 }

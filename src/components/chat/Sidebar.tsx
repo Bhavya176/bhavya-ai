@@ -20,6 +20,7 @@ import {
 import { useChatStore } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
+import { AccountButton } from "./AccountButton";
 
 interface SidebarProps {
   onClose?: () => void;
@@ -176,7 +177,7 @@ export function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
-      <div className="border-t border-sidebar-border px-2 py-2">
+      <div className="space-y-1 border-t border-sidebar-border px-2 py-2">
         <Button
           variant="ghost"
           className="h-9 w-full justify-start gap-2 px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent"
@@ -185,9 +186,7 @@ export function Sidebar({ onClose }: SidebarProps) {
           <Settings className="h-4 w-4" />
           Settings & API keys
         </Button>
-        <p className="px-2 pt-2 text-[11px] text-muted-foreground">
-          Chats stored locally in your browser.
-        </p>
+        <AccountButton />
       </div>
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
