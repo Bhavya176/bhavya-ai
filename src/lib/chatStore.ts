@@ -26,6 +26,7 @@ interface ChatState {
   setModel: (conversationId: string, modelId: string) => void;
   setSystemPrompt: (conversationId: string, prompt: string) => void;
   setTemperature: (conversationId: string, temperature: number) => void;
+  setMaxTokens: (conversationId: string, maxTokens: number) => void;
   clearAll: () => void;
 }
 
@@ -171,6 +172,13 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({
           conversations: s.conversations.map((c) =>
             c.id === conversationId ? { ...c, temperature } : c,
+          ),
+        })),
+
+      setMaxTokens: (conversationId, maxTokens) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, maxTokens } : c,
           ),
         })),
 

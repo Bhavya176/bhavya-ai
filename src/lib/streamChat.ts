@@ -7,6 +7,8 @@ export interface StreamChatParams {
   messages: ChatMessage[];
   systemPrompt?: string;
   temperature?: number;
+  maxTokens?: number;
+  apiKey?: string; // user-supplied key (sent as header)
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
 }
@@ -20,24 +22,40 @@ export interface StreamChatResult {
 /**
  * Stream a chat completion from the /api/chat server route.
  * Parses SSE line-by-line and invokes onDelta for each token chunk.
+ *
+ * If apiKey is provided, it is forwarded via x-user-api-key header so the
+ * server can use the user's own key (OpenRouter, Groq, NVIDIA).
  */
 export async function streamChat(
   params: StreamChatParams,
 ): Promise<StreamChatResult> {
-  const { provider, modelId, messages, systemPrompt, temperature, signal, onDelta } =
-    params;
+  const {
+    provider,
+    modelId,
+    messages,
+    systemPrompt,
+    temperature,
+    maxTokens,
+    apiKey,
+    signal,
+    onDelta,
+  } = params;
 
   let resp: Response;
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (apiKey) headers["x-user-api-key"] = apiKey;
+
     resp = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       signal,
       body: JSON.stringify({
         provider,
         modelId,
         systemPrompt,
         temperature,
+        maxTokens,
         messages: messages.map((m) => ({ role: m.role, content: m.content })),
       }),
     });
