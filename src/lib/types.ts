@@ -16,6 +16,7 @@ export interface Conversation {
   modelId: string;
   systemPrompt?: string;
   temperature?: number;
+  maxTokens?: number; // 0 or undefined = no cap
   createdAt: number;
   updatedAt: number;
 }

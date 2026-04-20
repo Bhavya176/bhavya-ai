@@ -1,36 +1,52 @@
-// Server route: /api/chat — proxies to Lovable AI Gateway, OpenRouter, or Groq.
+// Server route: /api/chat — proxies to Lovable AI Gateway, OpenRouter, Groq, or NVIDIA NIM.
 // Streams Server-Sent Events back to the client in OpenAI-compatible format.
+//
+// API key resolution per request:
+//  - lovable: ALWAYS uses the server's LOVABLE_API_KEY (free, no user key needed).
+//  - openrouter / groq / nvidia: prefers the user-supplied key (sent via
+//    `x-user-api-key` header from the browser). Falls back to a server env var
+//    of the same provider if none was provided.
 
 import { createFileRoute } from "@tanstack/react-router";
 
-type Provider = "lovable" | "openrouter" | "groq";
+type Provider = "lovable" | "openrouter" | "groq" | "nvidia";
 
 interface ChatBody {
   provider: Provider;
   modelId: string;
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   temperature?: number;
+  maxTokens?: number;
   systemPrompt?: string;
 }
 
 const PROVIDER_CONFIG: Record<
   Provider,
-  { url: string; envVar: string; label: string }
+  { url: string; envVar: string; label: string; userKeyAllowed: boolean }
 > = {
   lovable: {
     url: "https://ai.gateway.lovable.dev/v1/chat/completions",
     envVar: "LOVABLE_API_KEY",
     label: "Lovable AI",
+    userKeyAllowed: false,
   },
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
     envVar: "OPENROUTER_API_KEY",
     label: "OpenRouter",
+    userKeyAllowed: true,
   },
   groq: {
     url: "https://api.groq.com/openai/v1/chat/completions",
     envVar: "GROQ_API_KEY",
     label: "Groq",
+    userKeyAllowed: true,
+  },
+  nvidia: {
+    url: "https://integrate.api.nvidia.com/v1/chat/completions",
+    envVar: "NVIDIA_API_KEY",
+    label: "NVIDIA NIM",
+    userKeyAllowed: true,
   },
 };
 
@@ -52,7 +68,7 @@ export const Route = createFileRoute("/api/chat")({
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
 
-        const { provider, modelId, messages, temperature, systemPrompt } = body;
+        const { provider, modelId, messages, temperature, maxTokens, systemPrompt } = body;
 
         if (!provider || !PROVIDER_CONFIG[provider]) {
           return jsonResponse({ error: "Unknown provider" }, 400);
@@ -68,11 +84,19 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const cfg = PROVIDER_CONFIG[provider];
-        const apiKey = process.env[cfg.envVar];
+
+        // Resolve API key: user-supplied (header) > server env var
+        const userKey = cfg.userKeyAllowed
+          ? request.headers.get("x-user-api-key")?.trim() || ""
+          : "";
+        const apiKey = userKey || process.env[cfg.envVar] || "";
+
         if (!apiKey) {
           return jsonResponse(
             {
-              error: `${cfg.label} is not configured. Missing ${cfg.envVar}.`,
+              error: cfg.userKeyAllowed
+                ? `${cfg.label} requires an API key. Open Settings and paste your ${cfg.label} key.`
+                : `${cfg.label} is not configured. Missing ${cfg.envVar}.`,
               missingKey: cfg.envVar,
             },
             503,
@@ -97,6 +121,9 @@ export const Route = createFileRoute("/api/chat")({
         if (typeof temperature === "number") {
           upstreamBody.temperature = Math.max(0, Math.min(2, temperature));
         }
+        if (typeof maxTokens === "number" && maxTokens > 0) {
+          upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
+        }
 
         let upstream: Response;
         try {
@@ -108,7 +135,7 @@ export const Route = createFileRoute("/api/chat")({
               ...(provider === "openrouter"
                 ? {
                     "HTTP-Referer": "https://lovable.app",
-                    "X-Title": "Lovable Chat",
+                    "X-Title": "Bhavya AI",
                   }
                 : {}),
             },
@@ -143,14 +170,18 @@ export const Route = createFileRoute("/api/chat")({
           if (upstream.status === 402) {
             return jsonResponse(
               {
-                error: `${cfg.label} credits exhausted. Add funds in your workspace settings.`,
+                error: `${cfg.label} credits exhausted. Add funds in your provider account.`,
               },
               402,
             );
           }
           if (upstream.status === 401) {
             return jsonResponse(
-              { error: `${cfg.label} rejected the API key.` },
+              {
+                error: cfg.userKeyAllowed
+                  ? `${cfg.label} rejected the API key. Check it in Settings.`
+                  : `${cfg.label} rejected the API key.`,
+              },
               401,
             );
           }
