@@ -1,0 +1,164 @@
+import { useState } from "react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Markdown } from "./Markdown";
+import type { ChatMessage } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+interface MessageItemProps {
+  message: ChatMessage;
+  isLast: boolean;
+  isStreaming: boolean;
+  onRegenerate?: () => void;
+  onEditResend?: (newContent: string) => void;
+}
+
+export function MessageItem({
+  message,
+  isLast,
+  isStreaming,
+  onRegenerate,
+  onEditResend,
+}: MessageItemProps) {
+  const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(message.content);
+
+  const isUser = message.role === "user";
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div
+      className={cn(
+        "group w-full animate-message-in",
+        isUser ? "flex justify-end" : "flex gap-4",
+      )}
+    >
+      {!isUser && (
+        <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
+          <Sparkles className="h-4 w-4" />
+        </div>
+      )}
+
+      <div className={cn("flex max-w-full flex-col", isUser ? "items-end" : "flex-1 min-w-0")}>
+        {/* Bubble / content */}
+        {isUser ? (
+          editing ? (
+            <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-3">
+              <Textarea
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                rows={Math.min(10, Math.max(2, draft.split("\n").length))}
+                className="min-h-[60px] resize-none border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setDraft(message.content);
+                    setEditing(false);
+                  }}
+                >
+                  <X className="mr-1 h-3.5 w-3.5" /> Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (draft.trim() && draft.trim() !== message.content.trim()) {
+                      onEditResend?.(draft.trim());
+                    }
+                    setEditing(false);
+                  }}
+                >
+                  Send
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-2.5 text-user-bubble-foreground">
+              <div className="whitespace-pre-wrap break-words text-[0.95rem] leading-relaxed">
+                {message.content}
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="min-w-0 max-w-full">
+            <Markdown content={message.content} streaming={isStreaming && isLast} />
+          </div>
+        )}
+
+        {/* Action bar */}
+        {!editing && (
+          <div
+            className={cn(
+              "mt-1.5 flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
+              isUser ? "justify-end" : "justify-start",
+              isStreaming && isLast ? "invisible" : "",
+            )}
+          >
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-7 w-7"
+              onClick={copy}
+              title="Copy"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+            </Button>
+            {isUser && onEditResend && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={() => {
+                  setDraft(message.content);
+                  setEditing(true);
+                }}
+                title="Edit & resend"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!isUser && isLast && onRegenerate && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={onRegenerate}
+                title="Regenerate"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!isUser && message.modelLabel && (
+              <span className="ml-1 text-[11px] uppercase tracking-wide">
+                {message.modelLabel}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {isUser && (
+        <div className="ml-3 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+          <User className="h-4 w-4" />
+        </div>
+      )}
+    </div>
+  );
+}
