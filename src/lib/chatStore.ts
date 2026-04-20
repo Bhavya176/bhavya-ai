@@ -1,0 +1,186 @@
+import { create } from "zustand";
+import { persist, createJSONStorage } from "zustand/middleware";
+import type { ChatMessage, Conversation } from "./types";
+import { DEFAULT_MODEL_ID } from "./models";
+
+interface ChatState {
+  conversations: Conversation[];
+  activeId: string | null;
+  // actions
+  createConversation: (modelId?: string) => string;
+  deleteConversation: (id: string) => void;
+  renameConversation: (id: string, title: string) => void;
+  setActive: (id: string) => void;
+  addMessage: (conversationId: string, msg: ChatMessage) => void;
+  updateMessage: (
+    conversationId: string,
+    messageId: string,
+    patch: Partial<ChatMessage>,
+  ) => void;
+  appendToMessage: (
+    conversationId: string,
+    messageId: string,
+    chunk: string,
+  ) => void;
+  truncateAfter: (conversationId: string, messageId: string) => void;
+  setModel: (conversationId: string, modelId: string) => void;
+  setSystemPrompt: (conversationId: string, prompt: string) => void;
+  setTemperature: (conversationId: string, temperature: number) => void;
+  clearAll: () => void;
+}
+
+const uid = () =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+function deriveTitle(messages: ChatMessage[]): string {
+  const firstUser = messages.find((m) => m.role === "user");
+  if (!firstUser) return "New chat";
+  const t = firstUser.content.trim().split("\n")[0];
+  return t.length > 48 ? t.slice(0, 48) + "…" : t || "New chat";
+}
+
+export const useChatStore = create<ChatState>()(
+  persist(
+    (set, get) => ({
+      conversations: [],
+      activeId: null,
+
+      createConversation: (modelId) => {
+        const id = uid();
+        const now = Date.now();
+        const conv: Conversation = {
+          id,
+          title: "New chat",
+          messages: [],
+          modelId: modelId ?? DEFAULT_MODEL_ID,
+          createdAt: now,
+          updatedAt: now,
+        };
+        set((s) => ({
+          conversations: [conv, ...s.conversations],
+          activeId: id,
+        }));
+        return id;
+      },
+
+      deleteConversation: (id) => {
+        set((s) => {
+          const remaining = s.conversations.filter((c) => c.id !== id);
+          return {
+            conversations: remaining,
+            activeId:
+              s.activeId === id ? (remaining[0]?.id ?? null) : s.activeId,
+          };
+        });
+      },
+
+      renameConversation: (id, title) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === id ? { ...c, title: title || "Untitled", updatedAt: Date.now() } : c,
+          ),
+        }));
+      },
+
+      setActive: (id) => set({ activeId: id }),
+
+      addMessage: (conversationId, msg) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conversationId) return c;
+            const messages = [...c.messages, msg];
+            return {
+              ...c,
+              messages,
+              title:
+                c.title === "New chat" || !c.title
+                  ? deriveTitle(messages)
+                  : c.title,
+              updatedAt: Date.now(),
+            };
+          }),
+        }));
+      },
+
+      updateMessage: (conversationId, messageId, patch) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id !== conversationId
+              ? c
+              : {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === messageId ? { ...m, ...patch } : m,
+                  ),
+                  updatedAt: Date.now(),
+                },
+          ),
+        }));
+      },
+
+      appendToMessage: (conversationId, messageId, chunk) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id !== conversationId
+              ? c
+              : {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === messageId
+                      ? { ...m, content: m.content + chunk }
+                      : m,
+                  ),
+                  updatedAt: Date.now(),
+                },
+          ),
+        }));
+      },
+
+      truncateAfter: (conversationId, messageId) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conversationId) return c;
+            const idx = c.messages.findIndex((m) => m.id === messageId);
+            if (idx === -1) return c;
+            return {
+              ...c,
+              messages: c.messages.slice(0, idx + 1),
+              updatedAt: Date.now(),
+            };
+          }),
+        }));
+      },
+
+      setModel: (conversationId, modelId) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, modelId } : c,
+          ),
+        })),
+
+      setSystemPrompt: (conversationId, systemPrompt) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, systemPrompt } : c,
+          ),
+        })),
+
+      setTemperature: (conversationId, temperature) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, temperature } : c,
+          ),
+        })),
+
+      clearAll: () => set({ conversations: [], activeId: null }),
+    }),
+    {
+      name: "chatgpt-clone-store-v1",
+      storage: createJSONStorage(() => localStorage),
+    },
+  ),
+);
+
+export const newMessageId = uid;
