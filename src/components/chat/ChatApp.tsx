@@ -244,7 +244,7 @@ export function ChatApp() {
                 <Sparkles className="h-6 w-6" />
               </div>
               <h1 className="text-2xl font-semibold tracking-tight">
-                What can I help with?
+                Welcome to Bhavya AI
               </h1>
               <p className="mt-2 text-sm text-muted-foreground">
                 You're chatting with{" "}
