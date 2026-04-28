@@ -200,6 +200,7 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
     </aside>
   );
 }
