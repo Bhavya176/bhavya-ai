@@ -382,6 +382,9 @@ export function ChatApp() {
                           ? (newContent) => handleEditResend(m, newContent)
                           : undefined
                       }
+                      onBranch={
+                        m.role === "assistant" ? () => handleBranch(m) : undefined
+                      }
                     />
                   ))}
                 </div>
