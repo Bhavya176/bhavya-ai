@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "./Markdown";
+import { Citations } from "./Citations";
+import { useSpeechSynthesis } from "@/lib/voice";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
