@@ -8,6 +8,7 @@ import {
   PanelLeftClose,
   Settings,
   Columns2,
+  BookMarked,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,7 @@ import {
 import { useChatStore } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
+import { PromptsDialog } from "./PromptsDialog";
 import { AccountButton } from "./AccountButton";
 
 interface SidebarProps {
@@ -39,6 +41,7 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(false);
 
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -66,7 +69,7 @@ export function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
-      <div className="px-3 pt-2">
+      <div className="px-3 pt-2 space-y-0.5">
         <Link
           to="/compare"
           className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -75,6 +78,13 @@ export function Sidebar({ onClose }: SidebarProps) {
           <Columns2 className="h-4 w-4" />
           Compare models
         </Link>
+        <button
+          onClick={() => setPromptsOpen(true)}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <BookMarked className="h-4 w-4" />
+          Prompt library
+        </button>
       </div>
 
       <div className="mt-3 flex-1 overflow-y-auto px-2 pb-2">
@@ -190,6 +200,7 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
     </aside>
   );
 }

@@ -52,30 +52,36 @@ export type Database = {
       }
       messages: {
         Row: {
+          citations: Json | null
           content: string
           conversation_id: string
           created_at: string
           id: string
+          images: Json | null
           model_id: string | null
           model_label: string | null
           role: string
           user_id: string
         }
         Insert: {
+          citations?: Json | null
           content?: string
           conversation_id: string
           created_at?: string
           id?: string
+          images?: Json | null
           model_id?: string | null
           model_label?: string | null
           role: string
           user_id: string
         }
         Update: {
+          citations?: Json | null
           content?: string
           conversation_id?: string
           created_at?: string
           id?: string
+          images?: Json | null
           model_id?: string | null
           model_label?: string | null
           role?: string
