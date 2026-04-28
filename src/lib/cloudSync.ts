@@ -141,7 +141,7 @@ async function pushAllLocal(
       })),
     );
     if (msgRows.length > 0) {
-      await supabase.from("messages").upsert(msgRows, { onConflict: "id" });
+      await supabase.from("messages").upsert(msgRows as never, { onConflict: "id" });
     }
   }
 
