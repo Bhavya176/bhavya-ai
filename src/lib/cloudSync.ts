@@ -313,7 +313,7 @@ export function useCloudSync() {
                     created_at: new Date(m.createdAt).toISOString(),
                     images: m.images ?? null,
                     citations: m.citations ?? null,
-                  },
+                  } as never,
                   { onConflict: "id" },
                 )
                 .then(() => {});
