@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "./Markdown";
@@ -14,6 +14,7 @@ interface MessageItemProps {
   isStreaming: boolean;
   onRegenerate?: () => void;
   onEditResend?: (newContent: string) => void;
+  onBranch?: () => void;
 }
 
 export function MessageItem({
@@ -22,6 +23,7 @@ export function MessageItem({
   isStreaming,
   onRegenerate,
   onEditResend,
+  onBranch,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -163,6 +165,17 @@ export function MessageItem({
                 title="Regenerate"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!isUser && onBranch && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={onBranch}
+                title="Branch from here (new chat)"
+              >
+                <GitBranch className="h-3.5 w-3.5" />
               </Button>
             )}
             {!isUser && ttsOk && message.content && (
