@@ -8,7 +8,8 @@ export interface StreamChatParams {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
-  apiKey?: string; // user-supplied key (sent as header)
+  apiKey?: string;
+  searchContext?: string;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
 }
@@ -19,13 +20,6 @@ export interface StreamChatResult {
   status?: number;
 }
 
-/**
- * Stream a chat completion from the /api/chat server route.
- * Parses SSE line-by-line and invokes onDelta for each token chunk.
- *
- * If apiKey is provided, it is forwarded via x-user-api-key header so the
- * server can use the user's own key (OpenRouter, Groq, NVIDIA).
- */
 export async function streamChat(
   params: StreamChatParams,
 ): Promise<StreamChatResult> {
@@ -37,6 +31,7 @@ export async function streamChat(
     temperature,
     maxTokens,
     apiKey,
+    searchContext,
     signal,
     onDelta,
   } = params;
@@ -56,7 +51,12 @@ export async function streamChat(
         systemPrompt,
         temperature,
         maxTokens,
-        messages: messages.map((m) => ({ role: m.role, content: m.content })),
+        searchContext,
+        messages: messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
+        })),
       }),
     });
   } catch (err) {
