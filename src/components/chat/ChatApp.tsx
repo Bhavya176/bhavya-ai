@@ -15,7 +15,8 @@ import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
-import type { ChatMessage } from "@/lib/types";
+import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
+import type { ChatMessage, MessageImage } from "@/lib/types";
 
 export function ChatApp() {
   const {
