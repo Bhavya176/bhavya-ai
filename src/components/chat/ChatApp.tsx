@@ -16,7 +16,7 @@ import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
-import type { ChatMessage, MessageImage } from "@/lib/types";
+import type { ChatMessage, MessageImage, Conversation } from "@/lib/types";
 
 export function ChatApp() {
   const {
@@ -200,6 +200,34 @@ export function ChatApp() {
       .getState()
       .conversations.find((c) => c.id === active.id);
     await runCompletion(active.id, fresh?.messages ?? [...before, edited]);
+  };
+
+  const handleBranch = (msg: ChatMessage) => {
+    if (!active) return;
+    const idx = active.messages.findIndex((m) => m.id === msg.id);
+    if (idx < 0) return;
+    const slice = active.messages.slice(0, idx + 1);
+    const now = Date.now();
+    const newId =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2);
+    const branched: Conversation = {
+      id: newId,
+      title: `${active.title} (branch)`.slice(0, 60),
+      modelId: active.modelId,
+      systemPrompt: active.systemPrompt,
+      temperature: active.temperature,
+      maxTokens: active.maxTokens,
+      createdAt: now,
+      updatedAt: now,
+      messages: slice.map((m) => ({ ...m, id: newMessageId() })),
+    };
+    useChatStore.setState((s) => ({
+      conversations: [branched, ...s.conversations],
+      activeId: newId,
+    }));
+    toast.success("Branched into a new chat");
   };
 
   // Compare-mode dual send: streams the same prompt to two models, displaying
