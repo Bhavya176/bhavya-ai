@@ -15,7 +15,8 @@ import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
-import type { ChatMessage } from "@/lib/types";
+import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
+import type { ChatMessage, MessageImage } from "@/lib/types";
 
 export function ChatApp() {
   const {
@@ -69,6 +70,8 @@ export function ChatApp() {
   const runCompletion = async (
     conversationId: string,
     history: ChatMessage[],
+    searchContext?: string,
+    citations?: ChatMessage["citations"],
   ) => {
     const conv = useChatStore
       .getState()
@@ -84,6 +87,7 @@ export function ChatApp() {
       modelId: m.id,
       modelLabel: m.label,
       createdAt: Date.now(),
+      citations,
     };
     addMessage(conversationId, assistantMsg);
     setStreamingId(assistantId);
@@ -99,6 +103,7 @@ export function ChatApp() {
       temperature: conv.temperature ?? defaultTemperature,
       maxTokens: conv.maxTokens ?? defaultMaxTokens,
       apiKey: apiKeys[m.provider],
+      searchContext,
       signal: ctrl.signal,
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
     });
@@ -121,17 +126,34 @@ export function ChatApp() {
     }
   };
 
-  const handleSend = async (content: string) => {
+  const handleSend = async (
+    content: string,
+    opts: { images?: MessageImage[]; webSearch?: boolean } = {},
+  ) => {
     if (!active) return;
     const userMsg: ChatMessage = {
       id: newMessageId(),
       role: "user",
       content,
+      images: opts.images,
       createdAt: Date.now(),
     };
     addMessage(active.id, userMsg);
     const newHistory = [...active.messages, userMsg];
-    await runCompletion(active.id, newHistory);
+
+    let searchContext: string | undefined;
+    let citations: ChatMessage["citations"] | undefined;
+    if (opts.webSearch && content.trim()) {
+      const r = await webSearch(content, 5);
+      if (r.ok && r.hits.length > 0) {
+        searchContext = formatSearchContext(r.hits);
+        citations = hitsToCitations(r.hits);
+      } else if (!r.ok) {
+        toast.error(r.error);
+      }
+    }
+
+    await runCompletion(active.id, newHistory, searchContext, citations);
   };
 
   const handleStop = () => {
