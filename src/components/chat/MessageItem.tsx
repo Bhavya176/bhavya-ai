@@ -26,6 +26,7 @@ export function MessageItem({
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
 
   const isUser = message.role === "user";
 
