@@ -165,6 +165,23 @@ export function MessageItem({
                 <RotateCcw className="h-3.5 w-3.5" />
               </Button>
             )}
+            {!isUser && ttsOk && message.content && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-7 w-7"
+                onClick={() =>
+                  speakingId === message.id ? stopTts() : speak(message.id, message.content)
+                }
+                title={speakingId === message.id ? "Stop reading" : "Read aloud"}
+              >
+                {speakingId === message.id ? (
+                  <VolumeX className="h-3.5 w-3.5" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            )}
             {!isUser && message.modelLabel && (
               <span className="ml-1 text-[11px] uppercase tracking-wide">
                 {message.modelLabel}
