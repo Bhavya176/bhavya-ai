@@ -125,6 +125,39 @@ export const MODELS: ModelDef[] = [
     description: "Mistral MoE on NIM",
     badge: "NVIDIA",
   },
+  // ---- Google Gemini direct (requires user GEMINI_API_KEY from AI Studio) ----
+  {
+    id: "gemini/gemini-2.5-pro",
+    label: "Gemini 2.5 Pro (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-pro",
+    description: "Top reasoning, long context",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.5-flash",
+    label: "Gemini 2.5 Flash (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-flash",
+    description: "Fast, balanced",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.5-flash-lite",
+    label: "Gemini 2.5 Flash-Lite (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-flash-lite",
+    description: "Cheapest, fastest",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.0-flash",
+    label: "Gemini 2.0 Flash (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.0-flash",
+    description: "Previous-gen flash",
+    badge: "Gemini",
+  },
 ];
 
 export const DEFAULT_MODEL_ID = "lovable/gemini-3-flash";
