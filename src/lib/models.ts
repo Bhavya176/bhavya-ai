@@ -17,6 +17,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   openrouter: "OpenRouter",
   groq: "Groq",
   nvidia: "NVIDIA NIM",
+  gemini: "Google Gemini",
 };
 
 export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; needsUserKey: boolean }> = {
@@ -24,6 +25,7 @@ export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; 
   openrouter: { url: "https://openrouter.ai/keys", envVar: "OPENROUTER_API_KEY", needsUserKey: true },
   groq: { url: "https://console.groq.com/keys", envVar: "GROQ_API_KEY", needsUserKey: true },
   nvidia: { url: "https://build.nvidia.com/", envVar: "NVIDIA_API_KEY", needsUserKey: true },
+  gemini: { url: "https://aistudio.google.com/apikey", envVar: "GEMINI_API_KEY", needsUserKey: true },
 };
 
 export const MODELS: ModelDef[] = [
