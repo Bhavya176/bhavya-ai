@@ -90,14 +90,31 @@ export function MessageItem({
             </div>
           ) : (
             <div className="max-w-[85%] rounded-2xl bg-user-bubble px-4 py-2.5 text-user-bubble-foreground">
-              <div className="whitespace-pre-wrap break-words text-[0.95rem] leading-relaxed">
-                {message.content}
-              </div>
+              {message.images && message.images.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {message.images.map((img, i) => (
+                    <img
+                      key={i}
+                      src={img.dataUrl}
+                      alt={img.name || "attachment"}
+                      className="h-24 w-24 rounded-lg object-cover border border-border/50"
+                    />
+                  ))}
+                </div>
+              )}
+              {message.content && (
+                <div className="whitespace-pre-wrap break-words text-[0.95rem] leading-relaxed">
+                  {message.content}
+                </div>
+              )}
             </div>
           )
         ) : (
           <div className="min-w-0 max-w-full">
             <Markdown content={message.content} streaming={isStreaming && isLast} />
+            {message.citations && message.citations.length > 0 && (
+              <Citations items={message.citations} />
+            )}
           </div>
         )}
 
