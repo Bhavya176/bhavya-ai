@@ -1,7 +1,7 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "lovable" | "openrouter" | "groq" | "nvidia";
+export type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -17,6 +17,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   openrouter: "OpenRouter",
   groq: "Groq",
   nvidia: "NVIDIA NIM",
+  gemini: "Google Gemini",
 };
 
 export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; needsUserKey: boolean }> = {
@@ -24,6 +25,7 @@ export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; 
   openrouter: { url: "https://openrouter.ai/keys", envVar: "OPENROUTER_API_KEY", needsUserKey: true },
   groq: { url: "https://console.groq.com/keys", envVar: "GROQ_API_KEY", needsUserKey: true },
   nvidia: { url: "https://build.nvidia.com/", envVar: "NVIDIA_API_KEY", needsUserKey: true },
+  gemini: { url: "https://aistudio.google.com/apikey", envVar: "GEMINI_API_KEY", needsUserKey: true },
 };
 
 export const MODELS: ModelDef[] = [
@@ -122,6 +124,39 @@ export const MODELS: ModelDef[] = [
     modelId: "mistralai/mixtral-8x7b-instruct-v0.1",
     description: "Mistral MoE on NIM",
     badge: "NVIDIA",
+  },
+  // ---- Google Gemini direct (requires user GEMINI_API_KEY from AI Studio) ----
+  {
+    id: "gemini/gemini-2.5-pro",
+    label: "Gemini 2.5 Pro (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-pro",
+    description: "Top reasoning, long context",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.5-flash",
+    label: "Gemini 2.5 Flash (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-flash",
+    description: "Fast, balanced",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.5-flash-lite",
+    label: "Gemini 2.5 Flash-Lite (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.5-flash-lite",
+    description: "Cheapest, fastest",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-2.0-flash",
+    label: "Gemini 2.0 Flash (Google)",
+    provider: "gemini",
+    modelId: "gemini-2.0-flash",
+    description: "Previous-gen flash",
+    badge: "Gemini",
   },
 ];
 

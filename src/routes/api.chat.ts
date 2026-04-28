@@ -9,7 +9,7 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 
-type Provider = "lovable" | "openrouter" | "groq" | "nvidia";
+type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
 
 interface ChatBody {
   provider: Provider;
@@ -46,6 +46,13 @@ const PROVIDER_CONFIG: Record<
     url: "https://integrate.api.nvidia.com/v1/chat/completions",
     envVar: "NVIDIA_API_KEY",
     label: "NVIDIA NIM",
+    userKeyAllowed: true,
+  },
+  gemini: {
+    // Google's OpenAI-compatible Gemini endpoint
+    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+    envVar: "GEMINI_API_KEY",
+    label: "Google Gemini",
     userKeyAllowed: true,
   },
 };
