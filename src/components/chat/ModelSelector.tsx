@@ -98,6 +98,19 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
         )}
         <DropdownMenuSeparator />
         <DropdownMenuLabel className="text-xs uppercase tracking-wide text-muted-foreground">
+          Google Gemini · your key
+        </DropdownMenuLabel>
+        {grouped.gemini.map((m) => (
+          <ModelRow
+            key={m.id}
+            model={m}
+            active={m.id === value}
+            locked={needsKey(m.id)}
+            onSelect={() => onChange(m.id)}
+          />
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-xs uppercase tracking-wide text-muted-foreground">
           OpenRouter · your key
         </DropdownMenuLabel>
         {grouped.openrouter.map((m) => (
