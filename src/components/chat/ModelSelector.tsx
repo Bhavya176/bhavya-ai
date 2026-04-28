@@ -28,6 +28,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
 
   const grouped = {
     lovable: lovableLive,
+    gemini: MODELS.filter((m) => m.provider === "gemini"),
     openrouter: MODELS.filter((m) => m.provider === "openrouter"),
     groq: MODELS.filter((m) => m.provider === "groq"),
     nvidia: MODELS.filter((m) => m.provider === "nvidia"),
