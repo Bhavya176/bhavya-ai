@@ -25,7 +25,7 @@ interface SettingsDialogProps {
   onOpenChange: (v: boolean) => void;
 }
 
-const KEY_PROVIDERS: Provider[] = ["openrouter", "groq", "nvidia"];
+const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia"];
 
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   return (
