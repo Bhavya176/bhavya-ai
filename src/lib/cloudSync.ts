@@ -22,7 +22,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./auth";
 import { useChatStore } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
-import type { ChatMessage, Conversation } from "./types";
+import type { ChatMessage, Conversation, MessageImage, Citation } from "./types";
 import type { Provider } from "./models";
 
 const MIGRATED_FLAG_KEY = "bhavya-ai-cloud-migrated-v1";
@@ -48,6 +48,8 @@ interface DbMessage {
   model_id: string | null;
   model_label: string | null;
   created_at: string;
+  images: MessageImage[] | null;
+  citations: Citation[] | null;
 }
 
 interface DbApiKey {
@@ -76,6 +78,8 @@ function dbConvToLocal(c: DbConversation, msgs: DbMessage[]): Conversation {
         modelId: m.model_id ?? undefined,
         modelLabel: m.model_label ?? undefined,
         createdAt: new Date(m.created_at).getTime(),
+        images: m.images ?? undefined,
+        citations: m.citations ?? undefined,
       })),
   };
 }
@@ -132,6 +136,8 @@ async function pushAllLocal(
         model_id: m.modelId ?? null,
         model_label: m.modelLabel ?? null,
         created_at: new Date(m.createdAt).toISOString(),
+        images: m.images ?? null,
+        citations: m.citations ?? null,
       })),
     );
     if (msgRows.length > 0) {
@@ -305,6 +311,8 @@ export function useCloudSync() {
                     model_id: m.modelId ?? null,
                     model_label: m.modelLabel ?? null,
                     created_at: new Date(m.createdAt).toISOString(),
+                    images: m.images ?? null,
+                    citations: m.citations ?? null,
                   },
                   { onConflict: "id" },
                 )
