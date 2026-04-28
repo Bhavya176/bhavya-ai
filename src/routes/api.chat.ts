@@ -1,23 +1,35 @@
-// Server route: /api/chat — proxies to Lovable AI Gateway, OpenRouter, Groq, or NVIDIA NIM.
+// Server route: /api/chat — proxies to Lovable AI Gateway, OpenRouter, Groq, NVIDIA NIM, Gemini.
 // Streams Server-Sent Events back to the client in OpenAI-compatible format.
 //
-// API key resolution per request:
-//  - lovable: ALWAYS uses the server's LOVABLE_API_KEY (free, no user key needed).
-//  - openrouter / groq / nvidia: prefers the user-supplied key (sent via
-//    `x-user-api-key` header from the browser). Falls back to a server env var
-//    of the same provider if none was provided.
+// Supports:
+//  - text-only messages (string content)
+//  - multimodal messages with images (OpenAI vision-style content arrays)
+//  - injection of a web-search "context" block as a leading system message,
+//    when the client passes `searchContext`.
 
 import { createFileRoute } from "@tanstack/react-router";
 
 type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
 
+type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+interface InboundMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+  images?: Array<{ dataUrl: string }>;
+}
+
 interface ChatBody {
   provider: Provider;
   modelId: string;
-  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  messages: InboundMessage[];
   temperature?: number;
   maxTokens?: number;
   systemPrompt?: string;
+  /** Optional pre-fetched web-search context, injected as system message */
+  searchContext?: string;
 }
 
 const PROVIDER_CONFIG: Record<
@@ -49,7 +61,6 @@ const PROVIDER_CONFIG: Record<
     userKeyAllowed: true,
   },
   gemini: {
-    // Google's OpenAI-compatible Gemini endpoint
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     envVar: "GEMINI_API_KEY",
     label: "Google Gemini",
@@ -64,6 +75,19 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+/** Build OpenAI-compatible content (string OR parts array if images present). */
+function buildContent(m: InboundMessage): string | ContentPart[] {
+  if (!m.images || m.images.length === 0) return m.content ?? "";
+  const parts: ContentPart[] = [];
+  if (m.content && m.content.trim()) parts.push({ type: "text", text: m.content });
+  for (const img of m.images) {
+    if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+  }
+  // If user attached only an image with no text, OpenAI still wants at least 1 part.
+  if (parts.length === 0) parts.push({ type: "text", text: "" });
+  return parts;
+}
+
 export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
@@ -75,24 +99,19 @@ export const Route = createFileRoute("/api/chat")({
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
 
-        const { provider, modelId, messages, temperature, maxTokens, systemPrompt } = body;
+        const { provider, modelId, messages, temperature, maxTokens, systemPrompt, searchContext } = body;
 
         if (!provider || !PROVIDER_CONFIG[provider]) {
           return jsonResponse({ error: "Unknown provider" }, 400);
         }
         if (!modelId || !Array.isArray(messages) || messages.length === 0) {
-          return jsonResponse(
-            { error: "Missing modelId or messages" },
-            400,
-          );
+          return jsonResponse({ error: "Missing modelId or messages" }, 400);
         }
         if (messages.length > 100) {
           return jsonResponse({ error: "Too many messages" }, 400);
         }
 
         const cfg = PROVIDER_CONFIG[provider];
-
-        // Resolve API key: user-supplied (header) > server env var
         const userKey = cfg.userKeyAllowed
           ? request.headers.get("x-user-api-key")?.trim() || ""
           : "";
@@ -110,14 +129,24 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
-        // Build OpenAI-compatible message array
-        const finalMessages: ChatBody["messages"] = [];
+        const finalMessages: Array<{ role: string; content: string | ContentPart[] }> = [];
+
         if (systemPrompt && systemPrompt.trim()) {
           finalMessages.push({ role: "system", content: systemPrompt.trim() });
         }
+        if (searchContext && searchContext.trim()) {
+          finalMessages.push({
+            role: "system",
+            content:
+              "You have been given the following web search results to ground your answer. " +
+              "Cite sources inline using [n] markers that map to the numbered list, and base your " +
+              "answer on these sources where relevant.\n\n" +
+              searchContext.trim(),
+          });
+        }
         for (const m of messages) {
-          if (!m || !m.role || typeof m.content !== "string") continue;
-          finalMessages.push({ role: m.role, content: m.content });
+          if (!m || !m.role) continue;
+          finalMessages.push({ role: m.role, content: buildContent(m) });
         }
 
         const upstreamBody: Record<string, unknown> = {
@@ -140,65 +169,36 @@ export const Route = createFileRoute("/api/chat")({
               Authorization: `Bearer ${apiKey}`,
               "Content-Type": "application/json",
               ...(provider === "openrouter"
-                ? {
-                    "HTTP-Referer": "https://lovable.app",
-                    "X-Title": "Bhavya AI",
-                  }
+                ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
                 : {}),
             },
             body: JSON.stringify(upstreamBody),
           });
         } catch (err) {
           console.error(`[chat] ${cfg.label} fetch failed:`, err);
-          return jsonResponse(
-            { error: `Failed to reach ${cfg.label}` },
-            502,
-          );
+          return jsonResponse({ error: `Failed to reach ${cfg.label}` }, 502);
         }
 
         if (!upstream.ok || !upstream.body) {
           let errText = "";
-          try {
-            errText = await upstream.text();
-          } catch {
-            /* ignore */
-          }
-          console.error(
-            `[chat] ${cfg.label} upstream error ${upstream.status}: ${errText}`,
-          );
+          try { errText = await upstream.text(); } catch { /* ignore */ }
+          console.error(`[chat] ${cfg.label} upstream ${upstream.status}: ${errText}`);
           if (upstream.status === 429) {
-            return jsonResponse(
-              {
-                error: `${cfg.label} rate limit reached. Please wait a moment and try again.`,
-              },
-              429,
-            );
+            return jsonResponse({ error: `${cfg.label} rate limit reached. Please wait a moment.` }, 429);
           }
           if (upstream.status === 402) {
-            return jsonResponse(
-              {
-                error: `${cfg.label} credits exhausted. Add funds in your provider account.`,
-              },
-              402,
-            );
+            return jsonResponse({ error: `${cfg.label} credits exhausted.` }, 402);
           }
           if (upstream.status === 401) {
-            return jsonResponse(
-              {
-                error: cfg.userKeyAllowed
-                  ? `${cfg.label} rejected the API key. Check it in Settings.`
-                  : `${cfg.label} rejected the API key.`,
-              },
-              401,
-            );
+            return jsonResponse({
+              error: cfg.userKeyAllowed
+                ? `${cfg.label} rejected the API key. Check it in Settings.`
+                : `${cfg.label} rejected the API key.`,
+            }, 401);
           }
-          return jsonResponse(
-            { error: `${cfg.label} error: ${upstream.status}` },
-            upstream.status,
-          );
+          return jsonResponse({ error: `${cfg.label} error: ${upstream.status}` }, upstream.status);
         }
 
-        // Pass the SSE stream straight through to the client.
         return new Response(upstream.body, {
           headers: {
             "Content-Type": "text/event-stream",
