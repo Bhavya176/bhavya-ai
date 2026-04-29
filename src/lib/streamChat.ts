@@ -125,9 +125,10 @@ export async function streamChat(
         if (jsonStr === "[DONE]") continue;
         try {
           const parsed = JSON.parse(jsonStr);
-          const content: string | undefined =
-            parsed.choices?.[0]?.delta?.content;
+          const choice = parsed.choices?.[0];
+          const content: string | undefined = choice?.delta?.content;
           if (content) onDelta(content);
+          extractImages(choice, onImage);
         } catch {
           /* ignore leftovers */
         }
