@@ -102,6 +102,8 @@ export const MODELS: ModelDef[] = [
     provider: "lovable",
     modelId: "google/gemini-2.5-flash-image",
     description: "Nano Banana — image generation",
+    badge: "Image",
+    isImage: true,
   },
   {
     id: "lovable/gemini-3-pro-image",
@@ -109,6 +111,8 @@ export const MODELS: ModelDef[] = [
     provider: "lovable",
     modelId: "google/gemini-3-pro-image-preview",
     description: "Next-gen image generation",
+    badge: "Image",
+    isImage: true,
   },
   {
     id: "lovable/gemini-3.1-flash-image",
@@ -116,6 +120,8 @@ export const MODELS: ModelDef[] = [
     provider: "lovable",
     modelId: "google/gemini-3.1-flash-image-preview",
     description: "Nano Banana 2 — fast image edits",
+    badge: "Image",
+    isImage: true,
   },
   // ---- OpenRouter free models (requires user OPENROUTER_API_KEY, $0 cost) ----
   {
