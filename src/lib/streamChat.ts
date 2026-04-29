@@ -102,9 +102,10 @@ export async function streamChat(
         }
         try {
           const parsed = JSON.parse(jsonStr);
-          const content: string | undefined =
-            parsed.choices?.[0]?.delta?.content;
+          const choice = parsed.choices?.[0];
+          const content: string | undefined = choice?.delta?.content;
           if (content) onDelta(content);
+          extractImages(choice, onImage);
         } catch {
           // partial JSON split across chunks — push back and wait
           textBuffer = line + "\n" + textBuffer;
