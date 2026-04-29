@@ -10,6 +10,8 @@ export interface ModelDef {
   modelId: string; // provider-specific model id
   description?: string;
   badge?: string;
+  /** image-generation model — needs `modalities: ["image","text"]` */
+  isImage?: boolean;
 }
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
