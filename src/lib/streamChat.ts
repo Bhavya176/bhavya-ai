@@ -21,6 +21,28 @@ export interface StreamChatResult {
   status?: number;
 }
 
+/** Pull base64 image data URLs out of an OpenAI-style streaming choice. */
+function extractImages(
+  choice: unknown,
+  onImage?: (img: MessageImage) => void,
+) {
+  if (!onImage || !choice || typeof choice !== "object") return;
+  const c = choice as { delta?: { images?: unknown }; message?: { images?: unknown } };
+  const lists = [c.delta?.images, c.message?.images];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const url =
+        (item as { image_url?: { url?: string } } | null)?.image_url?.url ??
+        (typeof item === "string" ? item : undefined);
+      if (typeof url === "string" && url.startsWith("data:")) {
+        const mime = url.slice(5, url.indexOf(";")) || "image/png";
+        onImage({ dataUrl: url, mimeType: mime });
+      }
+    }
+  }
+}
+
 export async function streamChat(
   params: StreamChatParams,
 ): Promise<StreamChatResult> {
