@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types";
+import type { ChatMessage, MessageImage } from "./types";
 import type { Provider } from "./models";
 
 export interface StreamChatParams {
@@ -12,6 +12,7 @@ export interface StreamChatParams {
   searchContext?: string;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
+  onImage?: (img: MessageImage) => void;
 }
 
 export interface StreamChatResult {
