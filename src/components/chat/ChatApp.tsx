@@ -106,6 +106,16 @@ export function ChatApp() {
       searchContext,
       signal: ctrl.signal,
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
+      onImage: (img) => {
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const existing = cur?.generatedImages ?? [];
+        updateMessage(conversationId, assistantId, {
+          generatedImages: [...existing, img],
+        });
+      },
     });
 
     setStreamingId(null);
@@ -117,7 +127,8 @@ export function ChatApp() {
         .getState()
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
-      if (!cur?.content) {
+      const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+      if (!hasOutput) {
         updateMessage(conversationId, assistantId, {
           content: `⚠️ ${errorText}`,
         });

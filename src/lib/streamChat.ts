@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types";
+import type { ChatMessage, MessageImage } from "./types";
 import type { Provider } from "./models";
 
 export interface StreamChatParams {
@@ -12,12 +12,35 @@ export interface StreamChatParams {
   searchContext?: string;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
+  onImage?: (img: MessageImage) => void;
 }
 
 export interface StreamChatResult {
   ok: boolean;
   error?: string;
   status?: number;
+}
+
+/** Pull base64 image data URLs out of an OpenAI-style streaming choice. */
+function extractImages(
+  choice: unknown,
+  onImage?: (img: MessageImage) => void,
+) {
+  if (!onImage || !choice || typeof choice !== "object") return;
+  const c = choice as { delta?: { images?: unknown }; message?: { images?: unknown } };
+  const lists = [c.delta?.images, c.message?.images];
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const url =
+        (item as { image_url?: { url?: string } } | null)?.image_url?.url ??
+        (typeof item === "string" ? item : undefined);
+      if (typeof url === "string" && url.startsWith("data:")) {
+        const mime = url.slice(5, url.indexOf(";")) || "image/png";
+        onImage({ dataUrl: url, mimeType: mime });
+      }
+    }
+  }
 }
 
 export async function streamChat(
@@ -34,6 +57,7 @@ export async function streamChat(
     searchContext,
     signal,
     onDelta,
+    onImage,
   } = params;
 
   let resp: Response;
@@ -100,9 +124,10 @@ export async function streamChat(
         }
         try {
           const parsed = JSON.parse(jsonStr);
-          const content: string | undefined =
-            parsed.choices?.[0]?.delta?.content;
+          const choice = parsed.choices?.[0];
+          const content: string | undefined = choice?.delta?.content;
           if (content) onDelta(content);
+          extractImages(choice, onImage);
         } catch {
           // partial JSON split across chunks — push back and wait
           textBuffer = line + "\n" + textBuffer;
@@ -122,9 +147,10 @@ export async function streamChat(
         if (jsonStr === "[DONE]") continue;
         try {
           const parsed = JSON.parse(jsonStr);
-          const content: string | undefined =
-            parsed.choices?.[0]?.delta?.content;
+          const choice = parsed.choices?.[0];
+          const content: string | undefined = choice?.delta?.content;
           if (content) onDelta(content);
+          extractImages(choice, onImage);
         } catch {
           /* ignore leftovers */
         }

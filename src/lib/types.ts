@@ -23,6 +23,8 @@ export interface ChatMessage {
   createdAt: number;
   /** images attached by the user (multimodal input) */
   images?: MessageImage[];
+  /** images produced by an image-gen model (assistant output) */
+  generatedImages?: MessageImage[];
   /** web-search citations attached to assistant replies */
   citations?: Citation[];
 }
