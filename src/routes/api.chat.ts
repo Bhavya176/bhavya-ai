@@ -161,9 +161,8 @@ export const Route = createFileRoute("/api/chat")({
           upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
         }
 
-        let upstream: Response;
-        try {
-          upstream = await fetch(cfg.url, {
+        const doFetch = (body: Record<string, unknown>) =>
+          fetch(cfg.url, {
             method: "POST",
             headers: {
               Authorization: `Bearer ${apiKey}`,
@@ -172,8 +171,22 @@ export const Route = createFileRoute("/api/chat")({
                 ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
                 : {}),
             },
-            body: JSON.stringify(upstreamBody),
+            body: JSON.stringify(body),
           });
+
+        let upstream: Response;
+        try {
+          upstream = await doFetch(upstreamBody);
+          // Some models (GPT-5 family) require `max_completion_tokens` instead of `max_tokens`.
+          if (!upstream.ok && upstream.status === 400 && "max_tokens" in upstreamBody) {
+            const peek = await upstream.clone().text().catch(() => "");
+            if (/max_completion_tokens/i.test(peek)) {
+              const retryBody = { ...upstreamBody };
+              retryBody.max_completion_tokens = retryBody.max_tokens;
+              delete retryBody.max_tokens;
+              upstream = await doFetch(retryBody);
+            }
+          }
         } catch (err) {
           console.error(`[chat] ${cfg.label} fetch failed:`, err);
           return jsonResponse({ error: `Failed to reach ${cfg.label}` }, 502);

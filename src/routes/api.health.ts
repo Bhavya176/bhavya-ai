@@ -23,37 +23,49 @@ let inflight: Promise<HealthCache> | null = null;
 
 const LOVABLE_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
 
-async function pingModel(modelId: string, apiKey: string): Promise<HealthEntry> {
+async function pingOnce(modelId: string, apiKey: string, useCompletionTokens: boolean) {
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 8000);
+  const body: Record<string, unknown> = {
+    model: modelId,
+    messages: [{ role: "user", content: "hi" }],
+    stream: false,
+  };
+  if (useCompletionTokens) body.max_completion_tokens = 1;
+  else body.max_tokens = 1;
   try {
-    const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 8000);
     const res = await fetch(LOVABLE_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        model: modelId,
-        messages: [{ role: "user", content: "hi" }],
-        max_tokens: 1,
-        stream: false,
-      }),
+      body: JSON.stringify(body),
       signal: ctrl.signal,
     });
     clearTimeout(timeout);
+    let text = "";
+    if (!res.ok && res.status !== 429) {
+      try { text = (await res.text()).slice(0, 300); } catch { /* ignore */ }
+    }
+    return { res, text };
+  } catch (err) {
+    clearTimeout(timeout);
+    throw err;
+  }
+}
 
-    // 429 = rate-limited (model is alive, just throttled). Treat as OK.
+async function pingModel(modelId: string, apiKey: string): Promise<HealthEntry> {
+  try {
+    let { res, text } = await pingOnce(modelId, apiKey, false);
+    // Some models (GPT-5 family) reject `max_tokens` — retry with `max_completion_tokens`.
+    if (!res.ok && res.status === 400 && /max_completion_tokens/i.test(text)) {
+      ({ res, text } = await pingOnce(modelId, apiKey, true));
+    }
     if (res.ok || res.status === 429) {
       return { ok: true, status: res.status };
     }
-    let errText = "";
-    try {
-      errText = (await res.text()).slice(0, 200);
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, status: res.status, error: errText || `HTTP ${res.status}` };
+    return { ok: false, status: res.status, error: text || `HTTP ${res.status}` };
   } catch (err) {
     return {
       ok: false,
