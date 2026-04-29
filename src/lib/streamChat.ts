@@ -35,6 +35,7 @@ export async function streamChat(
     searchContext,
     signal,
     onDelta,
+    onImage,
   } = params;
 
   let resp: Response;
