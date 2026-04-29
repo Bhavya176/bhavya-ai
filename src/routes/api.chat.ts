@@ -154,10 +154,16 @@ export const Route = createFileRoute("/api/chat")({
           messages: finalMessages,
           stream: true,
         };
+        // Image-generation models need the `modalities` field so the gateway
+        // returns base64 images in `delta.images[]`.
+        const isImageModel = /image/i.test(modelId);
+        if (isImageModel) {
+          upstreamBody.modalities = ["image", "text"];
+        }
         if (typeof temperature === "number") {
           upstreamBody.temperature = Math.max(0, Math.min(2, temperature));
         }
-        if (typeof maxTokens === "number" && maxTokens > 0) {
+        if (typeof maxTokens === "number" && maxTokens > 0 && !isImageModel) {
           upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
         }
 
