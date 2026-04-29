@@ -127,7 +127,8 @@ export function ChatApp() {
         .getState()
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
-      if (!cur?.content) {
+      const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+      if (!hasOutput) {
         updateMessage(conversationId, assistantId, {
           content: `⚠️ ${errorText}`,
         });
