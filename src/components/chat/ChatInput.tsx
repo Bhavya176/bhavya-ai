@@ -101,7 +101,10 @@ export function ChatInput({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4 pt-2 relative">
+    <div
+      className="mx-auto w-full max-w-3xl px-3 pb-3 pt-2 sm:px-4 sm:pb-4 relative"
+      style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
+    >
       {slashOpen && slashQuery !== null && (
         <SlashMenu
           prompts={prompts}
