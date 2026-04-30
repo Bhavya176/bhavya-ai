@@ -329,12 +329,12 @@ export function ChatApp() {
           <Button
             size="sm"
             variant={compareMode ? "default" : "ghost"}
-            className="h-8 gap-1.5 text-xs"
+            className="h-8 gap-1.5 px-2 text-xs"
             onClick={() => setCompareMode((v) => !v)}
             title="Compare two models on the same prompt"
           >
             <Columns2 className="h-3.5 w-3.5" />
-            Compare
+            <span className="hidden sm:inline">Compare</span>
           </Button>
 
           <Link to="/compare">
