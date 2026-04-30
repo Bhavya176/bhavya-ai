@@ -92,6 +92,7 @@ function RootComponent() {
     <AuthProvider>
       <CloudSyncBridge />
       <Outlet />
+      <InstallPrompt />
       <Toaster richColors position="top-center" />
     </AuthProvider>
   );
