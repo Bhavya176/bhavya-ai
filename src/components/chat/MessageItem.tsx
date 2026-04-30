@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "./Markdown";
 import { Citations } from "./Citations";
 import { useSpeechSynthesis } from "@/lib/voice";
+import { getModel } from "@/lib/models";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -138,7 +139,14 @@ export function MessageItem({
               </div>
             )}
             {!message.content && (!message.generatedImages || message.generatedImages.length === 0) && isStreaming && isLast && (
-              <Markdown content="" streaming />
+              message.modelId && getModel(message.modelId).isImage ? (
+                <div className="mt-1 flex h-64 w-64 max-w-full animate-pulse flex-col items-center justify-center gap-2 rounded-xl border border-border bg-muted/40 text-muted-foreground">
+                  <ImageIcon className="h-8 w-8" />
+                  <span className="text-xs">Generating image…</span>
+                </div>
+              ) : (
+                <Markdown content="" streaming />
+              )
             )}
             {message.citations && message.citations.length > 0 && (
               <Citations items={message.citations} />

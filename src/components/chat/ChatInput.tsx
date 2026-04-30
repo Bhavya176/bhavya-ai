@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
 import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSpeechRecognition } from "@/lib/voice";
+import { getModel } from "@/lib/models";
 import type { MessageImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -47,6 +48,10 @@ export function ChatInput({
   const fileRef = useRef<HTMLInputElement>(null);
 
   const prompts = usePromptsStore((s) => s.prompts);
+
+  const model = getModel(modelId);
+  const isImageMode = !!model.isImage;
+  const isEditMode = isImageMode && images.length > 0;
 
   const { listening, supported: voiceOk, start: startVoice, stop: stopVoice } =
     useSpeechRecognition((t) => setValue((v) => (v ? v + " " + t : t)));
@@ -110,7 +115,24 @@ export function ChatInput({
         />
       )}
 
-      <div className="rounded-3xl border border-border bg-card shadow-sm transition-colors focus-within:border-foreground/30 focus-within:shadow-md">
+      {isImageMode && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground">
+          {isEditMode ? <Wand2 className="h-3.5 w-3.5 text-primary" /> : <ImageIcon className="h-3.5 w-3.5 text-primary" />}
+          <span className="font-medium">
+            {isEditMode ? "Image edit mode" : "Image generation mode"}
+          </span>
+          <span className="text-muted-foreground">
+            {isEditMode
+              ? "Describe how to edit the attached image."
+              : "Attach an image to edit it, or describe an image to generate."}
+          </span>
+        </div>
+      )}
+
+      <div className={cn(
+        "rounded-3xl border border-border bg-card shadow-sm transition-colors focus-within:border-foreground/30 focus-within:shadow-md",
+        isImageMode && "border-primary/40 focus-within:border-primary/60",
+      )}>
         {images.length > 0 && (
           <div className="flex flex-wrap gap-2 p-3 pb-0">
             {images.map((img, i) => (
@@ -133,7 +155,13 @@ export function ChatInput({
           ref={taRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          placeholder="Message Bhavya AI…   (try / for prompts)"
+          placeholder={
+            isEditMode
+              ? "Describe the edit… e.g. 'make it look like a watercolor painting'"
+              : isImageMode
+                ? "Describe an image to generate… e.g. 'a neon-lit Tokyo street at night'"
+                : "Message Bhavya AI…   (try / for prompts)"
+          }
           rows={1}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !slashOpen) {
