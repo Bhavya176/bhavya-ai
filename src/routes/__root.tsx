@@ -2,6 +2,7 @@ import { Outlet, Link, createRootRoute, HeadContent, Scripts } from "@tanstack/r
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/lib/auth";
 import { CloudSyncBridge } from "@/lib/cloudSync";
+import { InstallPrompt } from "@/components/chat/InstallPrompt";
 
 import appCss from "../styles.css?url";
 
