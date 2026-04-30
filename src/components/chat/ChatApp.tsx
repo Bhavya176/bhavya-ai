@@ -288,13 +288,16 @@ export function ChatApp() {
       </div>
 
       <Sheet open={mobileSidebar} onOpenChange={setMobileSidebar}>
-        <SheetContent side="left" className="w-[280px] bg-sidebar p-0">
+        <SheetContent side="left" className="w-[86vw] max-w-[320px] bg-sidebar p-0">
           <Sidebar onClose={() => setMobileSidebar(false)} />
         </SheetContent>
       </Sheet>
 
       <main className="flex h-full min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2">
+        <header
+          className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 md:gap-2"
+          style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+        >
           {!sidebarOpen && (
             <Button
               size="icon"
