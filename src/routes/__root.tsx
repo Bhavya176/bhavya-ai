@@ -31,7 +31,12 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { name: "theme-color", content: "#0b0b0f" },
+      { name: "apple-mobile-web-app-capable", content: "yes" },
+      { name: "apple-mobile-web-app-status-bar-style", content: "black-translucent" },
+      { name: "apple-mobile-web-app-title", content: "Bhavya AI" },
+      { name: "mobile-web-app-capable", content: "yes" },
       { title: "Bhavya AI" },
       { name: "description", content: "Bhavya AI — chat with multiple AI models" },
       { name: "author", content: "Bhavya AI" },
