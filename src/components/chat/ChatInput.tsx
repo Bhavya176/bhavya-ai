@@ -101,7 +101,10 @@ export function ChatInput({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4 pt-2 relative">
+    <div
+      className="mx-auto w-full max-w-3xl px-3 pb-3 pt-2 sm:px-4 sm:pb-4 relative"
+      style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 0.75rem)" }}
+    >
       {slashOpen && slashQuery !== null && (
         <SlashMenu
           prompts={prompts}
@@ -155,6 +158,7 @@ export function ChatInput({
           ref={taRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          enterKeyHint="send"
           placeholder={
             isEditMode
               ? "Describe the edit… e.g. 'make it look like a watercolor painting'"
@@ -169,7 +173,7 @@ export function ChatInput({
               submit();
             }
           }}
-          className="min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-4 pt-3.5 text-[0.975rem] shadow-none placeholder:text-muted-foreground focus-visible:ring-0"
+          className="min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-4 pt-3.5 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[0.975rem]"
         />
 
         <div className="flex items-center justify-between gap-2 px-2 pb-2">
