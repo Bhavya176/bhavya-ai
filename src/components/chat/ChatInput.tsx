@@ -49,6 +49,10 @@ export function ChatInput({
 
   const prompts = usePromptsStore((s) => s.prompts);
 
+  const model = getModel(modelId);
+  const isImageMode = !!model.isImage;
+  const isEditMode = isImageMode && images.length > 0;
+
   const { listening, supported: voiceOk, start: startVoice, stop: stopVoice } =
     useSpeechRecognition((t) => setValue((v) => (v ? v + " " + t : t)));
 
