@@ -1,5 +1,6 @@
-import type { ChatMessage, MessageImage } from "./types";
+import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import type { Provider } from "./models";
+import { TOOL_DEFS, executeTool } from "./tools";
 
 export interface StreamChatParams {
   provider: Provider;
@@ -10,15 +11,25 @@ export interface StreamChatParams {
   maxTokens?: number;
   apiKey?: string;
   searchContext?: string;
+  /** Enable function calling with the built-in tools. */
+  enableTools?: boolean;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
   onImage?: (img: MessageImage) => void;
+  /** Called when a tool call appears / progresses / finishes — UI updates. */
+  onToolEvent?: (inv: ToolInvocation) => void;
 }
 
 export interface StreamChatResult {
   ok: boolean;
   error?: string;
   status?: number;
+}
+
+interface AccumulatedToolCall {
+  id: string;
+  name: string;
+  argsJson: string;
 }
 
 /** Pull base64 image data URLs out of an OpenAI-style streaming choice. */
@@ -43,49 +54,50 @@ function extractImages(
   }
 }
 
-export async function streamChat(
-  params: StreamChatParams,
-): Promise<StreamChatResult> {
-  const {
-    provider,
-    modelId,
-    messages,
-    systemPrompt,
-    temperature,
-    maxTokens,
-    apiKey,
-    searchContext,
-    signal,
-    onDelta,
-    onImage,
-  } = params;
+/** Apply a streaming tool_calls delta to an accumulator (OpenAI shape). */
+function mergeToolCallDelta(
+  acc: AccumulatedToolCall[],
+  delta: Array<{
+    index?: number;
+    id?: string;
+    function?: { name?: string; arguments?: string };
+  }>,
+) {
+  for (const d of delta) {
+    const idx = typeof d.index === "number" ? d.index : 0;
+    if (!acc[idx]) acc[idx] = { id: "", name: "", argsJson: "" };
+    if (d.id) acc[idx].id = d.id;
+    if (d.function?.name) acc[idx].name = d.function.name;
+    if (typeof d.function?.arguments === "string") {
+      acc[idx].argsJson += d.function.arguments;
+    }
+  }
+}
+
+/** Single round-trip to /api/chat that streams content + accumulates tool_calls. */
+async function streamRound(
+  body: Record<string, unknown>,
+  apiKey: string | undefined,
+  signal: AbortSignal | undefined,
+  onDelta: (s: string) => void,
+  onImage: ((img: MessageImage) => void) | undefined,
+): Promise<{
+  ok: boolean;
+  error?: string;
+  status?: number;
+  finishReason?: string;
+  toolCalls: AccumulatedToolCall[];
+}> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) headers["x-user-api-key"] = apiKey;
 
   let resp: Response;
   try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (apiKey) headers["x-user-api-key"] = apiKey;
-
-    resp = await fetch("/api/chat", {
-      method: "POST",
-      headers,
-      signal,
-      body: JSON.stringify({
-        provider,
-        modelId,
-        systemPrompt,
-        temperature,
-        maxTokens,
-        searchContext,
-        messages: messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-          images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
-        })),
-      }),
-    });
+    resp = await fetch("/api/chat", { method: "POST", headers, signal, body: JSON.stringify(body) });
   } catch (err) {
-    if ((err as Error).name === "AbortError") return { ok: false, error: "Cancelled" };
-    return { ok: false, error: "Network error reaching server" };
+    if ((err as Error).name === "AbortError")
+      return { ok: false, error: "Cancelled", toolCalls: [] };
+    return { ok: false, error: "Network error reaching server", toolCalls: [] };
   }
 
   if (!resp.ok || !resp.body) {
@@ -93,16 +105,48 @@ export async function streamChat(
     try {
       const j = await resp.json();
       if (j?.error) errMsg = j.error;
-    } catch {
-      /* ignore */
-    }
-    return { ok: false, error: errMsg, status: resp.status };
+    } catch { /* ignore */ }
+    return { ok: false, error: errMsg, status: resp.status, toolCalls: [] };
   }
 
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let textBuffer = "";
   let streamDone = false;
+  let finishReason: string | undefined;
+  const toolAcc: AccumulatedToolCall[] = [];
+
+  const handleLine = (line: string) => {
+    if (line.startsWith(":") || line.trim() === "") return false;
+    if (!line.startsWith("data: ")) return false;
+    const jsonStr = line.slice(6).trim();
+    if (jsonStr === "[DONE]") { streamDone = true; return true; }
+    try {
+      const parsed = JSON.parse(jsonStr);
+      const choice = parsed.choices?.[0];
+      const content: string | undefined = choice?.delta?.content;
+      if (content) onDelta(content);
+      const tc = choice?.delta?.tool_calls;
+      if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
+      // Some providers emit final tool_calls on `message` instead.
+      const fullTc = choice?.message?.tool_calls;
+      if (Array.isArray(fullTc)) {
+        for (let i = 0; i < fullTc.length; i++) {
+          const f = fullTc[i];
+          toolAcc[i] = {
+            id: f.id || `call_${i}`,
+            name: f.function?.name || "",
+            argsJson: f.function?.arguments || "",
+          };
+        }
+      }
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      extractImages(choice, onImage);
+      return true;
+    } catch {
+      return false; // partial JSON
+    }
+  };
 
   try {
     while (!streamDone) {
@@ -115,51 +159,144 @@ export async function streamChat(
         let line = textBuffer.slice(0, newlineIndex);
         textBuffer = textBuffer.slice(newlineIndex + 1);
         if (line.endsWith("\r")) line = line.slice(0, -1);
-        if (line.startsWith(":") || line.trim() === "") continue;
-        if (!line.startsWith("data: ")) continue;
-        const jsonStr = line.slice(6).trim();
-        if (jsonStr === "[DONE]") {
-          streamDone = true;
-          break;
-        }
-        try {
-          const parsed = JSON.parse(jsonStr);
-          const choice = parsed.choices?.[0];
-          const content: string | undefined = choice?.delta?.content;
-          if (content) onDelta(content);
-          extractImages(choice, onImage);
-        } catch {
-          // partial JSON split across chunks — push back and wait
+        const consumed = handleLine(line);
+        if (!consumed && line.startsWith("data: ")) {
+          // partial JSON — push back and wait for more data
           textBuffer = line + "\n" + textBuffer;
           break;
         }
+        if (streamDone) break;
       }
     }
-
-    // flush final buffered lines
+    // flush remainder
     if (textBuffer.trim()) {
       for (let raw of textBuffer.split("\n")) {
-        if (!raw) continue;
         if (raw.endsWith("\r")) raw = raw.slice(0, -1);
-        if (raw.startsWith(":") || raw.trim() === "") continue;
-        if (!raw.startsWith("data: ")) continue;
-        const jsonStr = raw.slice(6).trim();
-        if (jsonStr === "[DONE]") continue;
-        try {
-          const parsed = JSON.parse(jsonStr);
-          const choice = parsed.choices?.[0];
-          const content: string | undefined = choice?.delta?.content;
-          if (content) onDelta(content);
-          extractImages(choice, onImage);
-        } catch {
-          /* ignore leftovers */
-        }
+        handleLine(raw);
       }
     }
   } catch (err) {
-    if ((err as Error).name === "AbortError") return { ok: false, error: "Cancelled" };
-    return { ok: false, error: "Stream interrupted" };
+    if ((err as Error).name === "AbortError")
+      return { ok: false, error: "Cancelled", toolCalls: toolAcc };
+    return { ok: false, error: "Stream interrupted", toolCalls: toolAcc };
   }
 
-  return { ok: true };
+  return { ok: true, finishReason, toolCalls: toolAcc };
+}
+
+/** Build the OpenAI messages array for a single API round, including any
+ *  in-progress tool messages we've already produced this turn. */
+function buildMessagesForRound(
+  baseHistory: ChatMessage[],
+  inProgress: Array<
+    | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
+    | { role: "tool"; tool_call_id: string; name: string; content: string }
+  >,
+) {
+  const out = baseHistory.map((m) => ({
+    role: m.role,
+    content: m.content,
+    images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
+  }));
+  for (const m of inProgress) {
+    if (m.role === "assistant") {
+      out.push({
+        role: "assistant",
+        content: m.content,
+        // @ts-expect-error — extra field for tool calls
+        tool_calls: m.tool_calls.map((tc) => ({
+          id: tc.id,
+          type: "function" as const,
+          function: { name: tc.name, arguments: tc.argsJson },
+        })),
+      } as never);
+    } else {
+      out.push({
+        role: "tool",
+        content: m.content,
+        // @ts-expect-error — extra fields
+        tool_call_id: m.tool_call_id,
+        name: m.name,
+      } as never);
+    }
+  }
+  return out;
+}
+
+export async function streamChat(
+  params: StreamChatParams,
+): Promise<StreamChatResult> {
+  const {
+    provider, modelId, messages, systemPrompt, temperature, maxTokens,
+    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent,
+  } = params;
+
+  const inProgress: Array<
+    | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
+    | { role: "tool"; tool_call_id: string; name: string; content: string }
+  > = [];
+
+  const MAX_ROUNDS = 5;
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const body: Record<string, unknown> = {
+      provider, modelId, systemPrompt, temperature, maxTokens,
+      // Only inject pre-fetched search context on round 0
+      searchContext: round === 0 ? searchContext : undefined,
+      messages: buildMessagesForRound(messages, inProgress),
+    };
+    if (enableTools) body.tools = TOOL_DEFS;
+
+    let assistantTextThisRound = "";
+    const result = await streamRound(
+      body,
+      apiKey,
+      signal,
+      (chunk) => { assistantTextThisRound += chunk; onDelta(chunk); },
+      onImage,
+    );
+
+    if (!result.ok) return { ok: false, error: result.error, status: result.status };
+
+    const tcs = result.toolCalls.filter((t) => t.name);
+    if (tcs.length === 0) {
+      // No tool calls — assistant has answered.
+      return { ok: true };
+    }
+
+    // Record assistant tool-call turn in our in-progress history
+    inProgress.push({
+      role: "assistant",
+      content: assistantTextThisRound,
+      tool_calls: tcs,
+    });
+
+    // Execute every tool call sequentially, emit UI events
+    for (const tc of tcs) {
+      onToolEvent?.({
+        id: tc.id,
+        name: tc.name,
+        argsJson: tc.argsJson,
+        status: "running",
+      });
+      const exec = await executeTool(tc.name, tc.argsJson);
+      onToolEvent?.({
+        id: tc.id,
+        name: tc.name,
+        argsJson: tc.argsJson,
+        ok: exec.ok,
+        display: exec.display,
+        output: exec.output,
+        status: exec.ok ? "done" : "error",
+      });
+      inProgress.push({
+        role: "tool",
+        tool_call_id: tc.id,
+        name: tc.name,
+        content: exec.output,
+      });
+    }
+    // Loop continues — model now sees tool outputs and can answer or call more tools.
+  }
+
+  return { ok: false, error: "Tool call loop exceeded 5 rounds" };
 }
