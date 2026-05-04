@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2 } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -14,7 +14,7 @@ import { toast } from "sonner";
 interface ChatInputProps {
   modelId: string;
   onModelChange: (id: string) => void;
-  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean }) => void;
+  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => void;
   onStop?: () => void;
   isStreaming: boolean;
   disabled?: boolean;
@@ -43,6 +43,7 @@ export function ChatInput({
   const [value, setValue] = useState("");
   const [images, setImages] = useState<MessageImage[]>([]);
   const [webSearch, setWebSearch] = useState(false);
+  const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -75,7 +76,7 @@ export function ChatInput({
   const submit = () => {
     const v = value.trim();
     if ((!v && images.length === 0) || isStreaming || disabled) return;
-    onSend(v, { images: images.length ? images : undefined, webSearch });
+    onSend(v, { images: images.length ? images : undefined, webSearch, tools });
     setValue("");
     setImages([]);
     requestAnimationFrame(() => {
@@ -210,6 +211,17 @@ export function ChatInput({
             >
               <Globe className="h-3.5 w-3.5" />
               Search
+            </Button>
+
+            <Button
+              size="sm"
+              variant={tools ? "default" : "ghost"}
+              className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
+              onClick={() => setTools((v) => !v)}
+              title="Let the model use tools: web search, calculator, JS sandbox"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Tools
             </Button>
 
             {voiceOk && (

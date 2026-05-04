@@ -15,10 +15,21 @@ type ContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
+interface ToolCallShape {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
 interface InboundMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: Array<{ dataUrl: string }>;
+  /** For role==="assistant" turns where the model invoked tools. */
+  tool_calls?: ToolCallShape[];
+  /** For role==="tool" messages — must reference a prior tool_call id. */
+  tool_call_id?: string;
+  name?: string;
 }
 
 interface ChatBody {
@@ -30,6 +41,8 @@ interface ChatBody {
   systemPrompt?: string;
   /** Optional pre-fetched web-search context, injected as system message */
   searchContext?: string;
+  /** OpenAI-compatible tools array. When present, the upstream gets `tools`. */
+  tools?: Array<{ type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }>;
 }
 
 const PROVIDER_CONFIG: Record<
@@ -99,7 +112,7 @@ export const Route = createFileRoute("/api/chat")({
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
 
-        const { provider, modelId, messages, temperature, maxTokens, systemPrompt, searchContext } = body;
+        const { provider, modelId, messages, temperature, maxTokens, systemPrompt, searchContext, tools } = body;
 
         if (!provider || !PROVIDER_CONFIG[provider]) {
           return jsonResponse({ error: "Unknown provider" }, 400);
@@ -129,7 +142,7 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
-        const finalMessages: Array<{ role: string; content: string | ContentPart[] }> = [];
+        const finalMessages: Array<Record<string, unknown>> = [];
 
         if (systemPrompt && systemPrompt.trim()) {
           finalMessages.push({ role: "system", content: systemPrompt.trim() });
@@ -146,6 +159,25 @@ export const Route = createFileRoute("/api/chat")({
         }
         for (const m of messages) {
           if (!m || !m.role) continue;
+          if (m.role === "tool") {
+            // Tool result message — must include tool_call_id.
+            finalMessages.push({
+              role: "tool",
+              content: m.content ?? "",
+              tool_call_id: m.tool_call_id,
+              ...(m.name ? { name: m.name } : {}),
+            });
+            continue;
+          }
+          if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) {
+            // Assistant turn that invoked tools — content may be empty string.
+            finalMessages.push({
+              role: "assistant",
+              content: m.content ?? "",
+              tool_calls: m.tool_calls,
+            });
+            continue;
+          }
           finalMessages.push({ role: m.role, content: buildContent(m) });
         }
 
@@ -154,6 +186,10 @@ export const Route = createFileRoute("/api/chat")({
           messages: finalMessages,
           stream: true,
         };
+        if (Array.isArray(tools) && tools.length > 0) {
+          upstreamBody.tools = tools;
+          upstreamBody.tool_choice = "auto";
+        }
         // Image-generation models need the `modalities` field so the gateway
         // returns base64 images in `delta.images[]`.
         const isImageModel = /image/i.test(modelId);
