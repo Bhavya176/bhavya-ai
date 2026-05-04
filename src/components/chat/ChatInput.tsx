@@ -213,6 +213,17 @@ export function ChatInput({
               Search
             </Button>
 
+            <Button
+              size="sm"
+              variant={tools ? "default" : "ghost"}
+              className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
+              onClick={() => setTools((v) => !v)}
+              title="Let the model use tools: web search, calculator, JS sandbox"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              Tools
+            </Button>
+
             {voiceOk && (
               <Button
                 size="icon"
