@@ -16,7 +16,7 @@ import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
-import type { ChatMessage, MessageImage, Conversation } from "@/lib/types";
+import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
   const {
@@ -72,6 +72,7 @@ export function ChatApp() {
     history: ChatMessage[],
     searchContext?: string,
     citations?: ChatMessage["citations"],
+    enableTools?: boolean,
   ) => {
     const conv = useChatStore
       .getState()
@@ -104,6 +105,7 @@ export function ChatApp() {
       maxTokens: conv.maxTokens ?? defaultMaxTokens,
       apiKey: apiKeys[m.provider],
       searchContext,
+      enableTools,
       signal: ctrl.signal,
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
       onImage: (img) => {
@@ -115,6 +117,19 @@ export function ChatApp() {
         updateMessage(conversationId, assistantId, {
           generatedImages: [...existing, img],
         });
+      },
+      onToolEvent: (inv: ToolInvocation) => {
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const existing = cur?.toolInvocations ?? [];
+        const idx = existing.findIndex((t) => t.id === inv.id);
+        const next =
+          idx >= 0
+            ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
+            : [...existing, inv];
+        updateMessage(conversationId, assistantId, { toolInvocations: next });
       },
     });
 
@@ -139,7 +154,7 @@ export function ChatApp() {
 
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; webSearch?: boolean } = {},
+    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean } = {},
   ) => {
     if (!active) return;
     const userMsg: ChatMessage = {
@@ -164,7 +179,7 @@ export function ChatApp() {
       }
     }
 
-    await runCompletion(active.id, newHistory, searchContext, citations);
+    await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
   };
 
   const handleStop = () => {
