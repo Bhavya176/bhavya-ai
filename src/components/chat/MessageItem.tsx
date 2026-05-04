@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "./Markdown";
 import { Citations } from "./Citations";
+import { ToolCallList } from "./ToolCallList";
 import { useSpeechSynthesis } from "@/lib/voice";
 import { getModel } from "@/lib/models";
 import type { ChatMessage } from "@/lib/types";
@@ -114,6 +115,9 @@ export function MessageItem({
           )
         ) : (
           <div className="min-w-0 max-w-full">
+            {message.toolInvocations && message.toolInvocations.length > 0 && (
+              <ToolCallList items={message.toolInvocations} />
+            )}
             {message.content && (
               <Markdown content={message.content} streaming={isStreaming && isLast} />
             )}
