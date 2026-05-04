@@ -192,8 +192,8 @@ function buildMessagesForRound(
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
     | { role: "tool"; tool_call_id: string; name: string; content: string }
   >,
-) {
-  const out = baseHistory.map((m) => ({
+): Array<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = baseHistory.map((m) => ({
     role: m.role,
     content: m.content,
     images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
@@ -203,21 +203,19 @@ function buildMessagesForRound(
       out.push({
         role: "assistant",
         content: m.content,
-        // @ts-expect-error — extra field for tool calls
         tool_calls: m.tool_calls.map((tc) => ({
           id: tc.id,
           type: "function" as const,
           function: { name: tc.name, arguments: tc.argsJson },
         })),
-      } as never);
+      });
     } else {
       out.push({
         role: "tool",
         content: m.content,
-        // @ts-expect-error — extra fields
         tool_call_id: m.tool_call_id,
         name: m.name,
-      } as never);
+      });
     }
   }
   return out;
