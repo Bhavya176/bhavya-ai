@@ -142,7 +142,7 @@ export function MessageItem({
                 ))}
               </div>
             )}
-            {!message.content && (!message.generatedImages || message.generatedImages.length === 0) && isStreaming && isLast && (
+            {!message.content && (!message.generatedImages || message.generatedImages.length === 0) && (!message.toolInvocations || message.toolInvocations.length === 0) && isStreaming && isLast && (
               message.modelId && getModel(message.modelId).isImage ? (
                 <div className="mt-1 flex h-64 w-64 max-w-full animate-pulse flex-col items-center justify-center gap-2 rounded-xl border border-border bg-muted/40 text-muted-foreground">
                   <ImageIcon className="h-8 w-8" />
