@@ -15,10 +15,21 @@ type ContentPart =
   | { type: "text"; text: string }
   | { type: "image_url"; image_url: { url: string } };
 
+interface ToolCallShape {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+}
+
 interface InboundMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: Array<{ dataUrl: string }>;
+  /** For role==="assistant" turns where the model invoked tools. */
+  tool_calls?: ToolCallShape[];
+  /** For role==="tool" messages — must reference a prior tool_call id. */
+  tool_call_id?: string;
+  name?: string;
 }
 
 interface ChatBody {
@@ -30,6 +41,8 @@ interface ChatBody {
   systemPrompt?: string;
   /** Optional pre-fetched web-search context, injected as system message */
   searchContext?: string;
+  /** OpenAI-compatible tools array. When present, the upstream gets `tools`. */
+  tools?: Array<{ type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }>;
 }
 
 const PROVIDER_CONFIG: Record<
