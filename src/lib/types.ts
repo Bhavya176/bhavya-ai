@@ -1,4 +1,18 @@
-export type Role = "system" | "user" | "assistant";
+export type Role = "system" | "user" | "assistant" | "tool";
+
+export interface ToolInvocation {
+  id: string;
+  name: string;
+  /** Raw JSON arguments string from the model. */
+  argsJson: string;
+  /** Compact one-line summary, shown in the UI bubble. */
+  display?: string;
+  /** Full output passed back to the model. */
+  output?: string;
+  ok?: boolean;
+  /** "running" | "done" | "error" — drives UI spinner. */
+  status: "running" | "done" | "error";
+}
 
 export interface MessageImage {
   /** data URL (base64) — kept inline so it survives reload + cloud sync as text */
@@ -27,6 +41,8 @@ export interface ChatMessage {
   generatedImages?: MessageImage[];
   /** web-search citations attached to assistant replies */
   citations?: Citation[];
+  /** tool calls executed during this assistant turn (function calling) */
+  toolInvocations?: ToolInvocation[];
 }
 
 export interface Conversation {
