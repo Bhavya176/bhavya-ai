@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 import { AuthProvider } from "@/lib/auth";
 import { CloudSyncBridge } from "@/lib/cloudSync";
 import { InstallPrompt } from "@/components/chat/InstallPrompt";
+import { OnboardingTour } from "@/components/chat/OnboardingTour";
 
 import appCss from "../styles.css?url";
 
@@ -93,6 +94,7 @@ function RootComponent() {
       <CloudSyncBridge />
       <Outlet />
       <InstallPrompt />
+      <OnboardingTour />
       <Toaster richColors position="top-center" />
     </AuthProvider>
   );
