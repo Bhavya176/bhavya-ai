@@ -54,6 +54,25 @@ export function ChatApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Handle "Ask Bhavya" prefill from the browser extension: /?ask=<text>
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const ask = url.searchParams.get("ask");
+    if (!ask) return;
+    url.searchParams.delete("ask");
+    window.history.replaceState({}, "", url.toString());
+    // Defer so an active conversation exists.
+    setTimeout(() => {
+      const a = useChatStore.getState();
+      let id = a.activeId;
+      if (!id) { a.createConversation(); id = useChatStore.getState().activeId; }
+      if (!id) return;
+      void handleSendRef.current?.(ask);
+    }, 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const active = useMemo(
     () => conversations.find((c) => c.id === activeId) ?? null,
     [conversations, activeId],
