@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Bhavya AI",
+  "version": "1.0.0",
+  "description": "Quick AI chat in any tab. Select text and 'Ask Bhavya' from the right-click menu, or open the popup to chat instantly.",
+  "permissions": ["activeTab", "contextMenus", "storage"],
+  "host_permissions": ["https://bhavya-ai.lovable.app/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": { "48": "icon.png", "128": "icon.png" },
+    "default_title": "Bhavya AI"
+  },
+  "background": { "service_worker": "background.js" },
+  "icons": { "48": "icon.png", "128": "icon.png" }
+}
