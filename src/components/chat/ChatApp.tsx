@@ -16,6 +16,7 @@ import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
+import { logUsage } from "@/lib/usageStore";
 import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
@@ -149,6 +150,19 @@ export function ChatApp() {
         });
       }
       toast.error(errorText);
+    } else {
+      // Fire-and-forget cloud usage log
+      const finalMsg = useChatStore
+        .getState()
+        .conversations.find((c) => c.id === conversationId)
+        ?.messages.find((mm) => mm.id === assistantId);
+      void logUsage({
+        modelId: m.id,
+        provider: m.provider,
+        conversationId,
+        history,
+        output: finalMsg?.content ?? "",
+      });
     }
   };
 

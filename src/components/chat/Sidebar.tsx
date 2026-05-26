@@ -10,6 +10,7 @@ import {
   Columns2,
   BookMarked,
   Trophy,
+  BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,6 +87,14 @@ export function Sidebar({ onClose }: SidebarProps) {
         >
           <Trophy className="h-4 w-4" />
           Leaderboard
+        </Link>
+        <Link
+          to="/usage"
+          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground" }}
+        >
+          <BarChart3 className="h-4 w-4" />
+          Usage
         </Link>
         <button
           onClick={() => setPromptsOpen(true)}
