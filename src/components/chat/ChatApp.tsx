@@ -44,6 +44,7 @@ export function ChatApp() {
   const [compareMode, setCompareMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
