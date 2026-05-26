@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
+import { ThemePicker } from "./ThemePicker";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -39,9 +40,10 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         </DialogHeader>
 
         <Tabs defaultValue="keys" className="mt-2">
-          <TabsList className="grid w-full grid-cols-2">
+          <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="keys">API Keys</TabsTrigger>
             <TabsTrigger value="defaults">Defaults</TabsTrigger>
+            <TabsTrigger value="appearance">Appearance</TabsTrigger>
           </TabsList>
 
           <TabsContent value="keys" className="mt-4 space-y-5">
@@ -56,6 +58,14 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
           <TabsContent value="defaults" className="mt-4 space-y-5">
             <DefaultsPanel />
+          </TabsContent>
+
+          <TabsContent value="appearance" className="mt-4 space-y-3">
+            <Label className="text-sm">Theme</Label>
+            <ThemePicker />
+            <p className="text-xs text-muted-foreground">
+              Choose how Bhavya AI looks. AMOLED saves battery on OLED screens.
+            </p>
           </TabsContent>
         </Tabs>
       </DialogContent>

@@ -10,6 +10,8 @@ import {
   Columns2,
   BookMarked,
   Trophy,
+  BarChart3,
+  Chrome,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +26,22 @@ import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
 import { AccountButton } from "./AccountButton";
+import { toast } from "sonner";
+
+function downloadExtension() {
+  toast.info("Downloading extension…");
+  fetch("/bhavya-ai-extension.zip")
+    .then((r) => { if (!r.ok) throw new Error(`Download failed (${r.status})`); return r.blob(); })
+    .then((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "bhavya-ai-extension.zip";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast.success("Downloaded — open chrome://extensions, enable Developer mode, then Load unpacked.", { duration: 8000 });
+    })
+    .catch((e) => toast.error(e.message));
+}
 
 interface SidebarProps {
   onClose?: () => void;
@@ -86,6 +104,14 @@ export function Sidebar({ onClose }: SidebarProps) {
         >
           <Trophy className="h-4 w-4" />
           Leaderboard
+        </Link>
+        <Link
+          to="/usage"
+          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground" }}
+        >
+          <BarChart3 className="h-4 w-4" />
+          Usage
         </Link>
         <button
           onClick={() => setPromptsOpen(true)}
@@ -197,6 +223,14 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       <div className="space-y-1 border-t border-sidebar-border px-2 py-2">
+        <Button
+          variant="ghost"
+          className="h-9 w-full justify-start gap-2 px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent"
+          onClick={downloadExtension}
+        >
+          <Chrome className="h-4 w-4" />
+          Browser extension
+        </Button>
         <Button
           variant="ghost"
           className="h-9 w-full justify-start gap-2 px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent"

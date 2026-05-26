@@ -2,6 +2,7 @@ import { Outlet, Link, createRootRoute, HeadContent, Scripts } from "@tanstack/r
 import { Toaster } from "sonner";
 import { AuthProvider } from "@/lib/auth";
 import { CloudSyncBridge } from "@/lib/cloudSync";
+import { ThemeBridge } from "@/lib/themeStore";
 import { InstallPrompt } from "@/components/chat/InstallPrompt";
 import { OnboardingTour } from "@/components/chat/OnboardingTour";
 
@@ -91,6 +92,7 @@ function RootShell({ children }: { children: React.ReactNode }) {
 function RootComponent() {
   return (
     <AuthProvider>
+      <ThemeBridge />
       <CloudSyncBridge />
       <Outlet />
       <InstallPrompt />

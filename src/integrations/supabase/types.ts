@@ -121,6 +121,42 @@ export type Database = {
         }
         Relationships: []
       }
+      usage_events: {
+        Row: {
+          conversation_id: string | null
+          created_at: string
+          id: string
+          input_tokens: number
+          model_id: string
+          output_tokens: number
+          provider: string | null
+          total_tokens: number
+          user_id: string
+        }
+        Insert: {
+          conversation_id?: string | null
+          created_at?: string
+          id?: string
+          input_tokens?: number
+          model_id: string
+          output_tokens?: number
+          provider?: string | null
+          total_tokens?: number
+          user_id: string
+        }
+        Update: {
+          conversation_id?: string | null
+          created_at?: string
+          id?: string
+          input_tokens?: number
+          model_id?: string
+          output_tokens?: number
+          provider?: string | null
+          total_tokens?: number
+          user_id?: string
+        }
+        Relationships: []
+      }
       user_api_keys: {
         Row: {
           api_key: string

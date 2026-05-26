@@ -16,6 +16,7 @@ import { useSettingsStore } from "@/lib/settingsStore";
 import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
+import { logUsage } from "@/lib/usageStore";
 import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
@@ -43,6 +44,7 @@ export function ChatApp() {
   const [compareMode, setCompareMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
@@ -50,6 +52,25 @@ export function ChatApp() {
     } else if (!activeId || !conversations.find((c) => c.id === activeId)) {
       setActive(conversations[0].id);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Handle "Ask Bhavya" prefill from the browser extension: /?ask=<text>
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const ask = url.searchParams.get("ask");
+    if (!ask) return;
+    url.searchParams.delete("ask");
+    window.history.replaceState({}, "", url.toString());
+    // Defer so an active conversation exists.
+    setTimeout(() => {
+      const a = useChatStore.getState();
+      let id = a.activeId;
+      if (!id) { a.createConversation(); id = useChatStore.getState().activeId; }
+      if (!id) return;
+      void handleSendRef.current?.(ask);
+    }, 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -149,6 +170,19 @@ export function ChatApp() {
         });
       }
       toast.error(errorText);
+    } else {
+      // Fire-and-forget cloud usage log
+      const finalMsg = useChatStore
+        .getState()
+        .conversations.find((c) => c.id === conversationId)
+        ?.messages.find((mm) => mm.id === assistantId);
+      void logUsage({
+        modelId: m.id,
+        provider: m.provider,
+        conversationId,
+        history,
+        output: finalMsg?.content ?? "",
+      });
     }
   };
 
@@ -181,6 +215,7 @@ export function ChatApp() {
 
     await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
   };
+  handleSendRef.current = handleSend;
 
   const handleStop = () => {
     abortRef.current?.abort();
