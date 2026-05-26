@@ -215,6 +215,7 @@ export function ChatApp() {
 
     await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
   };
+  handleSendRef.current = handleSend;
 
   const handleStop = () => {
     abortRef.current?.abort();
