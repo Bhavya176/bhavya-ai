@@ -137,6 +137,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -151,6 +152,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -165,6 +167,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -179,8 +182,23 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
+        {hiddenModels.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.preventDefault();
+                hiddenModels.forEach((id) => toggleHidden(id));
+              }}
+              className="text-xs text-muted-foreground"
+            >
+              Show {hiddenModels.length} hidden model{hiddenModels.length === 1 ? "" : "s"}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
