@@ -12,6 +12,7 @@ export interface AppSettings {
   defaultSystemPrompt: string;
   defaultTemperature: number;
   defaultMaxTokens: number; // 0 = unlimited
+  hiddenModels: string[]; // model ids the user has hidden (quota exhausted, etc.)
 }
 
 interface SettingsState extends AppSettings {
@@ -20,6 +21,7 @@ interface SettingsState extends AppSettings {
   setDefaultSystemPrompt: (v: string) => void;
   setDefaultTemperature: (v: number) => void;
   setDefaultMaxTokens: (v: number) => void;
+  toggleHiddenModel: (id: string) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -29,6 +31,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultSystemPrompt: "",
       defaultTemperature: 0.7,
       defaultMaxTokens: 0,
+      hiddenModels: [],
 
       setApiKey: (provider, key) =>
         set((s) => ({ apiKeys: { ...s.apiKeys, [provider]: key.trim() } })),
@@ -41,6 +44,12 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultSystemPrompt: (defaultSystemPrompt) => set({ defaultSystemPrompt }),
       setDefaultTemperature: (defaultTemperature) => set({ defaultTemperature }),
       setDefaultMaxTokens: (defaultMaxTokens) => set({ defaultMaxTokens }),
+      toggleHiddenModel: (id) =>
+        set((s) => ({
+          hiddenModels: s.hiddenModels.includes(id)
+            ? s.hiddenModels.filter((m) => m !== id)
+            : [...s.hiddenModels, id],
+        })),
     }),
     {
       name: "bhavya-ai-settings-v1",

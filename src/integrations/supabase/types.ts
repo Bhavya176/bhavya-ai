@@ -97,6 +97,39 @@ export type Database = {
           },
         ]
       }
+      model_availability: {
+        Row: {
+          badge: string | null
+          description: string | null
+          enabled: boolean
+          label: string
+          model_id: string
+          provider: string
+          source: string
+          updated_at: string
+        }
+        Insert: {
+          badge?: string | null
+          description?: string | null
+          enabled?: boolean
+          label: string
+          model_id: string
+          provider: string
+          source?: string
+          updated_at?: string
+        }
+        Update: {
+          badge?: string | null
+          description?: string | null
+          enabled?: boolean
+          label?: string
+          model_id?: string
+          provider?: string
+          source?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null

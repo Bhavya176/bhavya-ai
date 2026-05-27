@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,7 +8,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { MODELS, getModel, PROVIDER_KEY_HELP } from "@/lib/models";
+import { getModel, PROVIDER_KEY_HELP, type ModelDef } from "@/lib/models";
+import { useAllModels } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useModelHealth, isModelOk, type ModelHealth } from "@/lib/useModelHealth";
 
@@ -48,14 +49,18 @@ function StatusDot({ status }: { status: Status }) {
 export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const current = getModel(value);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const hiddenModels = useSettingsStore((s) => s.hiddenModels);
+  const toggleHidden = useSettingsStore((s) => s.toggleHiddenModel);
   const { health, refresh, refreshing } = useModelHealth();
+  const all = useAllModels();
+  const visible = all.filter((m) => !hiddenModels.includes(m.id));
 
   const grouped = {
-    lovable: MODELS.filter((m) => m.provider === "lovable"),
-    gemini: MODELS.filter((m) => m.provider === "gemini"),
-    openrouter: MODELS.filter((m) => m.provider === "openrouter"),
-    groq: MODELS.filter((m) => m.provider === "groq"),
-    nvidia: MODELS.filter((m) => m.provider === "nvidia"),
+    lovable: visible.filter((m) => m.provider === "lovable"),
+    gemini: visible.filter((m) => m.provider === "gemini"),
+    openrouter: visible.filter((m) => m.provider === "openrouter"),
+    groq: visible.filter((m) => m.provider === "groq"),
+    nvidia: visible.filter((m) => m.provider === "nvidia"),
   };
 
   const needsKey = (id: string) => {
@@ -132,6 +137,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -146,6 +152,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -160,6 +167,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
         <DropdownMenuSeparator />
@@ -174,8 +182,23 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             locked={needsKey(m.id)}
             status="unknown"
             onSelect={() => onChange(m.id)}
+            onHide={() => toggleHidden(m.id)}
           />
         ))}
+        {hiddenModels.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.preventDefault();
+                hiddenModels.forEach((id) => toggleHidden(id));
+              }}
+              className="text-xs text-muted-foreground"
+            >
+              Show {hiddenModels.length} hidden model{hiddenModels.length === 1 ? "" : "s"}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -188,19 +211,21 @@ function ModelRow({
   status,
   disabled,
   onSelect,
+  onHide,
 }: {
-  model: (typeof MODELS)[number];
+  model: ModelDef;
   active: boolean;
   locked: boolean;
   status: Status;
   disabled?: boolean;
   onSelect: () => void;
+  onHide?: () => void;
 }) {
   return (
     <DropdownMenuItem
       onClick={onSelect}
       disabled={disabled}
-      className={`flex items-start gap-2 py-2 ${disabled ? "opacity-60" : ""}`}
+      className={`group flex items-start gap-2 py-2 ${disabled ? "opacity-60" : ""}`}
     >
       <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
         {active ? (
@@ -231,6 +256,20 @@ function ModelRow({
           <span className="text-xs text-muted-foreground">{model.description}</span>
         )}
       </div>
+      {onHide && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onHide();
+          }}
+          className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground group-hover:flex"
+          title="Hide from selector (e.g. quota exhausted)"
+        >
+          <EyeOff className="h-3 w-3" />
+        </button>
+      )}
     </DropdownMenuItem>
   );
 }
