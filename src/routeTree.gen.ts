@@ -17,6 +17,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiSearchRouteImport } from './routes/api.search'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiChatRouteImport } from './routes/api.chat'
+import { Route as ApiPublicHooksRefreshModelsRouteImport } from './routes/api.public.hooks.refresh-models'
 
 const UsageRoute = UsageRouteImport.update({
   id: '/usage',
@@ -58,6 +59,12 @@ const ApiChatRoute = ApiChatRouteImport.update({
   path: '/api/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicHooksRefreshModelsRoute =
+  ApiPublicHooksRefreshModelsRouteImport.update({
+    id: '/api/public/hooks/refresh-models',
+    path: '/api/public/hooks/refresh-models',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -68,6 +75,7 @@ export interface FileRoutesByFullPath {
   '/api/chat': typeof ApiChatRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -78,6 +86,7 @@ export interface FileRoutesByTo {
   '/api/chat': typeof ApiChatRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -89,6 +98,7 @@ export interface FileRoutesById {
   '/api/chat': typeof ApiChatRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
+  '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -101,6 +111,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/health'
     | '/api/search'
+    | '/api/public/hooks/refresh-models'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -111,6 +122,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/health'
     | '/api/search'
+    | '/api/public/hooks/refresh-models'
   id:
     | '__root__'
     | '/'
@@ -121,6 +133,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/health'
     | '/api/search'
+    | '/api/public/hooks/refresh-models'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -132,6 +145,7 @@ export interface RootRouteChildren {
   ApiChatRoute: typeof ApiChatRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiSearchRoute: typeof ApiSearchRoute
+  ApiPublicHooksRefreshModelsRoute: typeof ApiPublicHooksRefreshModelsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -192,6 +206,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/hooks/refresh-models': {
+      id: '/api/public/hooks/refresh-models'
+      path: '/api/public/hooks/refresh-models'
+      fullPath: '/api/public/hooks/refresh-models'
+      preLoaderRoute: typeof ApiPublicHooksRefreshModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -204,6 +225,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiChatRoute: ApiChatRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiSearchRoute: ApiSearchRoute,
+  ApiPublicHooksRefreshModelsRoute: ApiPublicHooksRefreshModelsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
