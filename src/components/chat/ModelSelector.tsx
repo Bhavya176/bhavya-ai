@@ -193,19 +193,21 @@ function ModelRow({
   status,
   disabled,
   onSelect,
+  onHide,
 }: {
-  model: (typeof MODELS)[number];
+  model: ModelDef;
   active: boolean;
   locked: boolean;
   status: Status;
   disabled?: boolean;
   onSelect: () => void;
+  onHide?: () => void;
 }) {
   return (
     <DropdownMenuItem
       onClick={onSelect}
       disabled={disabled}
-      className={`flex items-start gap-2 py-2 ${disabled ? "opacity-60" : ""}`}
+      className={`group flex items-start gap-2 py-2 ${disabled ? "opacity-60" : ""}`}
     >
       <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
         {active ? (
@@ -236,6 +238,20 @@ function ModelRow({
           <span className="text-xs text-muted-foreground">{model.description}</span>
         )}
       </div>
+      {onHide && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onHide();
+          }}
+          className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground group-hover:flex"
+          title="Hide from selector (e.g. quota exhausted)"
+        >
+          <EyeOff className="h-3 w-3" />
+        </button>
+      )}
     </DropdownMenuItem>
   );
 }
