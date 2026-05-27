@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw } from "lucide-react";
+import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,7 +8,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
-import { MODELS, getModel, PROVIDER_KEY_HELP } from "@/lib/models";
+import { getModel, PROVIDER_KEY_HELP, type ModelDef } from "@/lib/models";
+import { useAllModels } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useModelHealth, isModelOk, type ModelHealth } from "@/lib/useModelHealth";
 
@@ -48,14 +49,18 @@ function StatusDot({ status }: { status: Status }) {
 export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const current = getModel(value);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const hiddenModels = useSettingsStore((s) => s.hiddenModels);
+  const toggleHidden = useSettingsStore((s) => s.toggleHiddenModel);
   const { health, refresh, refreshing } = useModelHealth();
+  const all = useAllModels();
+  const visible = all.filter((m) => !hiddenModels.includes(m.id));
 
   const grouped = {
-    lovable: MODELS.filter((m) => m.provider === "lovable"),
-    gemini: MODELS.filter((m) => m.provider === "gemini"),
-    openrouter: MODELS.filter((m) => m.provider === "openrouter"),
-    groq: MODELS.filter((m) => m.provider === "groq"),
-    nvidia: MODELS.filter((m) => m.provider === "nvidia"),
+    lovable: visible.filter((m) => m.provider === "lovable"),
+    gemini: visible.filter((m) => m.provider === "gemini"),
+    openrouter: visible.filter((m) => m.provider === "openrouter"),
+    groq: visible.filter((m) => m.provider === "groq"),
+    nvidia: visible.filter((m) => m.provider === "nvidia"),
   };
 
   const needsKey = (id: string) => {
