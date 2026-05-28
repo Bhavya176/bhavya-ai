@@ -35,7 +35,9 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
 
 async function handler() {
   try {
-    const [openrouterRows, groqRows] = await Promise.all([fetchOpenRouterFreeModels(), fetchGroqFreeModels()]);
+    const results = await Promise.allSettled([fetchOpenRouterFreeModels(), fetchGroqFreeModels()]);
+    const openrouterRows = results[0].status === "fulfilled" ? results[0].value : [];
+    const groqRows = results[1].status === "fulfilled" ? results[1].value : [];
     const rows = [...openrouterRows, ...groqRows];
 
     if (rows.length === 0) {
@@ -78,4 +80,50 @@ async function handler() {
       { status: 500 },
     );
   }
+}
+
+async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
+  const res = await fetch("https://openrouter.ai/api/v1/models", {
+    headers: { Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`OpenRouter ${res.status}`);
+  const body = (await res.json()) as { data: ORModel[] };
+  const free = body.data.filter(
+    (m) =>
+      m.id?.endsWith(":free") ||
+      (m.pricing?.prompt === "0" && m.pricing?.completion === "0"),
+  );
+  const now = new Date().toISOString();
+  return free.map((m) => {
+    const cleanName = (m.name ?? m.id).replace(/\s*\(free\)\s*/i, "").trim();
+    return {
+      model_id: `openrouter/${m.id}`,
+      provider: "openrouter",
+      label: `${cleanName} (free)`,
+      description: (m.description ?? "").slice(0, 140) || null,
+      badge: "Free",
+      enabled: true,
+      source: "openrouter",
+      updated_at: now,
+    };
+  });
+}
+
+async function fetchGroqFreeModels(): Promise<RegistryRow[]> {
+  const res = await fetch(GROQ_RATE_LIMITS_URL, {
+    headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0" },
+  });
+  if (!res.ok) throw new Error(`Groq ${res.status}`);
+  const html = await res.text();
+  const now = new Date().toISOString();
+  return parseGroqRateLimitRows(html).filter(isGroqChatModel).map((row) => ({
+    model_id: `groq/${row.modelId}`,
+    provider: "groq",
+    label: titleFromModelId(row.modelId),
+    description: `Free plan: ${row.rpm} RPM · ${row.tpm} TPM`,
+    badge: "Groq",
+    enabled: true,
+    source: "groq",
+    updated_at: now,
+  }));
 }
