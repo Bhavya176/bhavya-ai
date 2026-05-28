@@ -6,7 +6,7 @@ import { ModelSelector } from "./ModelSelector";
 import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSpeechRecognition } from "@/lib/voice";
-import { getModel } from "@/lib/models";
+import { useResolveModel } from "@/lib/dynamicModels";
 import type { MessageImage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -50,7 +50,8 @@ export function ChatInput({
 
   const prompts = usePromptsStore((s) => s.prompts);
 
-  const model = getModel(modelId);
+  const resolveModel = useResolveModel();
+  const model = resolveModel(modelId);
   const isImageMode = !!model.isImage;
   const isEditMode = isImageMode && images.length > 0;
 
