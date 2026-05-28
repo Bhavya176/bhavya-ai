@@ -251,7 +251,19 @@ export const Route = createFileRoute("/api/chat")({
                 : `${cfg.label} rejected the API key.`,
             }, 401);
           }
-          return jsonResponse({ error: `${cfg.label} error: ${upstream.status}` }, upstream.status);
+          // Try to extract a useful upstream message
+          let detail = "";
+          try {
+            const parsed = JSON.parse(errText);
+            detail = parsed?.error?.message || parsed?.error || parsed?.message || "";
+            if (typeof detail !== "string") detail = JSON.stringify(detail);
+          } catch {
+            detail = errText.slice(0, 300);
+          }
+          return jsonResponse(
+            { error: `${cfg.label} error ${upstream.status}${detail ? `: ${detail}` : ""}` },
+            upstream.status,
+          );
         }
 
         return new Response(upstream.body, {
