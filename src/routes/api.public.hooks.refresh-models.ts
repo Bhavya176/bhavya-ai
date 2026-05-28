@@ -35,32 +35,8 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
 
 async function handler() {
   try {
-    const res = await fetch("https://openrouter.ai/api/v1/models", {
-      headers: { Accept: "application/json" },
-    });
-    if (!res.ok) {
-      return Response.json({ ok: false, error: `OpenRouter ${res.status}` }, { status: 502 });
-    }
-    const body = (await res.json()) as { data: ORModel[] };
-    const free = body.data.filter(
-      (m) =>
-        m.id?.endsWith(":free") ||
-        (m.pricing?.prompt === "0" && m.pricing?.completion === "0"),
-    );
-
-    const rows = free.map((m) => {
-      const cleanName = (m.name ?? m.id).replace(/\s*\(free\)\s*/i, "").trim();
-      return {
-        model_id: `openrouter/${m.id}`,
-        provider: "openrouter",
-        label: `${cleanName} (free)`,
-        description: (m.description ?? "").slice(0, 140) || null,
-        badge: "Free",
-        enabled: true,
-        source: "openrouter",
-        updated_at: new Date().toISOString(),
-      };
-    });
+    const [openrouterRows, groqRows] = await Promise.all([fetchOpenRouterFreeModels(), fetchGroqFreeModels()]);
+    const rows = [...openrouterRows, ...groqRows];
 
     if (rows.length === 0) {
       return Response.json({ ok: false, error: "no free models returned" }, { status: 502 });
@@ -70,7 +46,7 @@ async function handler() {
     const { data: existing } = await supabaseAdmin
       .from("model_availability")
       .select("model_id")
-      .eq("source", "openrouter");
+      .in("source", ["openrouter", "groq"]);
     const incoming = new Set(rows.map((r) => r.model_id));
     const gone = (existing ?? []).filter((r) => !incoming.has(r.model_id)).map((r) => r.model_id);
 
@@ -91,6 +67,8 @@ async function handler() {
     return Response.json({
       ok: true,
       refreshed: rows.length,
+      openrouter: openrouterRows.length,
+      groq: groqRows.length,
       disabled: gone.length,
       at: new Date().toISOString(),
     });
