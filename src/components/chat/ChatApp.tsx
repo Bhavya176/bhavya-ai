@@ -104,7 +104,7 @@ export function ChatApp() {
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = getModel(conv.modelId);
+    const m = resolveModel(conv.modelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
