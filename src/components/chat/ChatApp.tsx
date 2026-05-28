@@ -81,8 +81,10 @@ export function ChatApp() {
     [conversations, activeId],
   );
 
+  const resolveModel = useResolveModel();
   const modelId = active?.modelId ?? DEFAULT_MODEL_ID;
-  const model = getModel(modelId);
+  const model = resolveModel(modelId);
+
 
   useEffect(() => {
     const el = scrollRef.current;
