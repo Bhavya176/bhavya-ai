@@ -61,3 +61,11 @@ export function useAllModels(): ModelDef[] {
   const after = MODELS.slice(firstOR).filter((m) => m.provider !== "openrouter");
   return [...before, ...openrouter, ...after];
 }
+
+/** Hook: returns a fn that resolves a model id against live + static lists. */
+export function useResolveModel() {
+  const all = useAllModels();
+  return (id: string): ModelDef =>
+    all.find((m) => m.id === id) ?? MODELS.find((m) => m.id === id) ?? MODELS[0];
+}
+
