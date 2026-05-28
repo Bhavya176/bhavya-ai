@@ -21,6 +21,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { ModelSelector } from "@/components/chat/ModelSelector";
 import { SettingsDialog } from "@/components/chat/SettingsDialog";
 import { getModel, DEFAULT_MODEL_ID, MODELS } from "@/lib/models";
+import { useResolveModel } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { streamChat } from "@/lib/streamChat";
 import { recordBattle, type Outcome } from "@/lib/leaderboardStore";
@@ -51,6 +52,7 @@ function ComparePage() {
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const resolveModel = useResolveModel();
 
   const [battle, setBattle] = useState(false);
   const [modelA, setModelA] = useState(DEFAULT_MODEL_ID);
@@ -89,7 +91,7 @@ function ComparePage() {
     setErrs({});
 
     const runOne = async (col: "a" | "b", id: string) => {
-      const m = getModel(id);
+      const m = resolveModel(id);
       const r = await streamChat({
         provider: m.provider,
         modelId: m.modelId,
@@ -117,7 +119,7 @@ function ComparePage() {
       outcome === "b" ? "B wins" :
       outcome === "tie" ? "Tie" : "Both bad";
     toast.success(`Vote recorded — ${label}`, {
-      description: `${getModel(modelA).label} vs ${getModel(modelB).label}`,
+      description: `${resolveModel(modelA).label} vs ${resolveModel(modelB).label}`,
     });
   };
 

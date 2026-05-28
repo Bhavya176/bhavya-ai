@@ -8,6 +8,7 @@ import { MODELS, type ModelDef } from "./models";
 
 interface DynamicState {
   openrouter: ModelDef[] | null;
+  groq: ModelDef[] | null;
   loading: boolean;
   loadedAt: number | null;
   load: () => Promise<void>;
@@ -15,6 +16,7 @@ interface DynamicState {
 
 export const useDynamicModels = create<DynamicState>((set, get) => ({
   openrouter: null,
+  groq: null,
   loading: false,
   loadedAt: null,
   load: async () => {
@@ -23,23 +25,32 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
     try {
       const { data, error } = await supabase
         .from("model_availability")
-        .select("model_id,label,description,badge,enabled")
-        .eq("provider", "openrouter")
+        .select("model_id,provider,label,description,badge,enabled")
+        .in("provider", ["openrouter", "groq"])
         .eq("enabled", true);
       if (error) throw error;
       if (!data || data.length === 0) {
-        set({ openrouter: null, loading: false, loadedAt: Date.now() });
+        set({ openrouter: null, groq: null, loading: false, loadedAt: Date.now() });
         return;
       }
-      const mapped: ModelDef[] = data.map((r) => ({
-        id: r.model_id,
-        label: r.label,
-        provider: "openrouter",
-        modelId: r.model_id.replace(/^openrouter\//, ""),
-        description: r.description ?? undefined,
-        badge: r.badge ?? "Free",
-      }));
-      set({ openrouter: mapped, loading: false, loadedAt: Date.now() });
+      const toModel = (r: (typeof data)[number]): ModelDef | null => {
+        if (r.provider !== "openrouter" && r.provider !== "groq") return null;
+        return {
+          id: r.model_id,
+          label: r.label,
+          provider: r.provider,
+          modelId: r.model_id.replace(new RegExp(`^${r.provider}/`), ""),
+          description: r.description ?? undefined,
+          badge: r.badge ?? "Free",
+        };
+      };
+      const mapped = data.map(toModel).filter((m): m is ModelDef => !!m);
+      set({
+        openrouter: mapped.filter((m) => m.provider === "openrouter"),
+        groq: mapped.filter((m) => m.provider === "groq"),
+        loading: false,
+        loadedAt: Date.now(),
+      });
     } catch {
       set({ loading: false, loadedAt: Date.now() });
     }
@@ -48,18 +59,26 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
 
 /** Hook: triggers a one-time load and returns the effective model list. */
 export function useAllModels(): ModelDef[] {
-  const { openrouter, load, loadedAt } = useDynamicModels();
+  const { openrouter, groq, load, loadedAt } = useDynamicModels();
   useEffect(() => {
     if (!loadedAt) load();
   }, [load, loadedAt]);
-  if (!openrouter || openrouter.length === 0) return MODELS;
-  // Replace openrouter section with live data, keep order of providers.
-  const others = MODELS.filter((m) => m.provider !== "openrouter");
-  const firstOR = MODELS.findIndex((m) => m.provider === "openrouter");
-  if (firstOR < 0) return [...others, ...openrouter];
-  const before = MODELS.slice(0, firstOR).filter((m) => m.provider !== "openrouter");
-  const after = MODELS.slice(firstOR).filter((m) => m.provider !== "openrouter");
-  return [...before, ...openrouter, ...after];
+  let models = MODELS;
+  for (const [provider, live] of [
+    ["openrouter", openrouter],
+    ["groq", groq],
+  ] as const) {
+    if (!live || live.length === 0) continue;
+    const first = models.findIndex((m) => m.provider === provider);
+    if (first < 0) {
+      models = [...models, ...live];
+      continue;
+    }
+    const before = models.slice(0, first).filter((m) => m.provider !== provider);
+    const after = models.slice(first).filter((m) => m.provider !== provider);
+    models = [...before, ...live, ...after];
+  }
+  return models;
 }
 
 /** Hook: returns a fn that resolves a model id against live + static lists. */

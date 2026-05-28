@@ -47,12 +47,12 @@ function StatusDot({ status }: { status: Status }) {
 }
 
 export function ModelSelector({ value, onChange }: ModelSelectorProps) {
-  const current = getModel(value);
+  const all = useAllModels();
+  const current = all.find((m) => m.id === value) ?? getModel(value);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const hiddenModels = useSettingsStore((s) => s.hiddenModels);
   const toggleHidden = useSettingsStore((s) => s.toggleHiddenModel);
   const { health, refresh, refreshing } = useModelHealth();
-  const all = useAllModels();
   const visible = all.filter((m) => !hiddenModels.includes(m.id));
 
   const grouped = {
@@ -64,7 +64,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   };
 
   const needsKey = (id: string) => {
-    const m = getModel(id);
+    const m = all.find((model) => model.id === id) ?? getModel(id);
     const help = PROVIDER_KEY_HELP[m.provider];
     return help.needsUserKey && !apiKeys[m.provider];
   };
