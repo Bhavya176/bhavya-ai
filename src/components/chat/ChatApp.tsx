@@ -13,8 +13,9 @@ import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
-import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
+import { DEFAULT_MODEL_ID } from "@/lib/models";
 import { useResolveModel } from "@/lib/dynamicModels";
+
 
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
