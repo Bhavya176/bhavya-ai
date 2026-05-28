@@ -22,6 +22,14 @@ interface RegistryRow {
   updated_at: string;
 }
 
+interface GroqLimitRow {
+  modelId: string;
+  rpm: string;
+  rpd: string;
+  tpm: string;
+  tpd: string;
+}
+
 const GROQ_RATE_LIMITS_URL = "https://console.groq.com/docs/rate-limits";
 
 export const Route = createFileRoute("/api/public/hooks/refresh-models")({
@@ -126,4 +134,39 @@ async function fetchGroqFreeModels(): Promise<RegistryRow[]> {
     source: "groq",
     updated_at: now,
   }));
+}
+
+function parseGroqRateLimitRows(html: string): GroqLimitRow[] {
+  const rows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
+  return rows.flatMap((match) => {
+    const cells = [...match[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((cell) =>
+      decodeHtml(cell[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()),
+    );
+    if (cells.length < 5) return [];
+    const [modelId, rpm, rpd, tpm, tpd] = cells;
+    if (!modelId || !rpm || !tpm) return [];
+    return [{ modelId, rpm, rpd, tpm, tpd }];
+  });
+}
+
+function isGroqChatModel(row: GroqLimitRow): boolean {
+  if (row.rpm === "-" || row.tpm === "-") return false;
+  return !/(whisper|orpheus|prompt-guard|safeguard)/i.test(row.modelId);
+}
+
+function titleFromModelId(modelId: string): string {
+  return modelId
+    .split("/")
+    .pop()!
+    .replace(/-/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'");
 }
