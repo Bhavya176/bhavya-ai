@@ -1,4 +1,4 @@
-// Daily refresh of OpenRouter free models.
+// Daily refresh of free external models.
 // Called by pg_cron once per day. Public endpoint — no PII, idempotent upserts.
 
 import { createFileRoute } from "@tanstack/react-router";
@@ -10,6 +10,19 @@ interface ORModel {
   description?: string;
   pricing?: { prompt?: string; completion?: string };
 }
+
+interface RegistryRow {
+  model_id: string;
+  provider: "openrouter" | "groq";
+  label: string;
+  description: string | null;
+  badge: string;
+  enabled: boolean;
+  source: "openrouter" | "groq";
+  updated_at: string;
+}
+
+const GROQ_RATE_LIMITS_URL = "https://console.groq.com/docs/rate-limits";
 
 export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   server: {
