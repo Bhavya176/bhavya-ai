@@ -46,6 +46,10 @@ async function handler() {
     const results = await Promise.allSettled([fetchOpenRouterFreeModels(), fetchGroqFreeModels()]);
     const openrouterRows = results[0].status === "fulfilled" ? results[0].value : [];
     const groqRows = results[1].status === "fulfilled" ? results[1].value : [];
+    const refreshedSources = [
+      ...(results[0].status === "fulfilled" ? ["openrouter" as const] : []),
+      ...(results[1].status === "fulfilled" ? ["groq" as const] : []),
+    ];
     const rows = [...openrouterRows, ...groqRows];
 
     if (rows.length === 0) {
@@ -56,7 +60,7 @@ async function handler() {
     const { data: existing } = await supabaseAdmin
       .from("model_availability")
       .select("model_id")
-      .in("source", ["openrouter", "groq"]);
+      .in("source", refreshedSources);
     const incoming = new Set(rows.map((r) => r.model_id));
     const gone = (existing ?? []).filter((r) => !incoming.has(r.model_id)).map((r) => r.model_id);
 
