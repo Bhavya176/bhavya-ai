@@ -13,7 +13,10 @@ import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
-import { getModel, DEFAULT_MODEL_ID } from "@/lib/models";
+import { DEFAULT_MODEL_ID } from "@/lib/models";
+import { useResolveModel } from "@/lib/dynamicModels";
+
+
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
 import { logUsage } from "@/lib/usageStore";
@@ -79,8 +82,10 @@ export function ChatApp() {
     [conversations, activeId],
   );
 
+  const resolveModel = useResolveModel();
   const modelId = active?.modelId ?? DEFAULT_MODEL_ID;
-  const model = getModel(modelId);
+  const model = resolveModel(modelId);
+
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -100,7 +105,7 @@ export function ChatApp() {
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = getModel(conv.modelId);
+    const m = resolveModel(conv.modelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -307,7 +312,7 @@ export function ChatApp() {
     ];
 
     const runOne = async (col: "a" | "b", id: string) => {
-      const m = getModel(id);
+      const m = resolveModel(id);
       const r = await streamChat({
         provider: m.provider,
         modelId: m.modelId,
