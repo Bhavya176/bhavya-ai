@@ -311,7 +311,7 @@ export function ChatApp() {
     ];
 
     const runOne = async (col: "a" | "b", id: string) => {
-      const m = getModel(id);
+      const m = resolveModel(id);
       const r = await streamChat({
         provider: m.provider,
         modelId: m.modelId,
