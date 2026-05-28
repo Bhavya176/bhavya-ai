@@ -270,10 +270,10 @@ export const MODELS: ModelDef[] = [
     badge: "Groq",
   },
   {
-    id: "groq/qwen-qwq-32b",
-    label: "Qwen QwQ 32B",
+    id: "groq/qwen-3-32b",
+    label: "Qwen 3 32B",
     provider: "groq",
-    modelId: "qwen-qwq-32b",
+    modelId: "qwen/qwen3-32b",
     description: "Reasoning model on Groq",
     badge: "Groq",
   },
