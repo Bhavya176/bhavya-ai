@@ -12,7 +12,6 @@ import { ModelSelector } from "./ModelSelector";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
-import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
