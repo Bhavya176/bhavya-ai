@@ -2,7 +2,7 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ArrowLeft, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
-import { getSharedConversation } from "@/lib/share.functions";
+import { getSharedConversation, type SharedMessage } from "@/lib/share.functions";
 
 export const Route = createFileRoute("/share/$shareId")({
   loader: async ({ params }) => {
@@ -89,7 +89,7 @@ function SharePage() {
           </p>
         ) : (
           <div className="space-y-6">
-            {conv.messages.map((m) => (
+            {conv.messages.map((m: SharedMessage) => (
               <div key={m.id} className="space-y-1.5">
                 <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground">
                   <span className="font-semibold">
