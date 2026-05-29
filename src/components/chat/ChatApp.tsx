@@ -494,6 +494,10 @@ export function ChatApp() {
         open={convSettingsOpen}
         onOpenChange={setConvSettingsOpen}
       />
+      <ShareDialog
+        conversationId={active?.id ?? null}
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+      />
     </div>
   );
-}
