@@ -501,3 +501,5 @@ export function ChatApp() {
       />
     </div>
   );
+}
+
