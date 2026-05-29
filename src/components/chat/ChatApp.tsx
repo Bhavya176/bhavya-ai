@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { PanelLeft, Sparkles, Settings2, Columns2 } from "lucide-react";
+import { PanelLeft, Sparkles, Settings2, Columns2, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -10,6 +10,7 @@ import { MessageItem } from "./MessageItem";
 import { ChatInput } from "./ChatInput";
 import { ModelSelector } from "./ModelSelector";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
+import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
@@ -44,6 +45,7 @@ export function ChatApp() {
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [convSettingsOpen, setConvSettingsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -402,6 +404,19 @@ export function ChatApp() {
             size="icon"
             variant="ghost"
             className="h-8 w-8"
+            onClick={() => {
+              if (!active) return;
+              setShareOpen(true);
+            }}
+            title="Share this chat"
+          >
+            <Share2 className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8"
             onClick={() => setConvSettingsOpen(true)}
             title="Conversation settings"
           >
@@ -479,6 +494,12 @@ export function ChatApp() {
         open={convSettingsOpen}
         onOpenChange={setConvSettingsOpen}
       />
+      <ShareDialog
+        conversationId={active?.id ?? null}
+        open={shareOpen}
+        onOpenChange={setShareOpen}
+      />
     </div>
   );
 }
+

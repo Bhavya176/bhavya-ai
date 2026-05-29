@@ -20,6 +20,7 @@ export type Database = {
           id: string
           max_tokens: number | null
           model_id: string
+          share_id: string | null
           system_prompt: string | null
           temperature: number | null
           title: string
@@ -31,6 +32,7 @@ export type Database = {
           id?: string
           max_tokens?: number | null
           model_id: string
+          share_id?: string | null
           system_prompt?: string | null
           temperature?: number | null
           title?: string
@@ -42,6 +44,7 @@ export type Database = {
           id?: string
           max_tokens?: number | null
           model_id?: string
+          share_id?: string | null
           system_prompt?: string | null
           temperature?: number | null
           title?: string
