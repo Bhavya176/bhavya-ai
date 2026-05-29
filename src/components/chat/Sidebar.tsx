@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   MessageSquarePlus,
   MoreHorizontal,
   Pencil,
   Trash2,
+  Share2,
   PanelLeftClose,
   Settings,
   Columns2,
@@ -25,6 +26,7 @@ import { useChatStore } from "@/lib/chatStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
+import { ShareDialog } from "./ShareDialog";
 import { AccountButton } from "./AccountButton";
 import { toast } from "sonner";
 
@@ -61,6 +63,7 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [shareId, setShareId] = useState<string | null>(null);
 
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -133,90 +136,43 @@ export function Sidebar({ onClose }: SidebarProps) {
               Recent
             </p>
             <ul className="space-y-0.5">
-              {sorted.map((c) => {
-                const isActive = c.id === activeId;
-                const isRenaming = renamingId === c.id;
-                return (
-                  <li
-                    key={c.id}
-                    className={cn(
-                      "group relative flex items-center rounded-lg",
-                      isActive
-                        ? "bg-sidebar-accent"
-                        : "hover:bg-sidebar-accent/60",
-                    )}
-                  >
-                    {isRenaming ? (
-                      <Input
-                        autoFocus
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={() => {
-                          renameConversation(c.id, renameValue.trim() || c.title);
-                          setRenamingId(null);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            renameConversation(
-                              c.id,
-                              renameValue.trim() || c.title,
-                            );
-                            setRenamingId(null);
-                          } else if (e.key === "Escape") {
-                            setRenamingId(null);
-                          }
-                        }}
-                        className="h-9 border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-1"
-                      />
-                    ) : (
-                      <Link
-                        to="/"
-                        onClick={() => setActive(c.id)}
-                        className="flex-1 truncate px-3 py-2 text-left text-sm"
-                        title={c.title}
-                      >
-                        {c.title || "New chat"}
-                      </Link>
-                    )}
-
-                    {!isRenaming && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className={cn(
-                              "mr-1 h-7 w-7 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
-                              isActive && "opacity-100",
-                            )}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-40">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setRenamingId(c.id);
-                              setRenameValue(c.title);
-                            }}
-                          >
-                            <Pencil className="mr-2 h-4 w-4" />
-                            Rename
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onClick={() => deleteConversation(c.id)}
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                  </li>
-                );
-              })}
+              {sorted.map((c) => (
+                <ConversationRow
+                  key={c.id}
+                  id={c.id}
+                  title={c.title}
+                  isActive={c.id === activeId}
+                  isRenaming={renamingId === c.id}
+                  renameValue={renameValue}
+                  setRenameValue={setRenameValue}
+                  onPick={() => setActive(c.id)}
+                  onStartRename={() => {
+                    setRenamingId(c.id);
+                    setRenameValue(c.title);
+                  }}
+                  onCommitRename={() => {
+                    renameConversation(c.id, renameValue.trim() || c.title);
+                    setRenamingId(null);
+                  }}
+                  onCancelRename={() => setRenamingId(null)}
+                  onDelete={() => {
+                    const snapshot = c;
+                    deleteConversation(c.id);
+                    toast("Chat deleted", {
+                      action: {
+                        label: "Undo",
+                        onClick: () => {
+                          useChatStore.setState((s) => ({
+                            conversations: [snapshot, ...s.conversations],
+                            activeId: snapshot.id,
+                          }));
+                        },
+                      },
+                    });
+                  }}
+                  onShare={() => setShareId(c.id)}
+                />
+              ))}
             </ul>
           </>
         )}
@@ -244,6 +200,158 @@ export function Sidebar({ onClose }: SidebarProps) {
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
+      <ShareDialog
+        conversationId={shareId}
+        open={!!shareId}
+        onOpenChange={(v) => !v && setShareId(null)}
+      />
     </aside>
+  );
+}
+
+interface RowProps {
+  id: string;
+  title: string;
+  isActive: boolean;
+  isRenaming: boolean;
+  renameValue: string;
+  setRenameValue: (v: string) => void;
+  onPick: () => void;
+  onStartRename: () => void;
+  onCommitRename: () => void;
+  onCancelRename: () => void;
+  onDelete: () => void;
+  onShare: () => void;
+}
+
+function ConversationRow({
+  id,
+  title,
+  isActive,
+  isRenaming,
+  renameValue,
+  setRenameValue,
+  onPick,
+  onStartRename,
+  onCommitRename,
+  onCancelRename,
+  onDelete,
+  onShare,
+}: RowProps) {
+  const [dragX, setDragX] = useState(0);
+  const startX = useRef<number | null>(null);
+  const startY = useRef<number | null>(null);
+  const locked = useRef<"h" | "v" | null>(null);
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    startX.current = e.touches[0].clientX;
+    startY.current = e.touches[0].clientY;
+    locked.current = null;
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    if (startX.current == null || startY.current == null) return;
+    const dx = e.touches[0].clientX - startX.current;
+    const dy = e.touches[0].clientY - startY.current;
+    if (!locked.current) {
+      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
+        locked.current = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+      }
+    }
+    if (locked.current === "h") {
+      setDragX(Math.min(0, dx));
+    }
+  };
+  const onTouchEnd = () => {
+    if (locked.current === "h" && dragX < -90) {
+      onDelete();
+    }
+    setDragX(0);
+    startX.current = null;
+    startY.current = null;
+    locked.current = null;
+  };
+
+  return (
+    <li className="relative overflow-hidden rounded-lg">
+      {dragX < -10 && (
+        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center gap-1 bg-destructive px-4 text-xs font-medium text-destructive-foreground">
+          <Trash2 className="h-4 w-4" />
+          Delete
+        </div>
+      )}
+      <div
+        className={cn(
+          "group relative flex items-center rounded-lg transition-transform",
+          isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
+        )}
+        style={{
+          transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
+          transition: dragX === 0 ? "transform 180ms ease" : "none",
+        }}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+      >
+        {isRenaming ? (
+          <Input
+            autoFocus
+            value={renameValue}
+            onChange={(e) => setRenameValue(e.target.value)}
+            onBlur={onCommitRename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onCommitRename();
+              else if (e.key === "Escape") onCancelRename();
+            }}
+            className="h-9 border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-1"
+          />
+        ) : (
+          <Link
+            to="/"
+            onClick={onPick}
+            className="flex-1 truncate px-3 py-2 text-left text-sm"
+            title={title}
+          >
+            {title || "New chat"}
+          </Link>
+        )}
+
+        {!isRenaming && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className={cn(
+                  "mr-1 h-7 w-7 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
+                  isActive && "opacity-100",
+                )}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={onStartRename}>
+                <Pencil className="mr-2 h-4 w-4" />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onShare}>
+                <Share2 className="mr-2 h-4 w-4" />
+                Share link
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-destructive focus:text-destructive"
+                onClick={onDelete}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
+      {/* swipe hint for mobile only — invisible on desktop */}
+      <span className="sr-only">id-{id}</span>
+    </li>
   );
 }
