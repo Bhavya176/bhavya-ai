@@ -72,17 +72,37 @@ function randomShareId(): string {
 
 export const setConversationShare = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { conversationId: string; enabled: boolean }) => d)
+  .inputValidator(
+    (d: {
+      conversationId: string;
+      enabled: boolean;
+      title?: string;
+      modelId?: string;
+    }) => d,
+  )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
-    const { data: existing, error: readErr } = await supabase
+    const { data: existing } = await supabase
       .from("conversations")
       .select("id,share_id")
       .eq("id", data.conversationId)
       .eq("user_id", userId)
       .maybeSingle();
-    if (readErr || !existing) {
-      throw new Response("Not found", { status: 404 });
+
+    // If the conversation hasn't synced to cloud yet, create a minimal row
+    // so sharing works on brand-new chats.
+    if (!existing) {
+      if (!data.enabled) return { shareId: null as string | null };
+      const nowIso = new Date().toISOString();
+      const { error: insErr } = await supabase.from("conversations").insert({
+        id: data.conversationId,
+        user_id: userId,
+        title: data.title ?? "Shared chat",
+        model_id: data.modelId ?? "google/gemini-2.5-flash",
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+      if (insErr) throw new Response(insErr.message, { status: 500 });
     }
 
     if (!data.enabled) {
@@ -93,7 +113,7 @@ export const setConversationShare = createServerFn({ method: "POST" })
       return { shareId: null as string | null };
     }
 
-    if (existing.share_id) return { shareId: existing.share_id };
+    if (existing?.share_id) return { shareId: existing.share_id };
 
     const shareId = randomShareId();
     const { error: upErr } = await supabase
