@@ -18,6 +18,7 @@ interface DynamicState {
 export const useDynamicModels = create<DynamicState>((set, get) => ({
   openrouter: null,
   groq: null,
+  nvidia: null,
   loading: false,
   loadedAt: null,
   load: async () => {
