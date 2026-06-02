@@ -11,14 +11,16 @@ interface ORModel {
   pricing?: { prompt?: string; completion?: string };
 }
 
+type ProviderSource = "openrouter" | "groq" | "nvidia";
+
 interface RegistryRow {
   model_id: string;
-  provider: "openrouter" | "groq";
+  provider: ProviderSource;
   label: string;
   description: string | null;
   badge: string;
   enabled: boolean;
-  source: "openrouter" | "groq";
+  source: ProviderSource;
   updated_at: string;
 }
 
@@ -31,6 +33,8 @@ interface GroqLimitRow {
 }
 
 const GROQ_RATE_LIMITS_URL = "https://console.groq.com/docs/rate-limits";
+const NVIDIA_PREVIEW_URL =
+  "https://build.nvidia.com/models?filters=nimType%3Anim_type_preview";
 
 export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   server: {
@@ -43,20 +47,26 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
 
 async function handler() {
   try {
-    const results = await Promise.allSettled([fetchOpenRouterFreeModels(), fetchGroqFreeModels()]);
+    const results = await Promise.allSettled([
+      fetchOpenRouterFreeModels(),
+      fetchGroqFreeModels(),
+      fetchNvidiaPreviewModels(),
+    ]);
     const openrouterRows = results[0].status === "fulfilled" ? results[0].value : [];
     const groqRows = results[1].status === "fulfilled" ? results[1].value : [];
-    const refreshedSources = [
-      ...(results[0].status === "fulfilled" ? ["openrouter" as const] : []),
-      ...(results[1].status === "fulfilled" ? ["groq" as const] : []),
+    const nvidiaRows = results[2].status === "fulfilled" ? results[2].value : [];
+    const refreshedSources: ProviderSource[] = [
+      ...(results[0].status === "fulfilled" ? (["openrouter"] as const) : []),
+      ...(results[1].status === "fulfilled" ? (["groq"] as const) : []),
+      ...(results[2].status === "fulfilled" ? (["nvidia"] as const) : []),
     ];
-    const rows = [...openrouterRows, ...groqRows];
+    const rows = [...openrouterRows, ...groqRows, ...nvidiaRows];
 
     if (rows.length === 0) {
       return Response.json({ ok: false, error: "no free models returned" }, { status: 502 });
     }
 
-    // Mark previously-free models that disappeared as disabled
+    // Mark previously-tracked models that disappeared as disabled
     const { data: existing } = await supabaseAdmin
       .from("model_availability")
       .select("model_id")
@@ -83,6 +93,7 @@ async function handler() {
       refreshed: rows.length,
       openrouter: openrouterRows.length,
       groq: groqRows.length,
+      nvidia: nvidiaRows.length,
       disabled: gone.length,
       at: new Date().toISOString(),
     });
@@ -138,6 +149,78 @@ async function fetchGroqFreeModels(): Promise<RegistryRow[]> {
     source: "groq",
     updated_at: now,
   }));
+}
+
+async function fetchNvidiaPreviewModels(): Promise<RegistryRow[]> {
+  const res = await fetch(NVIDIA_PREVIEW_URL, {
+    headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0" },
+  });
+  if (!res.ok) throw new Error(`NVIDIA ${res.status}`);
+  const html = await res.text();
+  // Next.js RSC payload escapes JSON inside string literals — unescape one level.
+  const decoded = html.replace(/\\"/g, '"');
+  const records: Array<Record<string, unknown>> = [];
+  const re = /\{"resourceType":"ENDPOINT"[\s\S]*?"attributes":\[[\s\S]*?\]\}/g;
+  for (const m of decoded.match(re) ?? []) {
+    try {
+      records.push(JSON.parse(m));
+    } catch {
+      // skip malformed
+    }
+  }
+  const now = new Date().toISOString();
+  const seen = new Set<string>();
+  const rows: RegistryRow[] = [];
+  for (const r of records) {
+    const labels = (r.labels as Array<{ key: string; unresolvedValues?: string[] }>) ?? [];
+    const isPreview = labels
+      .find((l) => l.key === "nimType")
+      ?.unresolvedValues?.includes("nim_type_preview");
+    if (!isPreview) continue;
+    const publisher =
+      labels.find((l) => l.key === "publisher")?.unresolvedValues?.[0] ??
+      (r.orgName as string);
+    const name = r.name as string;
+    if (!name || !publisher) continue;
+    if (!isNvidiaChatModel(name, labels)) continue;
+    const modelId = `${publisher}/${name}`;
+    const key = `nvidia/${modelId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const display = (r.displayName as string) || name;
+    rows.push({
+      model_id: key,
+      provider: "nvidia",
+      label: `${display} (NIM)`,
+      description: ((r.description as string) ?? "").slice(0, 140) || null,
+      badge: "NVIDIA",
+      enabled: true,
+      source: "nvidia",
+      updated_at: now,
+    });
+  }
+  return rows;
+}
+
+function isNvidiaChatModel(
+  name: string,
+  labels: Array<{ key: string; unresolvedValues?: string[] }>,
+): boolean {
+  // Exclude vision/video/audio/safety models — chat completions API only.
+  if (
+    /cosmos|riva|video|speaker|voice|whisper|orpheus|streampetr|transfer|detector|pii|safety|guard|moderation/i.test(
+      name,
+    )
+  ) {
+    return false;
+  }
+  // Keep chat/instruct/reasoning text models.
+  if (/instruct|chat|reasoning|thinking|-it$|-it-|nemotron|qwen|llama|mistral|gemma|glm|gpt|step|seed|magistral|minimax/i.test(name)) {
+    return true;
+  }
+  // Fall back to label-based check.
+  const usecase = labels.find((l) => l.key === "usecase")?.unresolvedValues ?? [];
+  return usecase.some((v) => /chat|text|reasoning|instruct/i.test(v));
 }
 
 function parseGroqRateLimitRows(html: string): GroqLimitRow[] {
