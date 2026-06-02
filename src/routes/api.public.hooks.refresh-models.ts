@@ -34,7 +34,7 @@ interface GroqLimitRow {
 
 const GROQ_RATE_LIMITS_URL = "https://console.groq.com/docs/rate-limits";
 const NVIDIA_PREVIEW_URL =
-  "https://build.nvidia.com/models?filters=nimType%3Anim_type_preview";
+  "https://build.nvidia.com/models?filters=nimType%3Anim_type_preview&pageSize=100";
 
 export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   server: {

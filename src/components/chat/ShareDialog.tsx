@@ -21,11 +21,13 @@ import {
 
 interface Props {
   conversationId: string | null;
+  title?: string;
+  modelId?: string;
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }
 
-export function ShareDialog({ conversationId, open, onOpenChange }: Props) {
+export function ShareDialog({ conversationId, title, modelId, open, onOpenChange }: Props) {
   const { user } = useAuth();
   const getState = useServerFn(getConversationShareState);
   const setShare = useServerFn(setConversationShare);
@@ -53,7 +55,7 @@ export function ShareDialog({ conversationId, open, onOpenChange }: Props) {
     if (!conversationId) return;
     setWorking(true);
     try {
-      const r = await setShare({ data: { conversationId, enabled } });
+      const r = await setShare({ data: { conversationId, enabled, title, modelId } });
       setShareId(r.shareId);
       toast.success(enabled ? "Share link created" : "Share link revoked");
     } catch (e) {
