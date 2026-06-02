@@ -55,7 +55,7 @@ export function ShareDialog({ conversationId, title, modelId, open, onOpenChange
     if (!conversationId) return;
     setWorking(true);
     try {
-      const r = await setShare({ data: { conversationId, enabled } });
+      const r = await setShare({ data: { conversationId, enabled, title, modelId } });
       setShareId(r.shareId);
       toast.success(enabled ? "Share link created" : "Share link revoked");
     } catch (e) {
