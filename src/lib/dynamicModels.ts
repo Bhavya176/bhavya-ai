@@ -9,6 +9,7 @@ import { MODELS, type ModelDef } from "./models";
 interface DynamicState {
   openrouter: ModelDef[] | null;
   groq: ModelDef[] | null;
+  nvidia: ModelDef[] | null;
   loading: boolean;
   loadedAt: number | null;
   load: () => Promise<void>;
