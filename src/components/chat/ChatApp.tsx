@@ -496,6 +496,8 @@ export function ChatApp() {
       />
       <ShareDialog
         conversationId={active?.id ?? null}
+        title={active?.title}
+        modelId={active?.modelId}
         open={shareOpen}
         onOpenChange={setShareOpen}
       />
