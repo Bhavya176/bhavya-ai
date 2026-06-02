@@ -28,15 +28,15 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
       const { data, error } = await supabase
         .from("model_availability")
         .select("model_id,provider,label,description,badge,enabled")
-        .in("provider", ["openrouter", "groq"])
+        .in("provider", ["openrouter", "groq", "nvidia"])
         .eq("enabled", true);
       if (error) throw error;
       if (!data || data.length === 0) {
-        set({ openrouter: null, groq: null, loading: false, loadedAt: Date.now() });
+        set({ openrouter: null, groq: null, nvidia: null, loading: false, loadedAt: Date.now() });
         return;
       }
       const toModel = (r: (typeof data)[number]): ModelDef | null => {
-        if (r.provider !== "openrouter" && r.provider !== "groq") return null;
+        if (r.provider !== "openrouter" && r.provider !== "groq" && r.provider !== "nvidia") return null;
         return {
           id: r.model_id,
           label: r.label,
@@ -50,6 +50,7 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
       set({
         openrouter: mapped.filter((m) => m.provider === "openrouter"),
         groq: mapped.filter((m) => m.provider === "groq"),
+        nvidia: mapped.filter((m) => m.provider === "nvidia"),
         loading: false,
         loadedAt: Date.now(),
       });
@@ -61,7 +62,7 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
 
 /** Hook: triggers a one-time load and returns the effective model list. */
 export function useAllModels(): ModelDef[] {
-  const { openrouter, groq, load, loadedAt } = useDynamicModels();
+  const { openrouter, groq, nvidia, load, loadedAt } = useDynamicModels();
   useEffect(() => {
     if (!loadedAt) load();
   }, [load, loadedAt]);
@@ -69,6 +70,7 @@ export function useAllModels(): ModelDef[] {
   for (const [provider, live] of [
     ["openrouter", openrouter],
     ["groq", groq],
+    ["nvidia", nvidia],
   ] as const) {
     if (!live || live.length === 0) continue;
     const first = models.findIndex((m) => m.provider === provider);
