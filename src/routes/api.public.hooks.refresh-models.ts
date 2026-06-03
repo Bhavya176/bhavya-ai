@@ -45,7 +45,26 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   },
 });
 
-async function handler() {
+// Cooldown to prevent abuse: anonymous callers can only trigger a refresh
+// once per hour. Authorized callers (X-Hook-Secret matching HOOK_REFRESH_SECRET)
+// bypass the cooldown — use this from pg_cron / scheduled jobs.
+const COOLDOWN_MS = 60 * 60 * 1000;
+let lastRunAt = 0;
+
+async function handler({ request }: { request: Request }) {
+  const secret = process.env.HOOK_REFRESH_SECRET;
+  const provided = request.headers.get("x-hook-secret");
+  const authorized = !!secret && provided === secret;
+  if (!authorized) {
+    const since = Date.now() - lastRunAt;
+    if (since < COOLDOWN_MS) {
+      return Response.json(
+        { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
+        { status: 429 },
+      );
+    }
+  }
+  lastRunAt = Date.now();
   try {
     const results = await Promise.allSettled([
       fetchOpenRouterFreeModels(),
