@@ -8,6 +8,29 @@
 //    when the client passes `searchContext`.
 
 import { createFileRoute } from "@tanstack/react-router";
+import { createClient } from "@supabase/supabase-js";
+
+/** Verify the Authorization: Bearer <jwt> header against Supabase. Returns
+ * the user id on success, null on any failure. */
+async function verifyAuth(request: Request): Promise<string | null> {
+  const auth = request.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const token = auth.slice(7).trim();
+  if (!token) return null;
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key) return null;
+  try {
+    const sb = createClient(url, key, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await sb.auth.getClaims(token);
+    if (error || !data?.claims?.sub) return null;
+    return data.claims.sub as string;
+  } catch {
+    return null;
+  }
+}
 
 type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
 
