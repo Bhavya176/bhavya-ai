@@ -72,6 +72,11 @@ form.addEventListener("submit", async (e) => {
         messages: history.map((m) => ({ role: m.role, content: m.content })),
       }),
     });
+    if (res.status === 401) {
+      botEl.textContent =
+        "⚠️ Please sign in at bhavya-ai.lovable.app first, then reopen this extension.";
+      return;
+    }
     if (!res.ok || !res.body) {
       botEl.textContent = `⚠️ Request failed (${res.status})`;
       return;

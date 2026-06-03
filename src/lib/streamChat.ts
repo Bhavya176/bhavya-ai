@@ -1,6 +1,7 @@
 import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import type { Provider } from "./models";
 import { TOOL_DEFS, executeTool } from "./tools";
+import { supabase } from "@/integrations/supabase/client";
 
 export interface StreamChatParams {
   provider: Provider;
@@ -90,6 +91,13 @@ async function streamRound(
 }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers["x-user-api-key"] = apiKey;
+  // Attach Supabase session so /api/chat can authorize the user when using
+  // the server's API key (prevents anonymous credit drain).
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+  } catch { /* ignore */ }
 
   let resp: Response;
   try {

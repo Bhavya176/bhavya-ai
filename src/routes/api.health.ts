@@ -118,7 +118,16 @@ export const Route = createFileRoute("/api/health")({
     handlers: {
       GET: async ({ request }) => {
         const url = new URL(request.url);
-        const force = url.searchParams.get("force") === "1";
+        const wantForce = url.searchParams.get("force") === "1";
+        // force=1 pings every model with the server's LOVABLE_API_KEY, which
+        // burns credits. Gate it behind a shared secret so anonymous traffic
+        // can't drain credits.
+        let force = false;
+        if (wantForce) {
+          const secret = process.env.HEALTH_REFRESH_SECRET;
+          const provided = request.headers.get("x-health-secret");
+          if (secret && provided === secret) force = true;
+        }
         const data = await getHealth(force);
         return new Response(JSON.stringify(data), {
           headers: {
