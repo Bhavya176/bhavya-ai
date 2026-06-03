@@ -151,6 +151,24 @@ export const Route = createFileRoute("/api/chat")({
         const userKey = cfg.userKeyAllowed
           ? request.headers.get("x-user-api-key")?.trim() || ""
           : "";
+
+        // Require an authenticated Supabase session whenever the server's
+        // API key would be used (no user-supplied key). This prevents
+        // anonymous traffic from draining server LLM credits.
+        if (!userKey) {
+          const userId = await verifyAuth(request);
+          if (!userId) {
+            return jsonResponse(
+              {
+                error:
+                  "Sign in to use the server's API key, or paste your own " +
+                  `${cfg.label} key in Settings.`,
+              },
+              401,
+            );
+          }
+        }
+
         const apiKey = userKey || process.env[cfg.envVar] || "";
 
         if (!apiKey) {
