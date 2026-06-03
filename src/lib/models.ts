@@ -380,5 +380,27 @@ export const MODELS: ModelDef[] = [
 export const DEFAULT_MODEL_ID = "lovable/gemini-3-flash";
 
 export function getModel(id: string): ModelDef {
-  return MODELS.find((m) => m.id === id) ?? MODELS[0];
+  const found = MODELS.find((m) => m.id === id);
+  if (found) return found;
+  // Unknown id (e.g. a dynamic OpenRouter/Groq/NVIDIA model not in the static
+  // list, or an old usage row for a since-removed model). Derive a sensible
+  // label from the id instead of falling back to MODELS[0], which would
+  // mislabel every unknown row as the default model.
+  const [providerSlug, ...rest] = id.split("/");
+  const provider = (["lovable", "openrouter", "groq", "nvidia", "gemini"] as Provider[])
+    .find((p) => p === providerSlug) ?? "lovable";
+  const tail = rest.join("/") || id;
+  const label = tail
+    .split("/")
+    .pop()!
+    .replace(/[-_:]/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return {
+    id,
+    label,
+    provider,
+    modelId: tail,
+    badge: PROVIDER_LABELS[provider],
+  };
 }
+
