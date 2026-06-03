@@ -1,6 +1,7 @@
 import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import type { Provider } from "./models";
 import { TOOL_DEFS, executeTool } from "./tools";
+import { supabase } from "@/integrations/supabase/client";
 
 export interface StreamChatParams {
   provider: Provider;
