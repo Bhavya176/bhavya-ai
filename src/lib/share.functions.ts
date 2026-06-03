@@ -3,7 +3,6 @@
 // - setConversationShare: authenticated; toggles a share_id on the user's chat
 
 import { createServerFn } from "@tanstack/react-start";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
 export interface SharedMessage {
@@ -26,6 +25,7 @@ export interface SharedConversation {
 export const getSharedConversation = createServerFn({ method: "GET" })
   .inputValidator((d: { shareId: string }) => d)
   .handler(async ({ data }): Promise<SharedConversation | null> => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const shareId = (data.shareId || "").trim();
     if (!shareId || shareId.length > 64) return null;
 
