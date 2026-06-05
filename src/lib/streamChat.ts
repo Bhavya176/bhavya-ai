@@ -125,35 +125,61 @@ async function streamRound(
   const toolAcc: AccumulatedToolCall[] = [];
 
   const handleLine = (line: string) => {
-    if (line.startsWith(":") || line.trim() === "") return false;
-    if (!line.startsWith("data: ")) return false;
-    const jsonStr = line.slice(6).trim();
-    if (jsonStr === "[DONE]") { streamDone = true; return true; }
-    try {
-      const parsed = JSON.parse(jsonStr);
-      const choice = parsed.choices?.[0];
-      const content: string | undefined = choice?.delta?.content;
-      if (content) onDelta(content);
-      const tc = choice?.delta?.tool_calls;
-      if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
-      // Some providers emit final tool_calls on `message` instead.
-      const fullTc = choice?.message?.tool_calls;
-      if (Array.isArray(fullTc)) {
-        for (let i = 0; i < fullTc.length; i++) {
-          const f = fullTc[i];
-          toolAcc[i] = {
-            id: f.id || `call_${i}`,
-            name: f.function?.name || "",
-            argsJson: f.function?.arguments || "",
-          };
-        }
+    const trimmed = line.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith(":")) return false;
+
+    // SSE framing: "data: <json>" and terminator "data: [DONE]"
+    if (trimmed.startsWith("data:")) {
+      const jsonStr = trimmed.slice("data:".length).trim();
+      if (jsonStr === "[DONE]") {
+        streamDone = true;
+        return true;
       }
-      if (choice?.finish_reason) finishReason = choice.finish_reason;
-      extractImages(choice, onImage);
-      return true;
-    } catch {
-      return false; // partial JSON
+
+      try {
+        const parsed = JSON.parse(jsonStr);
+        const choice = parsed.choices?.[0] ?? parsed.choice ?? parsed;
+
+        const content: string | undefined =
+          choice?.delta?.content ??
+          choice?.delta?.text ??
+          choice?.message?.content ??
+          choice?.text;
+
+        if (content) onDelta(content);
+
+        const tc = choice?.delta?.tool_calls;
+        if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
+
+        // Some providers emit final tool_calls on `message` instead.
+        const fullTc = choice?.message?.tool_calls;
+        if (Array.isArray(fullTc)) {
+          for (let i = 0; i < fullTc.length; i++) {
+            const f = fullTc[i];
+            toolAcc[i] = {
+              id: f.id || `call_${i}`,
+              name: f.function?.name || "",
+              argsJson: f.function?.arguments || "",
+            };
+          }
+        }
+
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        extractImages(choice, onImage);
+        return true;
+      } catch {
+        return false; // partial JSON
+      }
     }
+
+    // Fallback: if upstream isn't SSE-framed, treat non-empty lines as raw text.
+    if (trimmed.length > 0) {
+      onDelta(trimmed);
+      return true;
+    }
+
+    return false;
   };
 
   try {

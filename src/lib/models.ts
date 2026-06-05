@@ -1,7 +1,7 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
+export type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -20,6 +20,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   groq: "Groq",
   nvidia: "NVIDIA NIM",
   gemini: "Google Gemini",
+  ollama: "Ollama",
 };
 
 export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; needsUserKey: boolean }> = {
@@ -28,6 +29,7 @@ export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; 
   groq: { url: "https://console.groq.com/keys", envVar: "GROQ_API_KEY", needsUserKey: true },
   nvidia: { url: "https://build.nvidia.com/", envVar: "NVIDIA_API_KEY", needsUserKey: true },
   gemini: { url: "https://aistudio.google.com/apikey", envVar: "GEMINI_API_KEY", needsUserKey: true },
+  ollama: { url: "https://ollama.com/settings/keys", envVar: "OLLAMA_API_KEY", needsUserKey: true },
 };
 
 export const MODELS: ModelDef[] = [
@@ -375,6 +377,50 @@ export const MODELS: ModelDef[] = [
     description: "Previous-gen flash",
     badge: "Gemini",
   },
+
+  // ---- Ollama (optional user API key; base URL configured server-side) ----
+  {
+    "id": "ollama/minimax-m3:cloud",
+    "label": "minimax-m3",
+    "provider": "ollama",
+    "modelId": "minimax-m3:cloud",
+    "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/nemotron-3-ultra:cloud",
+    "label": "nemotron-3-ultra",
+    "provider": "ollama",
+    "modelId": "nemotron-3-ultra:cloud",
+    "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/nemotron-3-super",
+    "label": "nemotron-3-super",
+    "provider": "ollama",
+    "modelId": "nemotron-3-super",
+    "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/qwen3-coder-next",
+    "label": "qwen3-coder-next",
+    "provider": "ollama",
+    "modelId": "qwen3-coder-next",
+    "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/glm-4.7:cloud",
+    "label": "glm-4.7",
+    "provider": "ollama",
+    "modelId": "glm-4.7:cloud",
+    "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/glm-4.6:cloud",
+    "label": "glm-4.6",
+    "provider": "ollama",
+    "modelId": "glm-4.6:cloud",
+    "description": "Run via local Ollama"
+  }
 ];
 
 export const DEFAULT_MODEL_ID = "lovable/gemini-3-flash";
@@ -387,7 +433,7 @@ export function getModel(id: string): ModelDef {
   // label from the id instead of falling back to MODELS[0], which would
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
-  const provider = (["lovable", "openrouter", "groq", "nvidia", "gemini"] as Provider[])
+  const provider = (["lovable", "openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
     .find((p) => p === providerSlug) ?? "lovable";
   const tail = rest.join("/") || id;
   const label = tail

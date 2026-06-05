@@ -26,7 +26,7 @@ interface SettingsDialogProps {
   onOpenChange: (v: boolean) => void;
 }
 
-const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia"];
+const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "ollama"];
 
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   return (
@@ -48,8 +48,8 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
           <TabsContent value="keys" className="mt-4 space-y-5">
             <p className="text-xs text-muted-foreground">
-              Lovable AI models work out of the box. Google Gemini, OpenRouter,
-              Groq, and NVIDIA models need your own API key.
+              Lovable AI models work out of the box. Google Gemini, OpenRouter, Groq, NVIDIA, and
+              Ollama models may need your own API key.
             </p>
             {KEY_PROVIDERS.map((p) => (
               <ApiKeyRow key={p} provider={p} />

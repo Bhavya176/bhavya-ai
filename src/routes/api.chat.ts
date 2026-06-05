@@ -32,7 +32,7 @@ async function verifyAuth(request: Request): Promise<string | null> {
   }
 }
 
-type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini";
+type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 type ContentPart =
   | { type: "text"; text: string }
@@ -100,6 +100,12 @@ const PROVIDER_CONFIG: Record<
     url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
     envVar: "GEMINI_API_KEY",
     label: "Google Gemini",
+    userKeyAllowed: true,
+  },
+  ollama: {
+    url: "https://ollama.com/api/chat",
+    envVar: "OLLAMA_API_KEY",
+    label: "Ollama",
     userKeyAllowed: true,
   },
 };
@@ -305,6 +311,109 @@ export const Route = createFileRoute("/api/chat")({
             { error: `${cfg.label} error ${upstream.status}${detail ? `: ${detail}` : ""}` },
             upstream.status,
           );
+        }
+
+        if (provider === "ollama") {
+          // Ollama streaming is not OpenAI-compatible SSE in all deployments.
+          // Normalize it into OpenAI-style SSE so the UI can always parse
+          // `choices[0].delta.content`.
+          const stream = new ReadableStream({
+            async start(controller) {
+              const reader = upstream.body!.getReader();
+              const decoder = new TextDecoder();
+              let buffer = "";
+
+              const sendSseJson = (obj: unknown) => {
+                controller.enqueue(
+                  new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`),
+                );
+              };
+
+              const sendDone = () => {
+                controller.enqueue(new TextEncoder().encode(`data: [DONE]\n\n`));
+              };
+
+              try {
+                while (true) {
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  buffer += decoder.decode(value, { stream: true });
+
+                  // Try to parse concatenated/NDJSON chunks. Ollama often returns
+                  // something like:
+                  // {"message":{"role":"assistant","content":"..."},"done":false}{...}
+                  // We attempt to extract JSON objects from the buffer.
+                  // This is heuristic but robust enough for the observed format.
+                  while (true) {
+                    const trimmed = buffer.trimStart();
+                    if (!trimmed) break;
+
+                    // Find the first complete JSON object by scanning braces.
+                    let depth = 0;
+                    let startIdx = buffer.indexOf(trimmed);
+                    let endIdx = -1;
+                    for (let i = 0; i < trimmed.length; i++) {
+                      const ch = trimmed[i];
+                      if (ch === "{") depth++;
+                      if (ch === "}") depth--;
+                      if (depth === 0 && ch === "}") {
+                        endIdx = startIdx + i;
+                        break;
+                      }
+                    }
+                    if (endIdx === -1) break; // need more data
+
+                    const jsonStr = buffer.slice(0, endIdx + 1);
+                    buffer = buffer.slice(endIdx + 1);
+
+                    let parsed: any;
+                    try {
+                      parsed = JSON.parse(jsonStr);
+                    } catch {
+                      // If parsing fails, wait for more bytes.
+                      buffer = jsonStr + buffer;
+                      break;
+                    }
+
+                    const role = parsed?.message?.role;
+                    const contentPiece: unknown = parsed?.message?.content;
+                    const doneFlag: boolean = Boolean(parsed?.done);
+
+                    if (role === "assistant" && typeof contentPiece === "string" && contentPiece.length) {
+                      sendSseJson({
+                        choices: [
+                          {
+                            delta: { content: contentPiece },
+                            finish_reason: null,
+                          },
+                        ],
+                      });
+                    }
+
+                    if (doneFlag) {
+                      sendDone();
+                      controller.close();
+                      return;
+                    }
+                  }
+                }
+
+                // If the upstream ended without explicit done, still end SSE.
+                sendDone();
+                controller.close();
+              } catch (e) {
+                controller.error(e);
+              }
+            },
+          });
+
+          return new Response(stream, {
+            headers: {
+              "Content-Type": "text/event-stream",
+              "Cache-Control": "no-cache",
+              Connection: "keep-alive",
+            },
+          });
         }
 
         return new Response(upstream.body, {

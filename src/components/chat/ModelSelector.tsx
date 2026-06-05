@@ -66,6 +66,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     openrouter: visible.filter((m) => m.provider === "openrouter"),
     groq: visible.filter((m) => m.provider === "groq"),
     nvidia: visible.filter((m) => m.provider === "nvidia"),
+    ollama: visible.filter((m) => m.provider === "ollama"),
   };
 
   const needsKey = (id: string) => {
@@ -82,10 +83,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const currentStatus = statusFor(health, current.id, current.provider === "lovable");
 
   const Trigger = (
-    <Button
-      variant="ghost"
-      className="h-9 gap-1.5 px-2 text-sm font-medium hover:bg-accent"
-    >
+    <Button variant="ghost" className="h-9 gap-1.5 px-2 text-sm font-medium hover:bg-accent">
       <Sparkles className="h-3.5 w-3.5 text-primary" />
       <span className="truncate max-w-[180px]">{current.label}</span>
       {current.provider === "lovable" && <StatusDot status={currentStatus} />}
@@ -128,6 +126,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     { label: "OpenRouter · your key", models: grouped.openrouter, isLovable: false },
     { label: "Groq · your key", models: grouped.groq, isLovable: false },
     { label: "NVIDIA NIM · your key", models: grouped.nvidia, isLovable: false },
+    { label: "Ollama · optional key", models: grouped.ollama, isLovable: false },
   ];
 
   if (isMobile) {
@@ -252,13 +251,14 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             />
           );
         })}
-        {(["gemini", "openrouter", "groq", "nvidia"] as const).map((prov) => {
+        {(["gemini", "openrouter", "groq", "nvidia", "ollama"] as const).map((prov) => {
           const list = grouped[prov];
           const labelMap = {
             gemini: "Google Gemini · your key",
             openrouter: "OpenRouter · your key",
             groq: "Groq · your key",
             nvidia: "NVIDIA NIM · your key",
+            ollama: "Ollama · optional key",
           };
           return (
             <div key={prov}>
