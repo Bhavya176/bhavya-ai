@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff } from "lucide-react";
+import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff, Search, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,14 +60,24 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const { health, refresh, refreshing } = useModelHealth();
   const visible = all.filter((m) => !hiddenModels.includes(m.id));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const q = query.trim().toLowerCase();
+  const matches = (m: ModelDef) =>
+    !q ||
+    m.label.toLowerCase().includes(q) ||
+    m.modelId.toLowerCase().includes(q) ||
+    (m.description || "").toLowerCase().includes(q) ||
+    (m.badge || "").toLowerCase().includes(q);
+  const filtered = visible.filter(matches);
 
   const grouped = {
-    lovable: visible.filter((m) => m.provider === "lovable"),
-    gemini: visible.filter((m) => m.provider === "gemini"),
-    openrouter: visible.filter((m) => m.provider === "openrouter"),
-    groq: visible.filter((m) => m.provider === "groq"),
-    nvidia: visible.filter((m) => m.provider === "nvidia"),
-    ollama: visible.filter((m) => m.provider === "ollama"),
+    lovable: filtered.filter((m) => m.provider === "lovable"),
+    gemini: filtered.filter((m) => m.provider === "gemini"),
+    openrouter: filtered.filter((m) => m.provider === "openrouter"),
+    groq: filtered.filter((m) => m.provider === "groq"),
+    nvidia: filtered.filter((m) => m.provider === "nvidia"),
+    ollama: filtered.filter((m) => m.provider === "ollama"),
   };
 
   const needsKey = (id: string) => {
@@ -134,8 +145,31 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
       <Drawer open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DrawerTrigger asChild>{Trigger}</DrawerTrigger>
         <DrawerContent className="max-h-[85vh]">
+          <div className="px-3 pt-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search models…"
+                className="h-9 pl-7 pr-7"
+              />
+              {query && (
+                <button
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
           <div className="overflow-y-auto px-2 pb-6 pt-2">
+            {filtered.length === 0 && (
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">No matching models.</p>
+            )}
             {sections.map((s, i) => (
+              s.models.length === 0 ? null : (
               <div key={s.label} className={i === 0 ? "" : "mt-2 border-t border-border pt-2"}>
                 <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground">
                   <span className="flex items-center gap-1.5">
@@ -197,6 +231,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
                   );
                 })}
               </div>
+              )
             ))}
             {hiddenModels.length > 0 && (
               <button
@@ -216,6 +251,29 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{Trigger}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-80">
+        <div className="px-2 pb-1 pt-1" onKeyDown={(e) => e.stopPropagation()}>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search models…"
+              className="h-8 pl-7 pr-7 text-sm"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+        {filtered.length === 0 && (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">No matching models.</p>
+        )}
+        {grouped.lovable.length > 0 && (
         <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs uppercase tracking-wide text-muted-foreground">
           <span className="flex items-center gap-1.5">
             Lovable AI · no setup
@@ -237,6 +295,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             {refreshing ? "checking" : "recheck"}
           </button>
         </DropdownMenuLabel>
+        )}
         {grouped.lovable.map((m) => {
           const status = statusFor(health, m.id, true);
           return (
@@ -253,6 +312,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
         })}
         {(["gemini", "openrouter", "groq", "nvidia", "ollama"] as const).map((prov) => {
           const list = grouped[prov];
+          if (list.length === 0) return null;
           const labelMap = {
             gemini: "Google Gemini · your key",
             openrouter: "OpenRouter · your key",

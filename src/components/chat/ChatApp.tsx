@@ -32,6 +32,7 @@ export function ChatApp() {
     addMessage,
     updateMessage,
     appendToMessage,
+    appendToReasoning,
     truncateAfter,
     setModel,
   } = useChatStore();
@@ -136,6 +137,7 @@ export function ChatApp() {
       enableTools,
       signal: ctrl.signal,
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
+      onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
       onImage: (img) => {
         const cur = useChatStore
           .getState()

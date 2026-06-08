@@ -13,6 +13,8 @@ import {
   Trophy,
   BarChart3,
   Chrome,
+  Search,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -64,8 +66,16 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
-  const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? conversations.filter((c) => {
+        if (c.title.toLowerCase().includes(q)) return true;
+        return c.messages.some((m) => m.content.toLowerCase().includes(q));
+      })
+    : conversations;
+  const sorted = [...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
@@ -125,15 +135,36 @@ export function Sidebar({ onClose }: SidebarProps) {
         </button>
       </div>
 
-      <div className="mt-3 flex-1 overflow-y-auto px-2 pb-2">
+      <div className="px-3 pt-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search chats…"
+            className="h-8 border-sidebar-border bg-transparent pl-7 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground"
+          />
+          {search && (
+            <button
+              onClick={() => setSearch("")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent"
+              title="Clear"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
         {sorted.length === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            No conversations yet.
+            {q ? "No matches." : "No conversations yet."}
           </p>
         ) : (
           <>
             <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Recent
+              {q ? `${sorted.length} match${sorted.length === 1 ? "" : "es"}` : "Recent"}
             </p>
             <ul className="space-y-0.5">
               {sorted.map((c) => (

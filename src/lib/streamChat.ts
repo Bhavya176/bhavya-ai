@@ -19,6 +19,8 @@ export interface StreamChatParams {
   onImage?: (img: MessageImage) => void;
   /** Called when a tool call appears / progresses / finishes — UI updates. */
   onToolEvent?: (inv: ToolInvocation) => void;
+  /** Streaming reasoning / "thinking" content (DeepSeek R1, QwQ, o-series). */
+  onReasoning?: (chunk: string) => void;
 }
 
 export interface StreamChatResult {
@@ -82,6 +84,7 @@ async function streamRound(
   signal: AbortSignal | undefined,
   onDelta: (s: string) => void,
   onImage: ((img: MessageImage) => void) | undefined,
+  onReasoning: ((s: string) => void) | undefined,
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -148,6 +151,13 @@ async function streamRound(
           choice?.text;
 
         if (content) onDelta(content);
+
+        const reasoning: string | undefined =
+          choice?.delta?.reasoning ??
+          choice?.delta?.reasoning_content ??
+          choice?.message?.reasoning ??
+          choice?.message?.reasoning_content;
+        if (reasoning && onReasoning) onReasoning(reasoning);
 
         const tc = choice?.delta?.tool_calls;
         if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
@@ -260,8 +270,9 @@ export async function streamChat(
 ): Promise<StreamChatResult> {
   const {
     provider, modelId, messages, systemPrompt, temperature, maxTokens,
-    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent,
+    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent, onReasoning,
   } = params;
+
 
   const inProgress: Array<
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
@@ -285,6 +296,7 @@ export async function streamChat(
       signal,
       (chunk) => { assistantTextThisRound += chunk; onDelta(chunk); },
       onImage,
+      onReasoning,
     );
 
     if (!result.ok) return { ok: false, error: result.error, status: result.status };
@@ -311,6 +323,9 @@ export async function streamChat(
         status: "running",
       });
       const exec = await executeTool(tc.name, tc.argsJson);
+      if (exec.images && exec.images.length > 0 && onImage) {
+        for (const img of exec.images) onImage(img);
+      }
       onToolEvent?.({
         id: tc.id,
         name: tc.name,

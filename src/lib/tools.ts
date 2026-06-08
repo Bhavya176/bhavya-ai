@@ -5,6 +5,8 @@
 
 import { runJavaScriptSandboxed } from "./jsRunner";
 import { webSearch } from "./webSearch";
+import { supabase } from "@/integrations/supabase/client";
+import type { MessageImage } from "./types";
 
 export interface ToolDefinition {
   type: "function";
@@ -65,6 +67,24 @@ export const TOOL_DEFS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "generate_image",
+      description:
+        "Generate an image from a text prompt. The image will be displayed to the user automatically. Use this when the user asks to create, draw, paint, or visualize an image. Do NOT embed the result in markdown — it is rendered separately.",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: {
+            type: "string",
+            description: "Detailed visual description of the image to generate.",
+          },
+        },
+        required: ["prompt"],
+      },
+    },
+  },
 ];
 
 /** Result returned by a tool execution — always serialized to a string for the model. */
@@ -73,6 +93,8 @@ export interface ToolExecutionResult {
   output: string;
   /** Compact UI summary, e.g. "= 42" or "5 results". */
   display?: string;
+  /** Images produced by the tool (rendered into the assistant message). */
+  images?: MessageImage[];
 }
 
 function safeMathExpr(expr: string): boolean {
@@ -145,6 +167,41 @@ export async function executeTool(
         ? `ran in ${r.durationMs}ms`
         : `error: ${r.error?.slice(0, 60) ?? "failed"}`,
     };
+  }
+
+  if (name === "generate_image") {
+    const prompt = String(args.prompt || "").trim();
+    if (!prompt) return { ok: false, output: "Missing 'prompt'." };
+    if (prompt.length > 4000) return { ok: false, output: "Prompt too long (max 4000)." };
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const resp = await fetch("/api/generate-image", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt }),
+      });
+      if (!resp.ok) {
+        const j = await resp.json().catch(() => ({}) as { error?: string });
+        return {
+          ok: false,
+          output: `Image generation failed: ${(j as { error?: string }).error || resp.status}`,
+        };
+      }
+      const j = (await resp.json()) as { b64_json?: string };
+      if (!j.b64_json) return { ok: false, output: "Image generation returned no data." };
+      const dataUrl = `data:image/png;base64,${j.b64_json}`;
+      return {
+        ok: true,
+        output: `Image generated successfully for prompt: "${prompt}". It is displayed to the user — do not describe it again unless asked.`,
+        display: `🎨 generated image`,
+        images: [{ dataUrl, mimeType: "image/png", name: "generated.png" }],
+      };
+    } catch (e) {
+      return { ok: false, output: `Error: ${(e as Error).message}` };
+    }
   }
 
   return { ok: false, output: `Unknown tool: ${name}` };
