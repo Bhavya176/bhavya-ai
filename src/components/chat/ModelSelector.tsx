@@ -145,10 +145,39 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
       <Drawer open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DrawerTrigger asChild>{Trigger}</DrawerTrigger>
         <DrawerContent className="max-h-[85vh]">
+          <div className="px-3 pt-3">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search models…"
+                className="h-9 pl-7 pr-7"
+              />
+              {query && (
+                <button
+                  onClick={() => setQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
           <div className="overflow-y-auto px-2 pb-6 pt-2">
+            {filtered.length === 0 && (
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">No matching models.</p>
+            )}
             {sections.map((s, i) => (
+              s.models.length === 0 ? null : (
               <div key={s.label} className={i === 0 ? "" : "mt-2 border-t border-border pt-2"}>
                 <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    {s.label}
+                    {s.meta}
+                  </span>
+                  {s.extra}
+                </div>
                   <span className="flex items-center gap-1.5">
                     {s.label}
                     {s.meta}
