@@ -22,6 +22,11 @@ interface ChatState {
     messageId: string,
     chunk: string,
   ) => void;
+  appendToReasoning: (
+    conversationId: string,
+    messageId: string,
+    chunk: string,
+  ) => void;
   truncateAfter: (conversationId: string, messageId: string) => void;
   setModel: (conversationId: string, modelId: string) => void;
   setSystemPrompt: (conversationId: string, prompt: string) => void;
@@ -131,6 +136,24 @@ export const useChatStore = create<ChatState>()(
                   messages: c.messages.map((m) =>
                     m.id === messageId
                       ? { ...m, content: m.content + chunk }
+                      : m,
+                  ),
+                  updatedAt: Date.now(),
+                },
+          ),
+        }));
+      },
+
+      appendToReasoning: (conversationId, messageId, chunk) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id !== conversationId
+              ? c
+              : {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === messageId
+                      ? { ...m, reasoning: (m.reasoning || "") + chunk }
                       : m,
                   ),
                   updatedAt: Date.now(),
