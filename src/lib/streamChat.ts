@@ -19,6 +19,8 @@ export interface StreamChatParams {
   onImage?: (img: MessageImage) => void;
   /** Called when a tool call appears / progresses / finishes — UI updates. */
   onToolEvent?: (inv: ToolInvocation) => void;
+  /** Streaming reasoning / "thinking" content (DeepSeek R1, QwQ, o-series). */
+  onReasoning?: (chunk: string) => void;
 }
 
 export interface StreamChatResult {
@@ -82,6 +84,7 @@ async function streamRound(
   signal: AbortSignal | undefined,
   onDelta: (s: string) => void,
   onImage: ((img: MessageImage) => void) | undefined,
+  onReasoning: ((s: string) => void) | undefined,
 ): Promise<{
   ok: boolean;
   error?: string;
