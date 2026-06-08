@@ -178,12 +178,6 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
                   </span>
                   {s.extra}
                 </div>
-                  <span className="flex items-center gap-1.5">
-                    {s.label}
-                    {s.meta}
-                  </span>
-                  {s.extra}
-                </div>
                 {s.models.map((m) => {
                   const status = statusFor(health, m.id, s.isLovable);
                   return (
@@ -237,6 +231,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
                   );
                 })}
               </div>
+              )
             ))}
             {hiddenModels.length > 0 && (
               <button
