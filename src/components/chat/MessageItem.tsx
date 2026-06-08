@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Markdown } from "./Markdown";
@@ -115,6 +115,20 @@ export function MessageItem({
           )
         ) : (
           <div className="min-w-0 max-w-full">
+            {message.reasoning && (
+              <details
+                className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
+                open={isStreaming && isLast}
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+                  <Brain className={cn("h-3 w-3", isStreaming && isLast && "animate-pulse")} />
+                  Thinking{isStreaming && isLast ? "…" : ""}
+                </summary>
+                <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                  {message.reasoning}
+                </div>
+              </details>
+            )}
             {message.toolInvocations && message.toolInvocations.length > 0 && (
               <ToolCallList items={message.toolInvocations} />
             )}
