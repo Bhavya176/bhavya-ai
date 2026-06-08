@@ -43,6 +43,8 @@ export interface ChatMessage {
   citations?: Citation[];
   /** tool calls executed during this assistant turn (function calling) */
   toolInvocations?: ToolInvocation[];
+  /** Streaming "thinking" / reasoning content from reasoning models. */
+  reasoning?: string;
 }
 
 export interface Conversation {
