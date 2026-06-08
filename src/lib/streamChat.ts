@@ -295,6 +295,7 @@ export async function streamChat(
       signal,
       (chunk) => { assistantTextThisRound += chunk; onDelta(chunk); },
       onImage,
+      onReasoning,
     );
 
     if (!result.ok) return { ok: false, error: result.error, status: result.status };
