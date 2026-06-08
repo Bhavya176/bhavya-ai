@@ -152,6 +152,13 @@ async function streamRound(
 
         if (content) onDelta(content);
 
+        const reasoning: string | undefined =
+          choice?.delta?.reasoning ??
+          choice?.delta?.reasoning_content ??
+          choice?.message?.reasoning ??
+          choice?.message?.reasoning_content;
+        if (reasoning && onReasoning) onReasoning(reasoning);
+
         const tc = choice?.delta?.tool_calls;
         if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
 
