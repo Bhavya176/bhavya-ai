@@ -251,6 +251,29 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>{Trigger}</DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-80">
+        <div className="px-2 pb-1 pt-1" onKeyDown={(e) => e.stopPropagation()}>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search models…"
+              className="h-8 pl-7 pr-7 text-sm"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+        {filtered.length === 0 && (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">No matching models.</p>
+        )}
+        {grouped.lovable.length > 0 && (
         <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs uppercase tracking-wide text-muted-foreground">
           <span className="flex items-center gap-1.5">
             Lovable AI · no setup
@@ -272,6 +295,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             {refreshing ? "checking" : "recheck"}
           </button>
         </DropdownMenuLabel>
+        )}
         {grouped.lovable.map((m) => {
           const status = statusFor(health, m.id, true);
           return (
@@ -288,6 +312,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
         })}
         {(["gemini", "openrouter", "groq", "nvidia", "ollama"] as const).map((prov) => {
           const list = grouped[prov];
+          if (list.length === 0) return null;
           const labelMap = {
             gemini: "Google Gemini · your key",
             openrouter: "OpenRouter · your key",
