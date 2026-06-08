@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff } from "lucide-react";
+import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff, Search, X } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,14 +60,24 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const { health, refresh, refreshing } = useModelHealth();
   const visible = all.filter((m) => !hiddenModels.includes(m.id));
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const q = query.trim().toLowerCase();
+  const matches = (m: ModelDef) =>
+    !q ||
+    m.label.toLowerCase().includes(q) ||
+    m.modelId.toLowerCase().includes(q) ||
+    (m.description || "").toLowerCase().includes(q) ||
+    (m.badge || "").toLowerCase().includes(q);
+  const filtered = visible.filter(matches);
 
   const grouped = {
-    lovable: visible.filter((m) => m.provider === "lovable"),
-    gemini: visible.filter((m) => m.provider === "gemini"),
-    openrouter: visible.filter((m) => m.provider === "openrouter"),
-    groq: visible.filter((m) => m.provider === "groq"),
-    nvidia: visible.filter((m) => m.provider === "nvidia"),
-    ollama: visible.filter((m) => m.provider === "ollama"),
+    lovable: filtered.filter((m) => m.provider === "lovable"),
+    gemini: filtered.filter((m) => m.provider === "gemini"),
+    openrouter: filtered.filter((m) => m.provider === "openrouter"),
+    groq: filtered.filter((m) => m.provider === "groq"),
+    nvidia: filtered.filter((m) => m.provider === "nvidia"),
+    ollama: filtered.filter((m) => m.provider === "ollama"),
   };
 
   const needsKey = (id: string) => {
