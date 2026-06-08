@@ -323,6 +323,9 @@ export async function streamChat(
         status: "running",
       });
       const exec = await executeTool(tc.name, tc.argsJson);
+      if (exec.images && exec.images.length > 0 && onImage) {
+        for (const img of exec.images) onImage(img);
+      }
       onToolEvent?.({
         id: tc.id,
         name: tc.name,
