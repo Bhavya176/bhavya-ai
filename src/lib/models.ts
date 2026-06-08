@@ -420,6 +420,13 @@ export const MODELS: ModelDef[] = [
     "provider": "ollama",
     "modelId": "glm-4.6:cloud",
     "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/gpt-oss:20b",
+    "label": "gpt-oss:20b",
+    "provider": "ollama",
+    "modelId": "gpt-oss:20b",
+    "description": "Run via local Ollama"
   }
 ];
 
