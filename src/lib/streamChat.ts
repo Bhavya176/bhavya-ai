@@ -270,8 +270,9 @@ export async function streamChat(
 ): Promise<StreamChatResult> {
   const {
     provider, modelId, messages, systemPrompt, temperature, maxTokens,
-    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent,
+    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent, onReasoning,
   } = params;
+
 
   const inProgress: Array<
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
