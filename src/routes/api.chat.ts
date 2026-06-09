@@ -103,7 +103,10 @@ const PROVIDER_CONFIG: Record<
     userKeyAllowed: true,
   },
   ollama: {
-    url: "https://ollama.com/api/chat",
+    // Use OpenAI-compatible endpoint so streaming + max_tokens work uniformly.
+    // The native /api/chat endpoint ignores `max_tokens` and defaults
+    // `num_predict` to a small value, truncating long answers.
+    url: "https://ollama.com/v1/chat/completions",
     envVar: "OLLAMA_API_KEY",
     label: "Ollama",
     userKeyAllowed: true,
