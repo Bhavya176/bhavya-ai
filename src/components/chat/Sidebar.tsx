@@ -307,6 +307,7 @@ interface RowProps {
   id: string;
   title: string;
   isActive: boolean;
+  isPinned: boolean;
   isRenaming: boolean;
   renameValue: string;
   setRenameValue: (v: string) => void;
@@ -314,6 +315,7 @@ interface RowProps {
   onStartRename: () => void;
   onCommitRename: () => void;
   onCancelRename: () => void;
+  onTogglePin: () => void;
   onDelete: () => void;
   onShare: () => void;
 }
@@ -322,6 +324,7 @@ function ConversationRow({
   id,
   title,
   isActive,
+  isPinned,
   isRenaming,
   renameValue,
   setRenameValue,
@@ -329,6 +332,7 @@ function ConversationRow({
   onStartRename,
   onCommitRename,
   onCancelRename,
+  onTogglePin,
   onDelete,
   onShare,
 }: RowProps) {
