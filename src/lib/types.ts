@@ -55,6 +55,8 @@ export interface Conversation {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number; // 0 or undefined = no cap
+  /** When set, this conversation is pinned/favorited to the top of the sidebar. */
+  pinnedAt?: number;
   createdAt: number;
   updatedAt: number;
 }

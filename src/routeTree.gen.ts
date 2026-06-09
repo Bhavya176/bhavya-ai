@@ -18,6 +18,7 @@ import { Route as ShareShareIdRouteImport } from './routes/share.$shareId'
 import { Route as ApiSearchRouteImport } from './routes/api.search'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiGenerateImageRouteImport } from './routes/api.generate-image'
+import { Route as ApiFetchUrlRouteImport } from './routes/api.fetch-url'
 import { Route as ApiChatRouteImport } from './routes/api.chat'
 import { Route as ApiPublicHooksRefreshModelsRouteImport } from './routes/api.public.hooks.refresh-models'
 
@@ -66,6 +67,11 @@ const ApiGenerateImageRoute = ApiGenerateImageRouteImport.update({
   path: '/api/generate-image',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiFetchUrlRoute = ApiFetchUrlRouteImport.update({
+  id: '/api/fetch-url',
+  path: '/api/fetch-url',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
@@ -85,6 +91,7 @@ export interface FileRoutesByFullPath {
   '/leaderboard': typeof LeaderboardRoute
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
@@ -98,6 +105,7 @@ export interface FileRoutesByTo {
   '/leaderboard': typeof LeaderboardRoute
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
@@ -112,6 +120,7 @@ export interface FileRoutesById {
   '/leaderboard': typeof LeaderboardRoute
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
+  '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
@@ -127,6 +136,7 @@ export interface FileRouteTypes {
     | '/leaderboard'
     | '/usage'
     | '/api/chat'
+    | '/api/fetch-url'
     | '/api/generate-image'
     | '/api/health'
     | '/api/search'
@@ -140,6 +150,7 @@ export interface FileRouteTypes {
     | '/leaderboard'
     | '/usage'
     | '/api/chat'
+    | '/api/fetch-url'
     | '/api/generate-image'
     | '/api/health'
     | '/api/search'
@@ -153,6 +164,7 @@ export interface FileRouteTypes {
     | '/leaderboard'
     | '/usage'
     | '/api/chat'
+    | '/api/fetch-url'
     | '/api/generate-image'
     | '/api/health'
     | '/api/search'
@@ -167,6 +179,7 @@ export interface RootRouteChildren {
   LeaderboardRoute: typeof LeaderboardRoute
   UsageRoute: typeof UsageRoute
   ApiChatRoute: typeof ApiChatRoute
+  ApiFetchUrlRoute: typeof ApiFetchUrlRoute
   ApiGenerateImageRoute: typeof ApiGenerateImageRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiSearchRoute: typeof ApiSearchRoute
@@ -239,6 +252,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGenerateImageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/fetch-url': {
+      id: '/api/fetch-url'
+      path: '/api/fetch-url'
+      fullPath: '/api/fetch-url'
+      preLoaderRoute: typeof ApiFetchUrlRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/chat': {
       id: '/api/chat'
       path: '/api/chat'
@@ -263,6 +283,7 @@ const rootRouteChildren: RootRouteChildren = {
   LeaderboardRoute: LeaderboardRoute,
   UsageRoute: UsageRoute,
   ApiChatRoute: ApiChatRoute,
+  ApiFetchUrlRoute: ApiFetchUrlRoute,
   ApiGenerateImageRoute: ApiGenerateImageRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiSearchRoute: ApiSearchRoute,

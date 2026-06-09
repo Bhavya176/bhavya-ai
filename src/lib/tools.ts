@@ -37,6 +37,27 @@ export const TOOL_DEFS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "fetch_url",
+      description:
+        "Fetch a public webpage by URL and return its main readable text content (with title + description). Use this after web_search when you need the FULL contents of a page, not just the snippet — e.g. to summarize, quote, or extract data. Only http(s) URLs. Returns plain text truncated to ~8000 chars.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full http(s) URL of the page to fetch." },
+          maxChars: {
+            type: "integer",
+            description: "Max chars of body text to return (500–20000). Default 8000.",
+            minimum: 500,
+            maximum: 20000,
+          },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "calculator",
       description:
         "Evaluate a math expression precisely. Supports +, -, *, /, %, **, parentheses, and Math.* functions (sin, cos, sqrt, log, etc.). Use this for any arithmetic instead of guessing.",
@@ -131,6 +152,46 @@ export async function executeTool(
       output: JSON.stringify({ query, results: items }, null, 2),
       display: `${items.length} result${items.length === 1 ? "" : "s"} for “${query}”`,
     };
+  }
+
+  if (name === "fetch_url") {
+    const url = String(args.url || "").trim();
+    const maxChars = Math.max(500, Math.min(20000, Number(args.maxChars) || 8000));
+    if (!url) return { ok: false, output: "Missing 'url'." };
+    try {
+      const resp = await fetch("/api/fetch-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, maxChars }),
+      });
+      const j = (await resp.json().catch(() => ({}))) as {
+        url?: string;
+        title?: string;
+        description?: string;
+        text?: string;
+        truncated?: boolean;
+        error?: string;
+      };
+      if (!resp.ok) {
+        return { ok: false, output: `Fetch failed: ${j.error || resp.status}` };
+      }
+      const payload = {
+        url: j.url,
+        title: j.title,
+        description: j.description,
+        truncated: j.truncated,
+        content: j.text,
+      };
+      let host = url;
+      try { host = new URL(url).hostname; } catch { /* ignore */ }
+      return {
+        ok: true,
+        output: JSON.stringify(payload, null, 2),
+        display: `📄 fetched ${host}`,
+      };
+    } catch (e) {
+      return { ok: false, output: `Error: ${(e as Error).message}` };
+    }
   }
 
   if (name === "calculator") {

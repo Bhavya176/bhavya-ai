@@ -15,6 +15,8 @@ import {
   Chrome,
   Search,
   X,
+  Pin,
+  PinOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,6 +61,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     createConversation,
     deleteConversation,
     renameConversation,
+    togglePin,
   } = useChatStore();
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -75,7 +78,13 @@ export function Sidebar({ onClose }: SidebarProps) {
         return c.messages.some((m) => m.content.toLowerCase().includes(q));
       })
     : conversations;
-  const sorted = [...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
+  const pinned = filtered
+    .filter((c) => c.pinnedAt)
+    .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
+  const recent = filtered
+    .filter((c) => !c.pinnedAt)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const totalCount = pinned.length + recent.length;
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
@@ -157,57 +166,111 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
-        {sorted.length === 0 ? (
+        {totalCount === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {q ? "No matches." : "No conversations yet."}
           </p>
         ) : (
           <>
-            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {q ? `${sorted.length} match${sorted.length === 1 ? "" : "es"}` : "Recent"}
-            </p>
-            <ul className="space-y-0.5">
-              {sorted.map((c) => (
-                <ConversationRow
-                  key={c.id}
-                  id={c.id}
-                  title={c.title}
-                  isActive={c.id === activeId}
-                  isRenaming={renamingId === c.id}
-                  renameValue={renameValue}
-                  setRenameValue={setRenameValue}
-                  onPick={() => setActive(c.id)}
-                  onStartRename={() => {
-                    setRenamingId(c.id);
-                    setRenameValue(c.title);
-                  }}
-                  onCommitRename={() => {
-                    renameConversation(c.id, renameValue.trim() || c.title);
-                    setRenamingId(null);
-                  }}
-                  onCancelRename={() => setRenamingId(null)}
-                  onDelete={() => {
-                    const snapshot = c;
-                    deleteConversation(c.id);
-                    toast("Chat deleted", {
-                      action: {
-                        label: "Undo",
-                        onClick: () => {
-                          useChatStore.setState((s) => ({
-                            conversations: [snapshot, ...s.conversations],
-                            activeId: snapshot.id,
-                          }));
-                        },
-                      },
-                    });
-                  }}
-                  onShare={() => setShareId(c.id)}
-                />
-              ))}
-            </ul>
+            {pinned.length > 0 && (
+              <>
+                <p className="flex items-center gap-1 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Pin className="h-3 w-3" />
+                  Pinned
+                </p>
+                <ul className="space-y-0.5">
+                  {pinned.map((c) => (
+                    <ConversationRow
+                      key={c.id}
+                      id={c.id}
+                      title={c.title}
+                      isActive={c.id === activeId}
+                      isPinned
+                      isRenaming={renamingId === c.id}
+                      renameValue={renameValue}
+                      setRenameValue={setRenameValue}
+                      onPick={() => setActive(c.id)}
+                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                      onCommitRename={() => {
+                        renameConversation(c.id, renameValue.trim() || c.title);
+                        setRenamingId(null);
+                      }}
+                      onCancelRename={() => setRenamingId(null)}
+                      onTogglePin={() => togglePin(c.id)}
+                      onDelete={() => {
+                        const snapshot = c;
+                        deleteConversation(c.id);
+                        toast("Chat deleted", {
+                          action: {
+                            label: "Undo",
+                            onClick: () => {
+                              useChatStore.setState((s) => ({
+                                conversations: [snapshot, ...s.conversations],
+                                activeId: snapshot.id,
+                              }));
+                            },
+                          },
+                        });
+                      }}
+                      onShare={() => setShareId(c.id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {recent.length > 0 && (
+              <>
+                <p className={cn(
+                  "px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
+                  pinned.length > 0 && "pt-3",
+                )}>
+                  {q ? `${totalCount} match${totalCount === 1 ? "" : "es"}` : "Recent"}
+                </p>
+                <ul className="space-y-0.5">
+                  {recent.map((c) => (
+                    <ConversationRow
+                      key={c.id}
+                      id={c.id}
+                      title={c.title}
+                      isActive={c.id === activeId}
+                      isPinned={false}
+                      isRenaming={renamingId === c.id}
+                      renameValue={renameValue}
+                      setRenameValue={setRenameValue}
+                      onPick={() => setActive(c.id)}
+                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                      onCommitRename={() => {
+                        renameConversation(c.id, renameValue.trim() || c.title);
+                        setRenamingId(null);
+                      }}
+                      onCancelRename={() => setRenamingId(null)}
+                      onTogglePin={() => togglePin(c.id)}
+                      onDelete={() => {
+                        const snapshot = c;
+                        deleteConversation(c.id);
+                        toast("Chat deleted", {
+                          action: {
+                            label: "Undo",
+                            onClick: () => {
+                              useChatStore.setState((s) => ({
+                                conversations: [snapshot, ...s.conversations],
+                                activeId: snapshot.id,
+                              }));
+                            },
+                          },
+                        });
+                      }}
+                      onShare={() => setShareId(c.id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
       </div>
+
 
       <div className="space-y-1 border-t border-sidebar-border px-2 py-2">
         <Button
@@ -244,6 +307,7 @@ interface RowProps {
   id: string;
   title: string;
   isActive: boolean;
+  isPinned: boolean;
   isRenaming: boolean;
   renameValue: string;
   setRenameValue: (v: string) => void;
@@ -251,6 +315,7 @@ interface RowProps {
   onStartRename: () => void;
   onCommitRename: () => void;
   onCancelRename: () => void;
+  onTogglePin: () => void;
   onDelete: () => void;
   onShare: () => void;
 }
@@ -259,6 +324,7 @@ function ConversationRow({
   id,
   title,
   isActive,
+  isPinned,
   isRenaming,
   renameValue,
   setRenameValue,
@@ -266,6 +332,7 @@ function ConversationRow({
   onStartRename,
   onCommitRename,
   onCancelRename,
+  onTogglePin,
   onDelete,
   onShare,
 }: RowProps) {
@@ -339,10 +406,11 @@ function ConversationRow({
           <Link
             to="/"
             onClick={onPick}
-            className="flex-1 truncate px-3 py-2 text-left text-sm"
+            className="flex flex-1 items-center gap-1.5 truncate px-3 py-2 text-left text-sm"
             title={title}
           >
-            {title || "New chat"}
+            {isPinned && <Pin className="h-3 w-3 shrink-0 text-muted-foreground" />}
+            <span className="truncate">{title || "New chat"}</span>
           </Link>
         )}
 
@@ -362,6 +430,19 @@ function ConversationRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={onTogglePin}>
+                {isPinned ? (
+                  <>
+                    <PinOff className="mr-2 h-4 w-4" />
+                    Unpin
+                  </>
+                ) : (
+                  <>
+                    <Pin className="mr-2 h-4 w-4" />
+                    Pin to top
+                  </>
+                )}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onStartRename}>
                 <Pencil className="mr-2 h-4 w-4" />
                 Rename

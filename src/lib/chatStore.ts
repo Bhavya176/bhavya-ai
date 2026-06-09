@@ -10,6 +10,7 @@ interface ChatState {
   createConversation: (modelId?: string) => string;
   deleteConversation: (id: string) => void;
   renameConversation: (id: string, title: string) => void;
+  togglePin: (id: string) => void;
   setActive: (id: string) => void;
   addMessage: (conversationId: string, msg: ChatMessage) => void;
   updateMessage: (
@@ -86,6 +87,14 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({
           conversations: s.conversations.map((c) =>
             c.id === id ? { ...c, title: title || "Untitled", updatedAt: Date.now() } : c,
+          ),
+        }));
+      },
+
+      togglePin: (id) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === id ? { ...c, pinnedAt: c.pinnedAt ? undefined : Date.now() } : c,
           ),
         }));
       },
