@@ -10,6 +10,7 @@ interface ChatState {
   createConversation: (modelId?: string) => string;
   deleteConversation: (id: string) => void;
   renameConversation: (id: string, title: string) => void;
+  togglePin: (id: string) => void;
   setActive: (id: string) => void;
   addMessage: (conversationId: string, msg: ChatMessage) => void;
   updateMessage: (
