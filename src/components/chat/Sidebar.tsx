@@ -166,57 +166,111 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
-        {sorted.length === 0 ? (
+        {totalCount === 0 ? (
           <p className="px-3 py-6 text-center text-xs text-muted-foreground">
             {q ? "No matches." : "No conversations yet."}
           </p>
         ) : (
           <>
-            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {q ? `${sorted.length} match${sorted.length === 1 ? "" : "es"}` : "Recent"}
-            </p>
-            <ul className="space-y-0.5">
-              {sorted.map((c) => (
-                <ConversationRow
-                  key={c.id}
-                  id={c.id}
-                  title={c.title}
-                  isActive={c.id === activeId}
-                  isRenaming={renamingId === c.id}
-                  renameValue={renameValue}
-                  setRenameValue={setRenameValue}
-                  onPick={() => setActive(c.id)}
-                  onStartRename={() => {
-                    setRenamingId(c.id);
-                    setRenameValue(c.title);
-                  }}
-                  onCommitRename={() => {
-                    renameConversation(c.id, renameValue.trim() || c.title);
-                    setRenamingId(null);
-                  }}
-                  onCancelRename={() => setRenamingId(null)}
-                  onDelete={() => {
-                    const snapshot = c;
-                    deleteConversation(c.id);
-                    toast("Chat deleted", {
-                      action: {
-                        label: "Undo",
-                        onClick: () => {
-                          useChatStore.setState((s) => ({
-                            conversations: [snapshot, ...s.conversations],
-                            activeId: snapshot.id,
-                          }));
-                        },
-                      },
-                    });
-                  }}
-                  onShare={() => setShareId(c.id)}
-                />
-              ))}
-            </ul>
+            {pinned.length > 0 && (
+              <>
+                <p className="flex items-center gap-1 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Pin className="h-3 w-3" />
+                  Pinned
+                </p>
+                <ul className="space-y-0.5">
+                  {pinned.map((c) => (
+                    <ConversationRow
+                      key={c.id}
+                      id={c.id}
+                      title={c.title}
+                      isActive={c.id === activeId}
+                      isPinned
+                      isRenaming={renamingId === c.id}
+                      renameValue={renameValue}
+                      setRenameValue={setRenameValue}
+                      onPick={() => setActive(c.id)}
+                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                      onCommitRename={() => {
+                        renameConversation(c.id, renameValue.trim() || c.title);
+                        setRenamingId(null);
+                      }}
+                      onCancelRename={() => setRenamingId(null)}
+                      onTogglePin={() => togglePin(c.id)}
+                      onDelete={() => {
+                        const snapshot = c;
+                        deleteConversation(c.id);
+                        toast("Chat deleted", {
+                          action: {
+                            label: "Undo",
+                            onClick: () => {
+                              useChatStore.setState((s) => ({
+                                conversations: [snapshot, ...s.conversations],
+                                activeId: snapshot.id,
+                              }));
+                            },
+                          },
+                        });
+                      }}
+                      onShare={() => setShareId(c.id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {recent.length > 0 && (
+              <>
+                <p className={cn(
+                  "px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
+                  pinned.length > 0 && "pt-3",
+                )}>
+                  {q ? `${totalCount} match${totalCount === 1 ? "" : "es"}` : "Recent"}
+                </p>
+                <ul className="space-y-0.5">
+                  {recent.map((c) => (
+                    <ConversationRow
+                      key={c.id}
+                      id={c.id}
+                      title={c.title}
+                      isActive={c.id === activeId}
+                      isPinned={false}
+                      isRenaming={renamingId === c.id}
+                      renameValue={renameValue}
+                      setRenameValue={setRenameValue}
+                      onPick={() => setActive(c.id)}
+                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                      onCommitRename={() => {
+                        renameConversation(c.id, renameValue.trim() || c.title);
+                        setRenamingId(null);
+                      }}
+                      onCancelRename={() => setRenamingId(null)}
+                      onTogglePin={() => togglePin(c.id)}
+                      onDelete={() => {
+                        const snapshot = c;
+                        deleteConversation(c.id);
+                        toast("Chat deleted", {
+                          action: {
+                            label: "Undo",
+                            onClick: () => {
+                              useChatStore.setState((s) => ({
+                                conversations: [snapshot, ...s.conversations],
+                                activeId: snapshot.id,
+                              }));
+                            },
+                          },
+                        });
+                      }}
+                      onShare={() => setShareId(c.id)}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
       </div>
+
 
       <div className="space-y-1 border-t border-sidebar-border px-2 py-2">
         <Button
