@@ -37,6 +37,27 @@ export const TOOL_DEFS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "fetch_url",
+      description:
+        "Fetch a public webpage by URL and return its main readable text content (with title + description). Use this after web_search when you need the FULL contents of a page, not just the snippet — e.g. to summarize, quote, or extract data. Only http(s) URLs. Returns plain text truncated to ~8000 chars.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "Full http(s) URL of the page to fetch." },
+          maxChars: {
+            type: "integer",
+            description: "Max chars of body text to return (500–20000). Default 8000.",
+            minimum: 500,
+            maximum: 20000,
+          },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "calculator",
       description:
         "Evaluate a math expression precisely. Supports +, -, *, /, %, **, parentheses, and Math.* functions (sin, cos, sqrt, log, etc.). Use this for any arithmetic instead of guessing.",
