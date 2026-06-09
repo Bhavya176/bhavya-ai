@@ -61,6 +61,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     createConversation,
     deleteConversation,
     renameConversation,
+    togglePin,
   } = useChatStore();
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -77,7 +78,13 @@ export function Sidebar({ onClose }: SidebarProps) {
         return c.messages.some((m) => m.content.toLowerCase().includes(q));
       })
     : conversations;
-  const sorted = [...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
+  const pinned = filtered
+    .filter((c) => c.pinnedAt)
+    .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
+  const recent = filtered
+    .filter((c) => !c.pinnedAt)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const totalCount = pinned.length + recent.length;
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
