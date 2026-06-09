@@ -91,6 +91,14 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
+      togglePin: (id) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === id ? { ...c, pinnedAt: c.pinnedAt ? undefined : Date.now() } : c,
+          ),
+        }));
+      },
+
       setActive: (id) => set({ activeId: id }),
 
       addMessage: (conversationId, msg) => {
