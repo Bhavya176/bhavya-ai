@@ -154,6 +154,46 @@ export async function executeTool(
     };
   }
 
+  if (name === "fetch_url") {
+    const url = String(args.url || "").trim();
+    const maxChars = Math.max(500, Math.min(20000, Number(args.maxChars) || 8000));
+    if (!url) return { ok: false, output: "Missing 'url'." };
+    try {
+      const resp = await fetch("/api/fetch-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, maxChars }),
+      });
+      const j = (await resp.json().catch(() => ({}))) as {
+        url?: string;
+        title?: string;
+        description?: string;
+        text?: string;
+        truncated?: boolean;
+        error?: string;
+      };
+      if (!resp.ok) {
+        return { ok: false, output: `Fetch failed: ${j.error || resp.status}` };
+      }
+      const payload = {
+        url: j.url,
+        title: j.title,
+        description: j.description,
+        truncated: j.truncated,
+        content: j.text,
+      };
+      let host = url;
+      try { host = new URL(url).hostname; } catch { /* ignore */ }
+      return {
+        ok: true,
+        output: JSON.stringify(payload, null, 2),
+        display: `📄 fetched ${host}`,
+      };
+    } catch (e) {
+      return { ok: false, output: `Error: ${(e as Error).message}` };
+    }
+  }
+
   if (name === "calculator") {
     const expr = String(args.expression || "").trim();
     if (!expr) return { ok: false, output: "Missing 'expression'." };
