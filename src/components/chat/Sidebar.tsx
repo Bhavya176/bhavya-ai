@@ -430,6 +430,19 @@ function ConversationRow({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem onClick={onTogglePin}>
+                {isPinned ? (
+                  <>
+                    <PinOff className="mr-2 h-4 w-4" />
+                    Unpin
+                  </>
+                ) : (
+                  <>
+                    <Pin className="mr-2 h-4 w-4" />
+                    Pin to top
+                  </>
+                )}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onStartRename}>
                 <Pencil className="mr-2 h-4 w-4" />
                 Rename
