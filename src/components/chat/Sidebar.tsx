@@ -406,10 +406,11 @@ function ConversationRow({
           <Link
             to="/"
             onClick={onPick}
-            className="flex-1 truncate px-3 py-2 text-left text-sm"
+            className="flex flex-1 items-center gap-1.5 truncate px-3 py-2 text-left text-sm"
             title={title}
           >
-            {title || "New chat"}
+            {isPinned && <Pin className="h-3 w-3 shrink-0 text-muted-foreground" />}
+            <span className="truncate">{title || "New chat"}</span>
           </Link>
         )}
 
