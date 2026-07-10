@@ -526,6 +526,10 @@ export function ChatApp() {
         open={shareOpen}
         onOpenChange={setShareOpen}
       />
+      <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
+    </div>
+  );
+}
     </div>
   );
 }
