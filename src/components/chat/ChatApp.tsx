@@ -21,6 +21,8 @@ import { useResolveModel } from "@/lib/dynamicModels";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
 import { logUsage } from "@/lib/usageStore";
+import { celebrateOnce } from "@/lib/celebrate";
+import { CommandPalette } from "./CommandPalette";
 import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
