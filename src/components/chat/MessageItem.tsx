@@ -122,7 +122,9 @@ export function MessageItem({
               >
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
                   <Brain className={cn("h-3 w-3", isStreaming && isLast && "animate-pulse")} />
-                  Thinking{isStreaming && isLast ? "…" : ""}
+                  <span className={cn(isStreaming && isLast && "text-shimmer")}>
+                    Thinking{isStreaming && isLast ? "…" : ""}
+                  </span>
                 </summary>
                 <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
                   {message.reasoning}
@@ -158,12 +160,14 @@ export function MessageItem({
             )}
             {!message.content && (!message.generatedImages || message.generatedImages.length === 0) && (!message.toolInvocations || message.toolInvocations.length === 0) && isStreaming && isLast && (
               message.modelId && getModel(message.modelId).isImage ? (
-                <div className="mt-1 flex h-64 w-64 max-w-full animate-pulse flex-col items-center justify-center gap-2 rounded-xl border border-border bg-muted/40 text-muted-foreground">
+                <div className="mt-1 flex h-64 w-64 max-w-full flex-col items-center justify-center gap-2 rounded-xl border border-border skeleton-shimmer text-muted-foreground">
                   <ImageIcon className="h-8 w-8" />
-                  <span className="text-xs">Generating image…</span>
+                  <span className="text-xs text-shimmer">Generating image…</span>
                 </div>
               ) : (
-                <Markdown content="" streaming />
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="text-shimmer font-medium">Thinking…</span>
+                </div>
               )
             )}
             {message.citations && message.citations.length > 0 && (

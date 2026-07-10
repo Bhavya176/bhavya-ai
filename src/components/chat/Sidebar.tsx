@@ -379,12 +379,12 @@ function ConversationRow({
       )}
       <div
         className={cn(
-          "group relative flex items-center rounded-lg transition-transform",
+          "group relative flex items-center rounded-lg hover-lift",
           isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
         )}
         style={{
           transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
-          transition: dragX === 0 ? "transform 180ms ease" : "none",
+          transition: dragX === 0 ? undefined : "none",
         }}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}

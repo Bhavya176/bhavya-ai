@@ -94,10 +94,22 @@ function RootComponent() {
     <AuthProvider>
       <ThemeBridge />
       <CloudSyncBridge />
-      <Outlet />
+      <RouteFade>
+        <Outlet />
+      </RouteFade>
       <InstallPrompt />
       <OnboardingTour />
       <Toaster richColors position="top-center" />
     </AuthProvider>
+  );
+}
+
+import { useRouterState } from "@tanstack/react-router";
+function RouteFade({ children }: { children: React.ReactNode }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  return (
+    <div key={pathname} className="route-fade">
+      {children}
+    </div>
   );
 }

@@ -21,6 +21,8 @@ import { useResolveModel } from "@/lib/dynamicModels";
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
 import { logUsage } from "@/lib/usageStore";
+import { celebrateOnce } from "@/lib/celebrate";
+import { CommandPalette } from "./CommandPalette";
 import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
@@ -210,6 +212,12 @@ export function ChatApp() {
     addMessage(active.id, userMsg);
     const newHistory = [...active.messages, userMsg];
 
+    // Milestones — first message ever, and chat count thresholds
+    celebrateOnce("first-message");
+    const chatCount = useChatStore.getState().conversations.length;
+    if (chatCount >= 10) celebrateOnce("10-chats");
+    if (chatCount >= 100) celebrateOnce("100-chats", { intense: true });
+
     let searchContext: string | undefined;
     let citations: ChatMessage["citations"] | undefined;
     if (opts.webSearch && content.trim()) {
@@ -223,6 +231,13 @@ export function ChatApp() {
     }
 
     await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
+
+    // Milestone — first generated image
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
+    const last = fresh?.messages[fresh.messages.length - 1];
+    if (last?.generatedImages && last.generatedImages.length > 0) {
+      celebrateOnce("first-image");
+    }
   };
   handleSendRef.current = handleSend;
 
@@ -437,17 +452,25 @@ export function ChatApp() {
           <>
             <div ref={scrollRef} className="flex-1 overflow-y-auto">
               {isEmpty ? (
-                <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
-                  <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/15 text-primary">
+                <div className="relative mx-auto flex h-full max-w-2xl flex-col items-center justify-center overflow-hidden px-6 text-center">
+                  <div className="hero-gradient" aria-hidden />
+                  <div className="relative z-10 mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-sm">
                     <Sparkles className="h-6 w-6" />
                   </div>
-                  <h1 className="text-2xl font-semibold tracking-tight">
+                  <h1 className="relative z-10 text-2xl font-semibold tracking-tight">
                     Welcome to Bhavya AI
                   </h1>
-                  <p className="mt-2 text-sm text-muted-foreground">
+                  <p className="relative z-10 mt-2 text-sm text-muted-foreground">
                     You're chatting with{" "}
                     <span className="font-medium text-foreground">{model.label}</span>
                     . Pick a different model anytime.
+                  </p>
+                  <p className="relative z-10 mt-4 text-[11px] text-muted-foreground">
+                    Press{" "}
+                    <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                      ⌘K
+                    </kbd>{" "}
+                    to open the command palette
                   </p>
                 </div>
               ) : (
@@ -503,6 +526,7 @@ export function ChatApp() {
         open={shareOpen}
         onOpenChange={setShareOpen}
       />
+      <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
     </div>
   );
 }
