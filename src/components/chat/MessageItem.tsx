@@ -122,7 +122,9 @@ export function MessageItem({
               >
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
                   <Brain className={cn("h-3 w-3", isStreaming && isLast && "animate-pulse")} />
-                  Thinking{isStreaming && isLast ? "…" : ""}
+                  <span className={cn(isStreaming && isLast && "text-shimmer")}>
+                    Thinking{isStreaming && isLast ? "…" : ""}
+                  </span>
                 </summary>
                 <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
                   {message.reasoning}
