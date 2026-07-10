@@ -212,6 +212,12 @@ export function ChatApp() {
     addMessage(active.id, userMsg);
     const newHistory = [...active.messages, userMsg];
 
+    // Milestones — first message ever, and chat count thresholds
+    celebrateOnce("first-message");
+    const chatCount = useChatStore.getState().conversations.length;
+    if (chatCount >= 10) celebrateOnce("10-chats");
+    if (chatCount >= 100) celebrateOnce("100-chats", { intense: true });
+
     let searchContext: string | undefined;
     let citations: ChatMessage["citations"] | undefined;
     if (opts.webSearch && content.trim()) {
@@ -225,6 +231,13 @@ export function ChatApp() {
     }
 
     await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
+
+    // Milestone — first generated image
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
+    const last = fresh?.messages[fresh.messages.length - 1];
+    if (last?.generatedImages && last.generatedImages.length > 0) {
+      celebrateOnce("first-image");
+    }
   };
   handleSendRef.current = handleSend;
 
