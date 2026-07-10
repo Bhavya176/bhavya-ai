@@ -530,7 +530,4 @@ export function ChatApp() {
     </div>
   );
 }
-    </div>
-  );
-}
 
