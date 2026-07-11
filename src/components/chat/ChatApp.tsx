@@ -568,6 +568,11 @@ export function ChatApp() {
                       onBranch={
                         m.role === "assistant" ? () => handleBranch(m) : undefined
                       }
+                      onRetryWithModel={
+                        m.role === "assistant"
+                          ? (newModelId) => handleRetryWithModel(m, newModelId)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -582,6 +587,10 @@ export function ChatApp() {
                 onStop={handleStop}
                 isStreaming={streamingId !== null}
                 disabled={!active}
+                mode={mode}
+                onModeChange={setMode}
+                auto={auto}
+                onAutoChange={setAuto}
               />
             </div>
           </>
