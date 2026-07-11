@@ -215,6 +215,19 @@ export function ChatInput({
 
             <Button
               size="sm"
+              variant={auto ? "default" : "ghost"}
+              className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
+              onClick={() => onAutoChange(!auto)}
+              title="Auto-pick the cheapest capable model per query"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              Auto
+            </Button>
+
+            <ModePicker value={mode} onChange={onModeChange} />
+
+            <Button
+              size="sm"
               variant={webSearch ? "default" : "ghost"}
               className={cn("h-8 gap-1.5 rounded-full px-2.5 text-xs", webSearch && "")}
               onClick={() => setWebSearch((v) => !v)}
