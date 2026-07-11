@@ -14,8 +14,11 @@ import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
-import { useResolveModel } from "@/lib/dynamicModels";
+import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
+import { getMode, type ModeId } from "@/lib/modes";
+import { autoRoute } from "@/lib/autoRoute";
 
 
 import { streamChat } from "@/lib/streamChat";
