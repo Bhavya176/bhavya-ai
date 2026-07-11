@@ -1,12 +1,20 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Markdown } from "./Markdown";
 import { Citations } from "./Citations";
 import { ToolCallList } from "./ToolCallList";
 import { useSpeechSynthesis } from "@/lib/voice";
 import { getModel } from "@/lib/models";
+import { useAllModels } from "@/lib/dynamicModels";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
