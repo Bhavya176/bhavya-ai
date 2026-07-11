@@ -313,6 +313,28 @@ export function ChatApp() {
     await runCompletion(active.id, fresh?.messages ?? newHistory);
   };
 
+  /** Retry a given assistant message using a different model. Removes the
+   *  chosen assistant reply (and anything after) and re-runs from that turn. */
+  const handleRetryWithModel = async (assistant: ChatMessage, newModelId: string) => {
+    if (!active) return;
+    const idx = active.messages.findIndex((m) => m.id === assistant.id);
+    if (idx < 0) return;
+    const before = active.messages.slice(0, idx);
+    if (before.length === 0) return;
+    truncateAfter(active.id, before[before.length - 1].id);
+    const fresh = useChatStore
+      .getState()
+      .conversations.find((c) => c.id === active.id);
+    await runCompletion(
+      active.id,
+      fresh?.messages ?? before,
+      undefined,
+      undefined,
+      undefined,
+      newModelId,
+    );
+  };
+
   const handleEditResend = async (msg: ChatMessage, newContent: string) => {
     if (!active) return;
     const idx = active.messages.findIndex((m) => m.id === msg.id);
