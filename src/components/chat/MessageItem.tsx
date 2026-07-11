@@ -25,6 +25,7 @@ interface MessageItemProps {
   onRegenerate?: () => void;
   onEditResend?: (newContent: string) => void;
   onBranch?: () => void;
+  onRetryWithModel?: (modelId: string) => void;
 }
 
 export function MessageItem({
@@ -34,11 +35,13 @@ export function MessageItem({
   onRegenerate,
   onEditResend,
   onBranch,
+  onRetryWithModel,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
+  const allModels = useAllModels();
 
   const isUser = message.role === "user";
 
