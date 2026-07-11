@@ -46,6 +46,9 @@ export function ChatApp() {
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const memoryEnabled = useMemoryStore((s) => s.enabled);
+  const memoryFacts = useMemoryStore((s) => s.facts);
+  const addMemoryFact = useMemoryStore((s) => s.addFact);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebar, setMobileSidebar] = useState(false);
@@ -53,9 +56,11 @@ export function ChatApp() {
   const [convSettingsOpen, setConvSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+  const [mode, setMode] = useState<ModeId>("default");
+  const [auto, setAuto] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
