@@ -112,6 +112,8 @@ export function ChatApp() {
     searchContext?: string,
     citations?: ChatMessage["citations"],
     enableTools?: boolean,
+    overrideModelId?: string,
+    activeMode?: ModeId,
   ) => {
     const conv = useChatStore
       .getState()
