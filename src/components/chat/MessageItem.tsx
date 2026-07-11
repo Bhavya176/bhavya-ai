@@ -233,6 +233,28 @@ export function MessageItem({
                 <RotateCcw className="h-3.5 w-3.5" />
               </Button>
             )}
+            {!isUser && onRetryWithModel && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-7 w-7" title="Retry with different model">
+                    <Repeat className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                  <DropdownMenuLabel className="text-xs">Retry with…</DropdownMenuLabel>
+                  {allModels
+                    .filter((m) => !m.isImage && m.id !== message.modelId)
+                    .slice(0, 20)
+                    .map((m) => (
+                      <DropdownMenuItem key={m.id} onClick={() => onRetryWithModel(m.id)}>
+                        <Sparkles className="mr-2 h-3.5 w-3.5" />
+                        <span className="truncate">{m.label}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground">{m.provider}</span>
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {!isUser && onBranch && (
               <Button
                 size="icon"
