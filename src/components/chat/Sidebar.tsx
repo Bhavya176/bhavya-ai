@@ -17,6 +17,7 @@ import {
   X,
   Pin,
   PinOff,
+  Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,10 +28,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
+import { useMemoryStore } from "@/lib/memoryStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
 import { ShareDialog } from "./ShareDialog";
+import { MemoryDialog } from "./MemoryDialog";
 import { AccountButton } from "./AccountButton";
 import { toast } from "sonner";
 
