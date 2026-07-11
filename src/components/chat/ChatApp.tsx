@@ -221,11 +221,22 @@ export function ChatApp() {
     }
   };
 
+  const allModelsList = useAllModels();
+
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean } = {},
+    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
   ) => {
     if (!active) return;
+
+    // /remember slash-intercept: capture a persistent fact.
+    const rememberMatch = content.trim().match(/^\/remember\s+(.+)$/i);
+    if (rememberMatch) {
+      addMemoryFact(rememberMatch[1].trim());
+      toast.success("Saved to memory");
+      return;
+    }
+
     const userMsg: ChatMessage = {
       id: newMessageId(),
       role: "user",
@@ -254,7 +265,24 @@ export function ChatApp() {
       }
     }
 
-    await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
+    // Auto-route: pick cheapest capable model based on prompt/attachments.
+    let routedModelId: string | undefined;
+    if (opts.auto) {
+      const routed = autoRoute({ prompt: content, images: opts.images, models: allModelsList });
+      routedModelId = routed.modelId;
+      const routedModel = resolveModel(routedModelId);
+      toast.message(`Auto → ${routedModel.label}`, { description: routed.reason, duration: 2500 });
+    }
+
+    await runCompletion(
+      active.id,
+      newHistory,
+      searchContext,
+      citations,
+      opts.tools,
+      routedModelId,
+      opts.mode,
+    );
 
     // Milestone — first generated image
     const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
