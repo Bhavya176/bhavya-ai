@@ -1,23 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
+import { ModePicker } from "./ModePicker";
 import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import type { MessageImage } from "@/lib/types";
+import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 interface ChatInputProps {
   modelId: string;
   onModelChange: (id: string) => void;
-  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => void;
+  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
   onStop?: () => void;
   isStreaming: boolean;
   disabled?: boolean;
+  mode: ModeId;
+  onModeChange: (m: ModeId) => void;
+  auto: boolean;
+  onAutoChange: (v: boolean) => void;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
