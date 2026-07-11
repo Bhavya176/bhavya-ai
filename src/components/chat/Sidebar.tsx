@@ -312,6 +312,7 @@ export function Sidebar({ onClose }: SidebarProps) {
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
+      <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       <ShareDialog
         conversationId={shareId}
         open={!!shareId}
