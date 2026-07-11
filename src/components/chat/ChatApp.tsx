@@ -120,7 +120,7 @@ export function ChatApp() {
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = resolveModel(conv.modelId);
+    const m = resolveModel(overrideModelId ?? conv.modelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -137,12 +137,26 @@ export function ChatApp() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
+    // Compose the effective system prompt: user override → memory → mode preset
+    const modeDef = getMode(activeMode ?? mode);
+    const parts: string[] = [];
+    const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
+    if (baseSys) parts.push(baseSys);
+    if (modeDef.systemPrompt) parts.push(modeDef.systemPrompt);
+    if (memoryEnabled) {
+      const mem = buildMemoryPrompt(memoryFacts);
+      if (mem) parts.push(mem);
+    }
+    const finalSystem = parts.join("\n\n") || undefined;
+    const finalTemp =
+      conv.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
+
     const result = await streamChat({
       provider: m.provider,
       modelId: m.modelId,
       messages: history,
-      systemPrompt: conv.systemPrompt ?? (defaultSystemPrompt || undefined),
-      temperature: conv.temperature ?? defaultTemperature,
+      systemPrompt: finalSystem,
+      temperature: finalTemp,
       maxTokens: conv.maxTokens ?? defaultMaxTokens,
       apiKey: apiKeys[m.provider],
       searchContext,
