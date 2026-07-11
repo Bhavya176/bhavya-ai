@@ -45,6 +45,10 @@ export function ChatInput({
   onStop,
   isStreaming,
   disabled,
+  mode,
+  onModeChange,
+  auto,
+  onAutoChange,
 }: ChatInputProps) {
   const [value, setValue] = useState("");
   const [images, setImages] = useState<MessageImage[]>([]);
