@@ -128,16 +128,15 @@ export function MessageItem({
           <div className="min-w-0 max-w-full">
             {message.reasoning && (
               <details
-                className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
-                open={isStreaming && isLast}
+                className="group/reasoning mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-                  <Brain className={cn("h-3 w-3", isStreaming && isLast && "animate-pulse")} />
+                  <Brain className={cn("h-3 w-3 transition-transform group-open/reasoning:rotate-12", isStreaming && isLast && "animate-pulse")} />
                   <span className={cn(isStreaming && isLast && "text-shimmer")}>
-                    Thinking{isStreaming && isLast ? "…" : ""}
+                    {isStreaming && isLast ? "Thinking…" : "Show reasoning"}
                   </span>
                 </summary>
-                <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground animate-message-in">
                   {message.reasoning}
                 </div>
               </details>
