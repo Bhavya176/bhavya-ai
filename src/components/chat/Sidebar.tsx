@@ -17,6 +17,7 @@ import {
   X,
   Pin,
   PinOff,
+  Brain,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,10 +28,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
+import { useMemoryStore } from "@/lib/memoryStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
 import { ShareDialog } from "./ShareDialog";
+import { MemoryDialog } from "./MemoryDialog";
 import { AccountButton } from "./AccountButton";
 import { toast } from "sonner";
 
@@ -68,8 +71,11 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const memoryCount = useMemoryStore((s) => s.facts.length);
+  const memoryEnabled = useMemoryStore((s) => s.enabled);
 
   const q = search.trim().toLowerCase();
   const filtered = q
@@ -141,6 +147,18 @@ export function Sidebar({ onClose }: SidebarProps) {
         >
           <BookMarked className="h-4 w-4" />
           Prompt library
+        </button>
+        <button
+          onClick={() => setMemoryOpen(true)}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <Brain className={cn("h-4 w-4", memoryEnabled && memoryCount > 0 && "text-primary")} />
+          <span className="flex-1 text-left">Memory</span>
+          {memoryCount > 0 && (
+            <span className="rounded bg-sidebar-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {memoryCount}
+            </span>
+          )}
         </button>
       </div>
 
@@ -294,6 +312,7 @@ export function Sidebar({ onClose }: SidebarProps) {
 
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
+      <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       <ShareDialog
         conversationId={shareId}
         open={!!shareId}

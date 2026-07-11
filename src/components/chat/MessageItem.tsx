@@ -1,12 +1,20 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Markdown } from "./Markdown";
 import { Citations } from "./Citations";
 import { ToolCallList } from "./ToolCallList";
 import { useSpeechSynthesis } from "@/lib/voice";
 import { getModel } from "@/lib/models";
+import { useAllModels } from "@/lib/dynamicModels";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -17,6 +25,7 @@ interface MessageItemProps {
   onRegenerate?: () => void;
   onEditResend?: (newContent: string) => void;
   onBranch?: () => void;
+  onRetryWithModel?: (modelId: string) => void;
 }
 
 export function MessageItem({
@@ -26,11 +35,13 @@ export function MessageItem({
   onRegenerate,
   onEditResend,
   onBranch,
+  onRetryWithModel,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
+  const allModels = useAllModels();
 
   const isUser = message.role === "user";
 
@@ -117,16 +128,15 @@ export function MessageItem({
           <div className="min-w-0 max-w-full">
             {message.reasoning && (
               <details
-                className="mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
-                open={isStreaming && isLast}
+                className="group/reasoning mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-                  <Brain className={cn("h-3 w-3", isStreaming && isLast && "animate-pulse")} />
+                  <Brain className={cn("h-3 w-3 transition-transform group-open/reasoning:rotate-12", isStreaming && isLast && "animate-pulse")} />
                   <span className={cn(isStreaming && isLast && "text-shimmer")}>
-                    Thinking{isStreaming && isLast ? "…" : ""}
+                    {isStreaming && isLast ? "Thinking…" : "Show reasoning"}
                   </span>
                 </summary>
-                <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground animate-message-in">
                   {message.reasoning}
                 </div>
               </details>
@@ -222,6 +232,28 @@ export function MessageItem({
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </Button>
+            )}
+            {!isUser && onRetryWithModel && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-7 w-7" title="Retry with different model">
+                    <Repeat className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-80 w-64 overflow-y-auto">
+                  <DropdownMenuLabel className="text-xs">Retry with…</DropdownMenuLabel>
+                  {allModels
+                    .filter((m) => !m.isImage && m.id !== message.modelId)
+                    .slice(0, 20)
+                    .map((m) => (
+                      <DropdownMenuItem key={m.id} onClick={() => onRetryWithModel(m.id)}>
+                        <Sparkles className="mr-2 h-3.5 w-3.5" />
+                        <span className="truncate">{m.label}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground">{m.provider}</span>
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {!isUser && onBranch && (
               <Button

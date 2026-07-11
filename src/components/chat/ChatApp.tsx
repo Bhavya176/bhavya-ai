@@ -14,8 +14,11 @@ import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
-import { useResolveModel } from "@/lib/dynamicModels";
+import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
+import { getMode, type ModeId } from "@/lib/modes";
+import { autoRoute } from "@/lib/autoRoute";
 
 
 import { streamChat } from "@/lib/streamChat";
@@ -43,6 +46,9 @@ export function ChatApp() {
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const memoryEnabled = useMemoryStore((s) => s.enabled);
+  const memoryFacts = useMemoryStore((s) => s.facts);
+  const addMemoryFact = useMemoryStore((s) => s.addFact);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileSidebar, setMobileSidebar] = useState(false);
@@ -50,9 +56,11 @@ export function ChatApp() {
   const [convSettingsOpen, setConvSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+  const [mode, setMode] = useState<ModeId>("default");
+  const [auto, setAuto] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
@@ -104,13 +112,15 @@ export function ChatApp() {
     searchContext?: string,
     citations?: ChatMessage["citations"],
     enableTools?: boolean,
+    overrideModelId?: string,
+    activeMode?: ModeId,
   ) => {
     const conv = useChatStore
       .getState()
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = resolveModel(conv.modelId);
+    const m = resolveModel(overrideModelId ?? conv.modelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -127,12 +137,26 @@ export function ChatApp() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
+    // Compose the effective system prompt: user override → memory → mode preset
+    const modeDef = getMode(activeMode ?? mode);
+    const parts: string[] = [];
+    const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
+    if (baseSys) parts.push(baseSys);
+    if (modeDef.systemPrompt) parts.push(modeDef.systemPrompt);
+    if (memoryEnabled) {
+      const mem = buildMemoryPrompt(memoryFacts);
+      if (mem) parts.push(mem);
+    }
+    const finalSystem = parts.join("\n\n") || undefined;
+    const finalTemp =
+      conv.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
+
     const result = await streamChat({
       provider: m.provider,
       modelId: m.modelId,
       messages: history,
-      systemPrompt: conv.systemPrompt ?? (defaultSystemPrompt || undefined),
-      temperature: conv.temperature ?? defaultTemperature,
+      systemPrompt: finalSystem,
+      temperature: finalTemp,
       maxTokens: conv.maxTokens ?? defaultMaxTokens,
       apiKey: apiKeys[m.provider],
       searchContext,
@@ -197,11 +221,22 @@ export function ChatApp() {
     }
   };
 
+  const allModelsList = useAllModels();
+
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean } = {},
+    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
   ) => {
     if (!active) return;
+
+    // /remember slash-intercept: capture a persistent fact.
+    const rememberMatch = content.trim().match(/^\/remember\s+(.+)$/i);
+    if (rememberMatch) {
+      addMemoryFact(rememberMatch[1].trim());
+      toast.success("Saved to memory");
+      return;
+    }
+
     const userMsg: ChatMessage = {
       id: newMessageId(),
       role: "user",
@@ -230,7 +265,24 @@ export function ChatApp() {
       }
     }
 
-    await runCompletion(active.id, newHistory, searchContext, citations, opts.tools);
+    // Auto-route: pick cheapest capable model based on prompt/attachments.
+    let routedModelId: string | undefined;
+    if (opts.auto) {
+      const routed = autoRoute({ prompt: content, images: opts.images, models: allModelsList });
+      routedModelId = routed.modelId;
+      const routedModel = resolveModel(routedModelId);
+      toast.message(`Auto → ${routedModel.label}`, { description: routed.reason, duration: 2500 });
+    }
+
+    await runCompletion(
+      active.id,
+      newHistory,
+      searchContext,
+      citations,
+      opts.tools,
+      routedModelId,
+      opts.mode,
+    );
 
     // Milestone — first generated image
     const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
@@ -259,6 +311,28 @@ export function ChatApp() {
       .getState()
       .conversations.find((c) => c.id === active.id);
     await runCompletion(active.id, fresh?.messages ?? newHistory);
+  };
+
+  /** Retry a given assistant message using a different model. Removes the
+   *  chosen assistant reply (and anything after) and re-runs from that turn. */
+  const handleRetryWithModel = async (assistant: ChatMessage, newModelId: string) => {
+    if (!active) return;
+    const idx = active.messages.findIndex((m) => m.id === assistant.id);
+    if (idx < 0) return;
+    const before = active.messages.slice(0, idx);
+    if (before.length === 0) return;
+    truncateAfter(active.id, before[before.length - 1].id);
+    const fresh = useChatStore
+      .getState()
+      .conversations.find((c) => c.id === active.id);
+    await runCompletion(
+      active.id,
+      fresh?.messages ?? before,
+      undefined,
+      undefined,
+      undefined,
+      newModelId,
+    );
   };
 
   const handleEditResend = async (msg: ChatMessage, newContent: string) => {
@@ -494,6 +568,11 @@ export function ChatApp() {
                       onBranch={
                         m.role === "assistant" ? () => handleBranch(m) : undefined
                       }
+                      onRetryWithModel={
+                        m.role === "assistant"
+                          ? (newModelId) => handleRetryWithModel(m, newModelId)
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -508,6 +587,10 @@ export function ChatApp() {
                 onStop={handleStop}
                 isStreaming={streamingId !== null}
                 disabled={!active}
+                mode={mode}
+                onModeChange={setMode}
+                auto={auto}
+                onAutoChange={setAuto}
               />
             </div>
           </>

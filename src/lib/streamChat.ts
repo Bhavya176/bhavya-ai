@@ -269,21 +269,22 @@ export async function streamChat(
   params: StreamChatParams,
 ): Promise<StreamChatResult> {
   const {
-    provider, modelId, messages, systemPrompt, temperature, maxTokens,
+    provider, modelId, systemPrompt, temperature, maxTokens,
     apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent, onReasoning,
   } = params;
-
+  let { messages } = params;
 
   const inProgress: Array<
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
     | { role: "tool"; tool_call_id: string; name: string; content: string }
   > = [];
 
-  const MAX_ROUNDS = 5;
+  const MAX_ROUNDS = 8;
+  const MAX_CONTINUATIONS = 3;
+  let continuations = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const body: Record<string, unknown> = {
       provider, modelId, systemPrompt, temperature, maxTokens,
-      // Only inject pre-fetched search context on round 0
       searchContext: round === 0 ? searchContext : undefined,
       messages: buildMessagesForRound(messages, inProgress),
     };
@@ -303,47 +304,56 @@ export async function streamChat(
 
     const tcs = result.toolCalls.filter((t) => t.name);
     if (tcs.length === 0) {
-      // No tool calls — assistant has answered.
+      // Auto-continue on truncation (finish_reason=length).
+      if (
+        result.finishReason === "length" &&
+        continuations < MAX_CONTINUATIONS &&
+        assistantTextThisRound.trim().length > 0
+      ) {
+        continuations++;
+        messages = [
+          ...messages,
+          {
+            id: `_partial_${continuations}`,
+            role: "assistant",
+            content: assistantTextThisRound,
+            createdAt: Date.now(),
+          },
+          {
+            id: `_cont_${continuations}`,
+            role: "user",
+            content:
+              "Continue exactly where you left off. Do NOT repeat any previous text and do not restart with a preface.",
+            createdAt: Date.now(),
+          },
+        ];
+        continue;
+      }
       return { ok: true };
     }
 
-    // Record assistant tool-call turn in our in-progress history
     inProgress.push({
       role: "assistant",
       content: assistantTextThisRound,
       tool_calls: tcs,
     });
 
-    // Execute every tool call sequentially, emit UI events
     for (const tc of tcs) {
-      onToolEvent?.({
-        id: tc.id,
-        name: tc.name,
-        argsJson: tc.argsJson,
-        status: "running",
-      });
+      onToolEvent?.({ id: tc.id, name: tc.name, argsJson: tc.argsJson, status: "running" });
       const exec = await executeTool(tc.name, tc.argsJson);
       if (exec.images && exec.images.length > 0 && onImage) {
         for (const img of exec.images) onImage(img);
       }
       onToolEvent?.({
-        id: tc.id,
-        name: tc.name,
-        argsJson: tc.argsJson,
-        ok: exec.ok,
-        display: exec.display,
-        output: exec.output,
+        id: tc.id, name: tc.name, argsJson: tc.argsJson,
+        ok: exec.ok, display: exec.display, output: exec.output,
         status: exec.ok ? "done" : "error",
       });
       inProgress.push({
-        role: "tool",
-        tool_call_id: tc.id,
-        name: tc.name,
-        content: exec.output,
+        role: "tool", tool_call_id: tc.id, name: tc.name, content: exec.output,
       });
     }
-    // Loop continues — model now sees tool outputs and can answer or call more tools.
   }
 
-  return { ok: false, error: "Tool call loop exceeded 5 rounds" };
+  return { ok: false, error: "Tool call loop exceeded max rounds" };
 }
