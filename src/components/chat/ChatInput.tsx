@@ -87,7 +87,7 @@ export function ChatInput({
   const submit = () => {
     const v = value.trim();
     if ((!v && images.length === 0) || isStreaming || disabled) return;
-    onSend(v, { images: images.length ? images : undefined, webSearch, tools });
+    onSend(v, { images: images.length ? images : undefined, webSearch, tools, auto, mode });
     setValue("");
     setImages([]);
     requestAnimationFrame(() => {
