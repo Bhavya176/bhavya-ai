@@ -71,8 +71,11 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const memoryCount = useMemoryStore((s) => s.facts.length);
+  const memoryEnabled = useMemoryStore((s) => s.enabled);
 
   const q = search.trim().toLowerCase();
   const filtered = q
