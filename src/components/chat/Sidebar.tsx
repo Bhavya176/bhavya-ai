@@ -148,6 +148,18 @@ export function Sidebar({ onClose }: SidebarProps) {
           <BookMarked className="h-4 w-4" />
           Prompt library
         </button>
+        <button
+          onClick={() => setMemoryOpen(true)}
+          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <Brain className={cn("h-4 w-4", memoryEnabled && memoryCount > 0 && "text-primary")} />
+          <span className="flex-1 text-left">Memory</span>
+          {memoryCount > 0 && (
+            <span className="rounded bg-sidebar-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
+              {memoryCount}
+            </span>
+          )}
+        </button>
       </div>
 
       <div className="px-3 pt-2">
