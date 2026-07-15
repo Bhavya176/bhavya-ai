@@ -26,6 +26,7 @@ import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch
 import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
 import { CommandPalette } from "./CommandPalette";
+import { PullToRefresh } from "./PullToRefresh";
 import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
 
 export function ChatApp() {
