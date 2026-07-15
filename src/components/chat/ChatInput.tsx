@@ -240,6 +240,7 @@ export function ChatInput({
             <Button
               size="sm"
               variant={tools ? "default" : "ghost"}
+              data-tour="tools-toggle"
               className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
               onClick={() => setTools((v) => !v)}
               title="Let the model use tools: web search, calculator, JS sandbox"
