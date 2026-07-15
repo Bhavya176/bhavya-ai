@@ -94,7 +94,11 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const currentStatus = statusFor(health, current.id, current.provider === "lovable");
 
   const Trigger = (
-    <Button variant="ghost" className="h-9 gap-1.5 px-2 text-sm font-medium hover:bg-accent">
+    <Button
+      variant="ghost"
+      data-tour="model-selector"
+      className="h-9 gap-1.5 px-2 text-sm font-medium hover:bg-accent"
+    >
       <Sparkles className="h-3.5 w-3.5 text-primary" />
       <span className="truncate max-w-[180px]">{current.label}</span>
       {current.provider === "lovable" && <StatusDot status={currentStatus} />}
