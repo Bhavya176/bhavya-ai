@@ -151,6 +151,7 @@ export function Sidebar({ onClose }: SidebarProps) {
         </button>
         <button
           onClick={() => setMemoryOpen(true)}
+          data-tour="memory"
           className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
         >
           <Brain className={cn("h-4 w-4", memoryEnabled && memoryCount > 0 && "text-primary")} />
