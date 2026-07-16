@@ -100,23 +100,36 @@ function useTargetRect(selector: string | undefined): Rect | null {
       return;
     }
     let raf = 0;
+    let stopped = false;
+    let prev: Rect | null = null;
+    const eq = (a: Rect | null, b: Rect | null) =>
+      a === b ||
+      (!!a && !!b &&
+        a.top === b.top && a.left === b.left &&
+        a.width === b.width && a.height === b.height);
     const measure = () => {
       const el = document.querySelector(selector) as HTMLElement | null;
-      if (!el) {
-        setRect(null);
-        return;
+      const next: Rect | null = el
+        ? (() => {
+            const r = el.getBoundingClientRect();
+            return { top: r.top, left: r.left, width: r.width, height: r.height };
+          })()
+        : null;
+      if (!eq(prev, next)) {
+        prev = next;
+        setRect(next);
       }
-      const r = el.getBoundingClientRect();
-      setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
     };
-    measure();
     const loop = () => {
+      if (stopped) return;
       measure();
       raf = requestAnimationFrame(loop);
     };
+    measure();
     raf = requestAnimationFrame(loop);
     window.addEventListener("resize", measure);
     return () => {
+      stopped = true;
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", measure);
     };
