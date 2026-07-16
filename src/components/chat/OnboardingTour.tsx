@@ -358,6 +358,7 @@ export function OnboardingTour() {
           </motion.div>
         </AnimatePresence>
       </motion.div>
+      )}
     </AnimatePresence>
   );
 }
