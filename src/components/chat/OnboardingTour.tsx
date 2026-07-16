@@ -198,7 +198,7 @@ export function OnboardingTour() {
     setStep(0);
   };
 
-  if (!open || !s) return null;
+  if (!s) return null;
 
   const Icon = s.icon;
   const isLast = step === STEPS.length - 1;
@@ -207,6 +207,7 @@ export function OnboardingTour() {
 
   return (
     <AnimatePresence>
+      {open && (
       <motion.div
         key="tour-overlay"
         initial={{ opacity: 0 }}
