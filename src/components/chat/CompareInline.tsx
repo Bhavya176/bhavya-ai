@@ -32,9 +32,9 @@ export function CompareInline({
   const [modelA, setModelA] = useState(currentModelId);
   const [modelB, setModelB] = useState(() => {
     // pick any other model than A
-    const fallback = currentModelId === "lovable/gemini-2.5-pro"
-      ? "lovable/gpt-5-mini"
-      : "lovable/gemini-2.5-pro";
+    const fallback = currentModelId === "openrouter/deepseek-v3"
+      ? "groq/llama-3.3-70b"
+      : "openrouter/deepseek-v3";
     return fallback;
   });
   const [prompt, setPrompt] = useState("");
