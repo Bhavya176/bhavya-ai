@@ -353,7 +353,7 @@ export const MODELS: ModelDef[] = [
   }
 ];
 
-export const DEFAULT_MODEL_ID = "lovable/gemini-3-flash";
+export const DEFAULT_MODEL_ID = "openrouter/deepseek-v3";
 
 export function getModel(id: string): ModelDef {
   const found = MODELS.find((m) => m.id === id);
@@ -363,8 +363,8 @@ export function getModel(id: string): ModelDef {
   // label from the id instead of falling back to MODELS[0], which would
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
-  const provider = (["lovable", "openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
-    .find((p) => p === providerSlug) ?? "lovable";
+  const provider = (["openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
+    .find((p) => p === providerSlug) ?? "openrouter";
   const tail = rest.join("/") || id;
   const label = tail
     .split("/")
