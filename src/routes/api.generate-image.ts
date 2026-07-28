@@ -1,6 +1,6 @@
-// Server route: /api/generate-image — calls Lovable AI Gateway's image-gen
-// endpoint and returns { b64_json } as JSON. Non-streaming for simplicity, so
-// the browser-side tool runner can await a single response.
+// Server route: /api/generate-image — calls Google Gemini's image generation
+// endpoint using the user's own GEMINI_API_KEY (sent via x-user-api-key header
+// or provided as a server-side env fallback). Returns { b64_json } as JSON.
 
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -48,46 +48,79 @@ export const Route = createFileRoute("/api/generate-image")({
         const prompt = String(body.prompt || "").trim();
         if (!prompt) return json({ error: "Missing prompt" }, 400);
         if (prompt.length > 4000) return json({ error: "Prompt too long" }, 400);
-        const model = body.model || "openai/gpt-image-1-mini";
+        const model = body.model || "gemini-2.5-flash-image";
 
-        const key = process.env.LOVABLE_API_KEY;
-        if (!key) return json({ error: "LOVABLE_API_KEY not configured" }, 500);
+        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
+        const apiKey = userKey || process.env.GEMINI_API_KEY || "";
+        if (!apiKey) {
+          return json(
+            {
+              error:
+                "Image generation requires a Google Gemini API key. Add it in Settings → Google Gemini.",
+              missingKey: "GEMINI_API_KEY",
+            },
+            503,
+          );
+        }
 
-        const isGemini = /gemini/i.test(model);
-        const upstreamBody: Record<string, unknown> = isGemini
-          ? {
-              model,
-              messages: [{ role: "user", content: prompt }],
-              modalities: ["image", "text"],
-            }
-          : { model, prompt, quality: "low", size: "1024x1024", n: 1 };
-
+        // Gemini OpenAI-compatible chat endpoint with image modality.
         let upstream: Response;
         try {
-          upstream = await fetch("https://ai.gateway.lovable.dev/v1/images/generations", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-            body: JSON.stringify(upstreamBody),
-          });
+          upstream = await fetch(
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                model,
+                messages: [{ role: "user", content: prompt }],
+                modalities: ["image", "text"],
+              }),
+            },
+          );
         } catch (err) {
           console.error("[generate-image] fetch failed:", err);
-          return json({ error: "Failed to reach image gateway" }, 502);
+          return json({ error: "Failed to reach Gemini" }, 502);
         }
 
         if (!upstream.ok) {
           const text = await upstream.text().catch(() => "");
-          if (upstream.status === 429) return json({ error: "Image gateway rate-limited. Try again shortly." }, 429);
-          if (upstream.status === 402) return json({ error: "Image gateway credits exhausted." }, 402);
-          return json({ error: `Image gateway ${upstream.status}: ${text.slice(0, 300)}` }, upstream.status);
+          if (upstream.status === 429) return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
+          if (upstream.status === 401) return json({ error: "Gemini rejected the API key." }, 401);
+          return json({ error: `Gemini ${upstream.status}: ${text.slice(0, 300)}` }, upstream.status);
         }
 
         try {
-          const j = (await upstream.json()) as { data?: Array<{ b64_json?: string }> };
-          const b64 = j?.data?.[0]?.b64_json;
+          const j = (await upstream.json()) as {
+            choices?: Array<{
+              message?: {
+                images?: Array<{ image_url?: { url?: string } }>;
+                content?: string | Array<{ type?: string; image_url?: { url?: string } }>;
+              };
+            }>;
+          };
+          const msg = j?.choices?.[0]?.message;
+          // Try multiple response shapes.
+          let dataUrl: string | undefined;
+          const imgs = msg?.images;
+          if (imgs && imgs[0]?.image_url?.url) dataUrl = imgs[0].image_url.url;
+          if (!dataUrl && Array.isArray(msg?.content)) {
+            for (const part of msg!.content as Array<{ type?: string; image_url?: { url?: string } }>) {
+              if (part?.image_url?.url) { dataUrl = part.image_url.url; break; }
+            }
+          }
+          if (!dataUrl) return json({ error: "No image data returned" }, 502);
+          // Strip data URL prefix if present to return raw b64.
+          const b64 = dataUrl.startsWith("data:")
+            ? dataUrl.split(",", 2)[1] ?? ""
+            : dataUrl;
           if (!b64) return json({ error: "No image data returned" }, 502);
           return json({ b64_json: b64 });
         } catch {
-          return json({ error: "Invalid image gateway response" }, 502);
+          return json({ error: "Invalid Gemini response" }, 502);
         }
       },
     },
