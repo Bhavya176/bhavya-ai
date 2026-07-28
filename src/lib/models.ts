@@ -1,7 +1,7 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
+export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
