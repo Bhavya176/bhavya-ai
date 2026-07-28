@@ -56,7 +56,7 @@ function ComparePage() {
 
   const [battle, setBattle] = useState(false);
   const [modelA, setModelA] = useState(DEFAULT_MODEL_ID);
-  const [modelB, setModelB] = useState("lovable/gpt-5-mini");
+  const [modelB, setModelB] = useState("groq/llama-3.3-70b");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState({ a: "", b: "" });
