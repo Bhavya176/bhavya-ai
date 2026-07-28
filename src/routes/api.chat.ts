@@ -32,7 +32,7 @@ async function verifyAuth(request: Request): Promise<string | null> {
   }
 }
 
-type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
+type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 type ContentPart =
   | { type: "text"; text: string }
