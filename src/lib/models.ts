@@ -1,7 +1,7 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "lovable" | "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
+export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -15,7 +15,6 @@ export interface ModelDef {
 }
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
-  lovable: "Lovable AI",
   openrouter: "OpenRouter",
   groq: "Groq",
   nvidia: "NVIDIA NIM",
@@ -24,7 +23,6 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
 };
 
 export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; needsUserKey: boolean }> = {
-  lovable: { url: "", envVar: "LOVABLE_API_KEY", needsUserKey: false },
   openrouter: { url: "https://openrouter.ai/keys", envVar: "OPENROUTER_API_KEY", needsUserKey: true },
   groq: { url: "https://console.groq.com/keys", envVar: "GROQ_API_KEY", needsUserKey: true },
   nvidia: { url: "https://build.nvidia.com/", envVar: "NVIDIA_API_KEY", needsUserKey: true },
@@ -33,95 +31,13 @@ export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; 
 };
 
 export const MODELS: ModelDef[] = [
-  // ---- Lovable AI Gateway (no key needed) ----
+  // ---- Google Gemini direct (requires user GEMINI_API_KEY) — supports image generation ----
   {
-    id: "lovable/gemini-3-flash",
-    label: "Gemini 3 Flash",
-    provider: "lovable",
-    modelId: "google/gemini-3-flash-preview",
-    description: "Fast, balanced default",
-    badge: "Default",
-  },
-  {
-    id: "lovable/gemini-2.5-pro",
-    label: "Gemini 2.5 Pro",
-    provider: "lovable",
-    modelId: "google/gemini-2.5-pro",
-    description: "Top reasoning, multimodal",
-  },
-  {
-    id: "lovable/gemini-2.5-flash",
-    label: "Gemini 2.5 Flash",
-    provider: "lovable",
-    modelId: "google/gemini-2.5-flash",
-    description: "Lower cost & latency",
-  },
-  {
-    id: "lovable/gpt-5",
-    label: "GPT-5",
-    provider: "lovable",
-    modelId: "openai/gpt-5",
-    description: "OpenAI flagship",
-  },
-  {
-    id: "lovable/gpt-5-mini",
-    label: "GPT-5 Mini",
-    provider: "lovable",
-    modelId: "openai/gpt-5-mini",
-    description: "Cheaper GPT-5",
-  },
-  {
-    id: "lovable/gpt-5-nano",
-    label: "GPT-5 Nano",
-    provider: "lovable",
-    modelId: "openai/gpt-5-nano",
-    description: "Fastest, cheapest GPT-5",
-  },
-  {
-    id: "lovable/gpt-5.2",
-    label: "GPT-5.2",
-    provider: "lovable",
-    modelId: "openai/gpt-5.2",
-    description: "Latest OpenAI reasoning",
-  },
-  {
-    id: "lovable/gemini-3.1-pro",
-    label: "Gemini 3.1 Pro (preview)",
-    provider: "lovable",
-    modelId: "google/gemini-3.1-pro-preview",
-    description: "Next-gen Google reasoning",
-  },
-  {
-    id: "lovable/gemini-2.5-flash-lite",
-    label: "Gemini 2.5 Flash-Lite",
-    provider: "lovable",
-    modelId: "google/gemini-2.5-flash-lite",
-    description: "Cheapest, fastest Gemini",
-  },
-  {
-    id: "lovable/gemini-2.5-flash-image",
+    id: "gemini/gemini-2.5-flash-image",
     label: "Gemini 2.5 Flash Image",
-    provider: "lovable",
-    modelId: "google/gemini-2.5-flash-image",
+    provider: "gemini",
+    modelId: "gemini-2.5-flash-image",
     description: "Nano Banana — image generation",
-    badge: "Image",
-    isImage: true,
-  },
-  {
-    id: "lovable/gemini-3-pro-image",
-    label: "Gemini 3 Pro Image (preview)",
-    provider: "lovable",
-    modelId: "google/gemini-3-pro-image-preview",
-    description: "Next-gen image generation",
-    badge: "Image",
-    isImage: true,
-  },
-  {
-    id: "lovable/gemini-3.1-flash-image",
-    label: "Gemini 3.1 Flash Image (preview)",
-    provider: "lovable",
-    modelId: "google/gemini-3.1-flash-image-preview",
-    description: "Nano Banana 2 — fast image edits",
     badge: "Image",
     isImage: true,
   },
@@ -437,7 +353,7 @@ export const MODELS: ModelDef[] = [
   }
 ];
 
-export const DEFAULT_MODEL_ID = "lovable/gemini-3-flash";
+export const DEFAULT_MODEL_ID = "openrouter/deepseek-v3";
 
 export function getModel(id: string): ModelDef {
   const found = MODELS.find((m) => m.id === id);
@@ -447,8 +363,8 @@ export function getModel(id: string): ModelDef {
   // label from the id instead of falling back to MODELS[0], which would
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
-  const provider = (["lovable", "openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
-    .find((p) => p === providerSlug) ?? "lovable";
+  const provider = (["openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
+    .find((p) => p === providerSlug) ?? "openrouter";
   const tail = rest.join("/") || id;
   const label = tail
     .split("/")

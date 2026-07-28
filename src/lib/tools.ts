@@ -239,6 +239,11 @@ export async function executeTool(
       const token = sess.session?.access_token;
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (token) headers["Authorization"] = `Bearer ${token}`;
+      try {
+        const { useSettingsStore } = await import("./settingsStore");
+        const geminiKey = useSettingsStore.getState().apiKeys.gemini;
+        if (geminiKey) headers["x-user-api-key"] = geminiKey;
+      } catch { /* ignore */ }
       const resp = await fetch("/api/generate-image", {
         method: "POST",
         headers,

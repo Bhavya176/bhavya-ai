@@ -42,7 +42,7 @@ export const Route = createFileRoute("/compare")({
 });
 
 function pickRandomTextModel(exclude?: string): string {
-  const pool = MODELS.filter((m) => !m.isImage && m.provider === "lovable");
+  const pool = MODELS.filter((m) => !m.isImage);
   const others = exclude ? pool.filter((m) => m.id !== exclude) : pool;
   return others[Math.floor(Math.random() * others.length)].id;
 }
@@ -56,7 +56,7 @@ function ComparePage() {
 
   const [battle, setBattle] = useState(false);
   const [modelA, setModelA] = useState(DEFAULT_MODEL_ID);
-  const [modelB, setModelB] = useState("lovable/gpt-5-mini");
+  const [modelB, setModelB] = useState("groq/llama-3.3-70b");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [out, setOut] = useState({ a: "", b: "" });

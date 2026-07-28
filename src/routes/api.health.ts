@@ -75,26 +75,8 @@ async function pingModel(modelId: string, apiKey: string): Promise<HealthEntry> 
 }
 
 async function runHealthCheck(): Promise<HealthCache> {
-  const apiKey = process.env.LOVABLE_API_KEY || "";
-  const lovableModels = MODELS.filter((m) => m.provider === "lovable");
-
-  const results: Record<string, HealthEntry> = {};
-
-  if (!apiKey) {
-    // No key configured — mark all unknown but ok so we don't hide them.
-    for (const m of lovableModels) {
-      results[m.id] = { ok: true, error: "no server key" };
-    }
-    return { checkedAt: Date.now(), models: results };
-  }
-
-  // Run pings in parallel (small set, low cost)
-  const entries = await Promise.all(
-    lovableModels.map(async (m) => [m.id, await pingModel(m.modelId, apiKey)] as const),
-  );
-  for (const [id, entry] of entries) results[id] = entry;
-
-  return { checkedAt: Date.now(), models: results };
+  // Lovable AI Gateway was removed from the app; no server-side model pings.
+  return { checkedAt: Date.now(), models: {} };
 }
 
 async function getHealth(force = false): Promise<HealthCache> {

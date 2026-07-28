@@ -24,12 +24,8 @@ interface ModelSelectorProps {
 
 type Status = "online" | "offline" | "unknown";
 
-function statusFor(health: ModelHealth | null, modelId: string, isLovable: boolean): Status {
-  if (!isLovable) return "unknown";
-  if (!health) return "unknown";
-  const entry = health.models[modelId];
-  if (!entry) return "unknown";
-  return entry.ok ? "online" : "offline";
+function statusFor(_health: ModelHealth | null, _modelId: string, _isLovable: boolean): Status {
+  return "unknown";
 }
 
 function StatusDot({ status }: { status: Status }) {
@@ -72,7 +68,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const filtered = visible.filter(matches);
 
   const grouped = {
-    lovable: filtered.filter((m) => m.provider === "lovable"),
+    lovable: [] as ModelDef[],
     gemini: filtered.filter((m) => m.provider === "gemini"),
     openrouter: filtered.filter((m) => m.provider === "openrouter"),
     groq: filtered.filter((m) => m.provider === "groq"),
@@ -86,12 +82,12 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     return help.needsUserKey && !apiKeys[m.provider];
   };
 
-  const onlineCount = grouped.lovable.filter((m) => isModelOk(health, m.id)).length;
+  const onlineCount = 0;
   const lastChecked = health?.checkedAt
     ? new Date(health.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : null;
 
-  const currentStatus = statusFor(health, current.id, current.provider === "lovable");
+  const currentStatus = statusFor(health, current.id, false);
 
   const Trigger = (
     <Button
@@ -101,7 +97,6 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     >
       <Sparkles className="h-3.5 w-3.5 text-primary" />
       <span className="truncate max-w-[180px]">{current.label}</span>
-      {current.provider === "lovable" && <StatusDot status={currentStatus} />}
       <ChevronDown className="h-3.5 w-3.5 opacity-60" />
     </Button>
   );

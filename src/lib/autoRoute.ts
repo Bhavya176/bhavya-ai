@@ -37,19 +37,18 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     );
   if (imageIntent) {
-    const m =
-      pick(models, [
-        "lovable/gemini-3.1-flash-image",
-        "lovable/gemini-2.5-flash-image",
-        "lovable/gemini-3-pro-image",
-      ]);
+    const m = pick(models, ["gemini/gemini-2.5-flash-image"]);
     if (m) return { modelId: m.id, reason: "image generation → Gemini Image" };
   }
 
   // 2) Vision (attached images, non-image-gen) → multimodal
   if (images && images.length > 0) {
-    const m = pick(models, ["lovable/gemini-3-flash", "lovable/gemini-2.5-pro", "lovable/gemini-2.5-flash"]);
-    if (m) return { modelId: m.id, reason: "image attached → Gemini multimodal" };
+    const m = pick(models, [
+      "gemini/gemini-2.5-flash",
+      "gemini/gemini-2.5-pro",
+      "openrouter/llama-3.2-11b-vision",
+    ]);
+    if (m) return { modelId: m.id, reason: "image attached → multimodal" };
   }
 
   // 3) Coding-heavy → coder / strong reasoner
@@ -58,13 +57,11 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     );
   if (codingIntent) {
-    const m =
-      pick(models, [
-        "openrouter/qwen-2.5-coder-32b",
-        "lovable/gpt-5",
-        "lovable/gemini-2.5-pro",
-        "lovable/gpt-5-mini",
-      ]);
+    const m = pick(models, [
+      "openrouter/qwen-2.5-coder-32b",
+      "openrouter/deepseek-v3",
+      "groq/llama-3.3-70b",
+    ]);
     if (m) return { modelId: m.id, reason: "code task → coder / reasoner" };
   }
 
@@ -74,17 +71,25 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     ) || tokens > 120;
   if (reasoningIntent) {
-    const m = pick(models, ["lovable/gemini-2.5-pro", "lovable/gpt-5", "lovable/gemini-3.1-pro"]);
+    const m = pick(models, [
+      "openrouter/deepseek-r1",
+      "gemini/gemini-2.5-pro",
+      "openrouter/qwq-32b",
+    ]);
     if (m) return { modelId: m.id, reason: "reasoning → Pro tier" };
   }
 
   // 5) Short question → fastest/cheapest
   if (tokens <= 25) {
-    const m = pick(models, ["lovable/gemini-2.5-flash-lite", "lovable/gpt-5-nano", "lovable/gemini-3-flash"]);
+    const m = pick(models, [
+      "groq/llama-3.1-8b",
+      "gemini/gemini-2.5-flash-lite",
+      "openrouter/llama-3.1-8b",
+    ]);
     if (m) return { modelId: m.id, reason: "short question → fast" };
   }
 
   // 6) Default
-  const m = pick(models, ["lovable/gemini-3-flash", "lovable/gemini-2.5-flash"]);
+  const m = pick(models, ["openrouter/deepseek-v3", "groq/llama-3.3-70b", "gemini/gemini-2.5-flash"]);
   return { modelId: (m ?? models[0]).id, reason: "balanced default" };
 }
