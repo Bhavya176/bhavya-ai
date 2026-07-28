@@ -412,7 +412,7 @@ function ModelRow({
           )}
         </span>
         {model.description && (
-          <span className="text-xs text-muted-foreground">{model.description}</span>
+          <span className="line-clamp-2 break-words text-xs text-muted-foreground">{model.description}</span>
         )}
       </div>
       {onHide && (
