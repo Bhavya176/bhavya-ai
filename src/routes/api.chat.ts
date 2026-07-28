@@ -72,12 +72,6 @@ const PROVIDER_CONFIG: Record<
   Provider,
   { url: string; envVar: string; label: string; userKeyAllowed: boolean }
 > = {
-  lovable: {
-    url: "https://ai.gateway.lovable.dev/v1/chat/completions",
-    envVar: "LOVABLE_API_KEY",
-    label: "Lovable AI",
-    userKeyAllowed: false,
-  },
   openrouter: {
     url: "https://openrouter.ai/api/v1/chat/completions",
     envVar: "OPENROUTER_API_KEY",
