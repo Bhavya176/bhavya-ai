@@ -209,7 +209,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
                           )}
                         </div>
                         {m.description && (
-                          <div className="text-xs text-muted-foreground">{m.description}</div>
+                          <div className="line-clamp-2 break-words text-xs text-muted-foreground">{m.description}</div>
                         )}
                       </div>
                       {!s.isLovable && (
