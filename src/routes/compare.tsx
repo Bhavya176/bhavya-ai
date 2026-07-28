@@ -42,7 +42,7 @@ export const Route = createFileRoute("/compare")({
 });
 
 function pickRandomTextModel(exclude?: string): string {
-  const pool = MODELS.filter((m) => !m.isImage && m.provider === "lovable");
+  const pool = MODELS.filter((m) => !m.isImage);
   const others = exclude ? pool.filter((m) => m.id !== exclude) : pool;
   return others[Math.floor(Math.random() * others.length)].id;
 }
