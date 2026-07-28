@@ -24,12 +24,8 @@ interface ModelSelectorProps {
 
 type Status = "online" | "offline" | "unknown";
 
-function statusFor(health: ModelHealth | null, modelId: string, isLovable: boolean): Status {
-  if (!isLovable) return "unknown";
-  if (!health) return "unknown";
-  const entry = health.models[modelId];
-  if (!entry) return "unknown";
-  return entry.ok ? "online" : "offline";
+function statusFor(_health: ModelHealth | null, _modelId: string, _isLovable: boolean): Status {
+  return "unknown";
 }
 
 function StatusDot({ status }: { status: Status }) {
