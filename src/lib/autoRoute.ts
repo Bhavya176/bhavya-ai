@@ -74,7 +74,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (reasoningIntent) {
     const m = pick(models, [
       "openrouter/deepseek-r1",
-      "gemini/gemini-2.5-pro",
+      "gemini/gemini-3.6-flash",
       "openrouter/qwq-32b",
     ]);
     if (m) return { modelId: m.id, reason: "reasoning → Pro tier" };
