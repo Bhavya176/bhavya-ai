@@ -274,6 +274,40 @@ export async function streamChat(
   } = params;
   let { messages } = params;
 
+  // Imagen models don't speak OpenAI-compatible chat — route them to the
+  // dedicated /api/generate-image endpoint which calls the :predict API.
+  if (provider === "gemini" && /^imagen/i.test(modelId)) {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    const prompt = (lastUser?.content || "").trim();
+    if (!prompt) return { ok: false, error: "Enter a prompt to generate an image." };
+    try {
+      const { data: sess } = await supabase.auth.getSession();
+      const token = sess.session?.access_token;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      if (apiKey) headers["x-user-api-key"] = apiKey;
+      const resp = await fetch("/api/generate-image", {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify({ prompt, model: modelId }),
+      });
+      if (!resp.ok) {
+        const j = (await resp.json().catch(() => ({}))) as { error?: string };
+        return { ok: false, error: j.error || `Image generation failed (${resp.status})`, status: resp.status };
+      }
+      const j = (await resp.json()) as { b64_json?: string; mimeType?: string };
+      if (!j.b64_json) return { ok: false, error: "No image data returned" };
+      const mime = j.mimeType || "image/png";
+      onImage?.({ dataUrl: `data:${mime};base64,${j.b64_json}`, mimeType: mime });
+      return { ok: true };
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return { ok: false, error: "Aborted" };
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
+
   const inProgress: Array<
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
     | { role: "tool"; tool_call_id: string; name: string; content: string }
