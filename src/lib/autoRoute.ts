@@ -37,15 +37,16 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     );
   if (imageIntent) {
-    const m = pick(models, ["gemini/gemini-2.5-flash-image"]);
+    const m = pick(models, ["gemini/imagen-4.0-generate", "gemini/imagen-4.0-fast-generate"]);
     if (m) return { modelId: m.id, reason: "image generation → Gemini Image" };
   }
 
   // 2) Vision (attached images, non-image-gen) → multimodal
   if (images && images.length > 0) {
     const m = pick(models, [
+      "gemini/gemini-3.6-flash",
+      "gemini/gemini-3.5-flash",
       "gemini/gemini-2.5-flash",
-      "gemini/gemini-2.5-pro",
       "openrouter/llama-3.2-11b-vision",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal" };
@@ -73,7 +74,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (reasoningIntent) {
     const m = pick(models, [
       "openrouter/deepseek-r1",
-      "gemini/gemini-2.5-pro",
+      "gemini/gemini-3.6-flash",
       "openrouter/qwq-32b",
     ]);
     if (m) return { modelId: m.id, reason: "reasoning → Pro tier" };
