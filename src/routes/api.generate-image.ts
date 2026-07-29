@@ -48,7 +48,7 @@ export const Route = createFileRoute("/api/generate-image")({
         const prompt = String(body.prompt || "").trim();
         if (!prompt) return json({ error: "Missing prompt" }, 400);
         if (prompt.length > 4000) return json({ error: "Prompt too long" }, 400);
-        const model = body.model || "gemini-2.5-flash-image";
+        const model = body.model || "imagen-4.0-generate";
 
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
