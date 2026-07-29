@@ -1,6 +1,6 @@
-// Server route: /api/generate-image — calls Google Gemini's image generation
-// endpoint using the user's own GEMINI_API_KEY (sent via x-user-api-key header
-// or provided as a server-side env fallback). Returns { b64_json } as JSON.
+// Server route: /api/generate-image — calls Google Imagen's :predict endpoint
+// using the user's own GEMINI_API_KEY (sent via x-user-api-key header or
+// provided as a server-side env fallback). Returns { b64_json } as JSON.
 
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
@@ -48,7 +48,7 @@ export const Route = createFileRoute("/api/generate-image")({
         const prompt = String(body.prompt || "").trim();
         if (!prompt) return json({ error: "Missing prompt" }, 400);
         if (prompt.length > 4000) return json({ error: "Prompt too long" }, 400);
-        const model = body.model || "imagen-4.0-generate";
+        const model = (body.model || "imagen-4.0-generate").replace(/^models\//, "");
 
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
@@ -63,24 +63,21 @@ export const Route = createFileRoute("/api/generate-image")({
           );
         }
 
-        // Gemini OpenAI-compatible chat endpoint with image modality.
+        // Imagen uses the :predict endpoint (not OpenAI-compatible chat).
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+          model,
+        )}:predict?key=${encodeURIComponent(apiKey)}`;
+
         let upstream: Response;
         try {
-          upstream = await fetch(
-            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                model,
-                messages: [{ role: "user", content: prompt }],
-                modalities: ["image", "text"],
-              }),
-            },
-          );
+          upstream = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              instances: [{ prompt }],
+              parameters: { sampleCount: 1 },
+            }),
+          });
         } catch (err) {
           console.error("[generate-image] fetch failed:", err);
           return json({ error: "Failed to reach Gemini" }, 502);
@@ -89,36 +86,22 @@ export const Route = createFileRoute("/api/generate-image")({
         if (!upstream.ok) {
           const text = await upstream.text().catch(() => "");
           if (upstream.status === 429) return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
-          if (upstream.status === 401) return json({ error: "Gemini rejected the API key." }, 401);
+          if (upstream.status === 401 || upstream.status === 403)
+            return json({ error: "Gemini rejected the API key." }, 401);
           return json({ error: `Gemini ${upstream.status}: ${text.slice(0, 300)}` }, upstream.status);
         }
 
         try {
           const j = (await upstream.json()) as {
-            choices?: Array<{
-              message?: {
-                images?: Array<{ image_url?: { url?: string } }>;
-                content?: string | Array<{ type?: string; image_url?: { url?: string } }>;
-              };
+            predictions?: Array<{
+              bytesBase64Encoded?: string;
+              mimeType?: string;
             }>;
           };
-          const msg = j?.choices?.[0]?.message;
-          // Try multiple response shapes.
-          let dataUrl: string | undefined;
-          const imgs = msg?.images;
-          if (imgs && imgs[0]?.image_url?.url) dataUrl = imgs[0].image_url.url;
-          if (!dataUrl && Array.isArray(msg?.content)) {
-            for (const part of msg!.content as Array<{ type?: string; image_url?: { url?: string } }>) {
-              if (part?.image_url?.url) { dataUrl = part.image_url.url; break; }
-            }
-          }
-          if (!dataUrl) return json({ error: "No image data returned" }, 502);
-          // Strip data URL prefix if present to return raw b64.
-          const b64 = dataUrl.startsWith("data:")
-            ? dataUrl.split(",", 2)[1] ?? ""
-            : dataUrl;
+          const pred = j?.predictions?.[0];
+          const b64 = pred?.bytesBase64Encoded;
           if (!b64) return json({ error: "No image data returned" }, 502);
-          return json({ b64_json: b64 });
+          return json({ b64_json: b64, mimeType: pred?.mimeType || "image/png" });
         } catch {
           return json({ error: "Invalid Gemini response" }, 502);
         }
