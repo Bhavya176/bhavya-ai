@@ -48,7 +48,12 @@ export const Route = createFileRoute("/api/generate-image")({
         const prompt = String(body.prompt || "").trim();
         if (!prompt) return json({ error: "Missing prompt" }, 400);
         if (prompt.length > 4000) return json({ error: "Prompt too long" }, 400);
-        const model = (body.model || "imagen-4.0-generate").replace(/^models\//, "");
+        const requestedModel = (body.model || "imagen-4.0-generate-001").replace(/^models\//, "");
+        // Gemini's Imagen API requires the versioned `-001` model IDs. Keep
+        // accepting the old UI IDs so saved conversations continue to work.
+        const model = /^imagen-4\.0-(?:fast-|ultra-)?generate$/.test(requestedModel)
+          ? `${requestedModel}-001`
+          : requestedModel;
 
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
@@ -66,13 +71,16 @@ export const Route = createFileRoute("/api/generate-image")({
         // Imagen uses the :predict endpoint (not OpenAI-compatible chat).
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model,
-        )}:predict?key=${encodeURIComponent(apiKey)}`;
+        )}:predict`;
 
         let upstream: Response;
         try {
           upstream = await fetch(endpoint, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "x-goog-api-key": apiKey,
+            },
             body: JSON.stringify({
               instances: [{ prompt }],
               parameters: { sampleCount: 1 },

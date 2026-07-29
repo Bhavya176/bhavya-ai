@@ -37,7 +37,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     );
   if (imageIntent) {
-    const m = pick(models, ["gemini/imagen-4.0-generate", "gemini/imagen-4.0-fast-generate"]);
+    const m = pick(models, ["gemini/imagen-4.0-generate-001", "gemini/imagen-4.0-fast-generate-001"]);
     if (m) return { modelId: m.id, reason: "image generation → Gemini Image" };
   }
 
