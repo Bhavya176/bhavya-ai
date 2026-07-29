@@ -31,13 +31,31 @@ export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; 
 };
 
 export const MODELS: ModelDef[] = [
-  // ---- Google Gemini direct (requires user GEMINI_API_KEY) — supports image generation ----
+  // ---- Google Imagen (requires user GEMINI_API_KEY) — image generation ----
   {
-    id: "gemini/gemini-2.5-flash-image",
-    label: "Gemini 2.5 Flash Image",
+    id: "gemini/imagen-4.0-generate",
+    label: "Imagen 4 Generate",
     provider: "gemini",
-    modelId: "gemini-2.5-flash-image",
-    description: "Nano Banana — image generation",
+    modelId: "imagen-4.0-generate",
+    description: "Image generation (25/day free)",
+    badge: "Image",
+    isImage: true,
+  },
+  {
+    id: "gemini/imagen-4.0-fast-generate",
+    label: "Imagen 4 Fast",
+    provider: "gemini",
+    modelId: "imagen-4.0-fast-generate",
+    description: "Fast image generation",
+    badge: "Image",
+    isImage: true,
+  },
+  {
+    id: "gemini/imagen-4.0-ultra-generate",
+    label: "Imagen 4 Ultra",
+    provider: "gemini",
+    modelId: "imagen-4.0-ultra-generate",
+    description: "Highest quality images",
     badge: "Image",
     isImage: true,
   },
