@@ -44,8 +44,9 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   // 2) Vision (attached images, non-image-gen) → multimodal
   if (images && images.length > 0) {
     const m = pick(models, [
+      "gemini/gemini-3.6-flash",
+      "gemini/gemini-3.5-flash",
       "gemini/gemini-2.5-flash",
-      "gemini/gemini-2.5-pro",
       "openrouter/llama-3.2-11b-vision",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal" };
