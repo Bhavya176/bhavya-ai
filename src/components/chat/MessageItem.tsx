@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -26,6 +26,7 @@ interface MessageItemProps {
   onEditResend?: (newContent: string) => void;
   onBranch?: () => void;
   onRetryWithModel?: (modelId: string) => void;
+  onSwitchVariant?: (direction: "prev" | "next") => void;
 }
 
 export function MessageItem({
@@ -36,6 +37,7 @@ export function MessageItem({
   onEditResend,
   onBranch,
   onRetryWithModel,
+  onSwitchVariant,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -114,6 +116,16 @@ export function MessageItem({
                       alt={img.name || "attachment"}
                       className="h-24 w-24 rounded-lg object-cover border border-border/50"
                     />
+                  ))}
+                </div>
+              )}
+              {message.files && message.files.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {message.files.map((f, i) => (
+                    <div key={i} className="flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/50 px-2.5 py-1.5">
+                      <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <span className="max-w-[120px] truncate text-xs">{f.name || "file"}</span>
+                    </div>
                   ))}
                 </div>
               )}
@@ -287,6 +299,31 @@ export function MessageItem({
               <span className="ml-1 text-[11px] uppercase tracking-wide">
                 {message.modelLabel}
               </span>
+            )}
+            {!isUser && onSwitchVariant && message.variants && message.variants.length > 0 && (
+              <div className="ml-1 flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  onClick={() => onSwitchVariant("prev")}
+                  title="Previous version"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <span className="tabular-nums">
+                  {(message.variantIndex ?? 0) + 1}/{(message.variants?.length ?? 0) + 1}
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  onClick={() => onSwitchVariant("next")}
+                  title="Next version"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             )}
           </div>
         )}

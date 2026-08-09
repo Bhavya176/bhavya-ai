@@ -22,6 +22,24 @@ export interface MessageImage {
   name?: string;
 }
 
+export interface MessageFile {
+  /** data URL (base64) for PDFs and other documents */
+  dataUrl: string;
+  mimeType: string;
+  name?: string;
+  /** Extracted text content for text-based files (txt, md, code, json, etc.) */
+  extractedText?: string;
+}
+
+export interface MessageVersion {
+  content: string;
+  reasoning?: string;
+  modelId?: string;
+  modelLabel?: string;
+  generatedImages?: MessageImage[];
+  createdAt: number;
+}
+
 export interface Citation {
   title: string;
   url: string;
@@ -37,6 +55,8 @@ export interface ChatMessage {
   createdAt: number;
   /** images attached by the user (multimodal input) */
   images?: MessageImage[];
+  /** files (PDFs, documents) attached by the user */
+  files?: MessageFile[];
   /** images produced by an image-gen model (assistant output) */
   generatedImages?: MessageImage[];
   /** web-search citations attached to assistant replies */
@@ -45,6 +65,11 @@ export interface ChatMessage {
   toolInvocations?: ToolInvocation[];
   /** Streaming "thinking" / reasoning content from reasoning models. */
   reasoning?: string;
+  /** Previous versions of this message (from regeneration/editing). The
+   *  current content is always in `content`; versions holds prior attempts. */
+  variants?: MessageVersion[];
+  /** Index of the currently displayed version (0 = current, higher = older). */
+  variantIndex?: number;
 }
 
 export interface Conversation {
@@ -57,6 +82,10 @@ export interface Conversation {
   maxTokens?: number; // 0 or undefined = no cap
   /** When set, this conversation is pinned/favorited to the top of the sidebar. */
   pinnedAt?: number;
+  /** Folder this conversation belongs to (null = no folder). */
+  folderId?: string | null;
+  /** Agent persona applied to this conversation. */
+  agentId?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -67,4 +96,11 @@ export interface SavedPrompt {
   /** "/slash" command, lower-case, no spaces */
   slug: string;
   body: string;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  emoji: string;
+  createdAt: number;
 }

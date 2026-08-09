@@ -18,6 +18,11 @@ import {
   Pin,
   PinOff,
   Brain,
+  FolderPlus,
+  FolderOpen,
+  Folder as FolderIcon,
+  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +30,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
@@ -65,6 +71,10 @@ export function Sidebar({ onClose }: SidebarProps) {
     deleteConversation,
     renameConversation,
     togglePin,
+    folders,
+    setFolder,
+    createFolder,
+    deleteFolder,
   } = useChatStore();
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -88,9 +98,10 @@ export function Sidebar({ onClose }: SidebarProps) {
     .filter((c) => c.pinnedAt)
     .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const recent = filtered
-    .filter((c) => !c.pinnedAt)
+    .filter((c) => !c.pinnedAt && !c.folderId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const totalCount = pinned.length + recent.length;
+  const folderedConvs = filtered.filter((c) => !c.pinnedAt && c.folderId);
+  const totalCount = pinned.length + recent.length + folderedConvs.length;
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
@@ -183,6 +194,16 @@ export function Sidebar({ onClose }: SidebarProps) {
             </button>
           )}
         </div>
+        <button
+          onClick={() => {
+            const name = prompt("Folder name?");
+            if (name?.trim()) createFolder(name.trim());
+          }}
+          className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+          New folder
+        </button>
       </div>
 
       <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
@@ -233,11 +254,82 @@ export function Sidebar({ onClose }: SidebarProps) {
                         });
                       }}
                       onShare={() => setShareId(c.id)}
+                      folders={folders}
+                      onMoveToFolder={(fid) => setFolder(c.id, fid)}
                     />
                   ))}
                 </ul>
               </>
             )}
+
+            {folders.length > 0 && folders.map((folder) => {
+              const fConvs = folderedConvs
+                .filter((c) => c.folderId === folder.id)
+                .sort((a, b) => b.updatedAt - a.updatedAt);
+              if (fConvs.length === 0) return null;
+              return (
+                <div key={folder.id} className="pt-3">
+                  <div className="flex items-center gap-1 px-3 pb-1">
+                    <FolderOpen className="h-3 w-3 text-muted-foreground" />
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {folder.emoji} {folder.name}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground/60">({fConvs.length})</span>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Delete folder "${folder.name}"? Conversations will be moved to Recent.`)) {
+                          deleteFolder(folder.id);
+                        }
+                      }}
+                      className="ml-auto text-muted-foreground/40 hover:text-destructive"
+                      title="Delete folder"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <ul className="space-y-0.5">
+                    {fConvs.map((c) => (
+                      <ConversationRow
+                        key={c.id}
+                        id={c.id}
+                        title={c.title}
+                        isActive={c.id === activeId}
+                        isPinned={false}
+                        isRenaming={renamingId === c.id}
+                        renameValue={renameValue}
+                        setRenameValue={setRenameValue}
+                        onPick={() => setActive(c.id)}
+                        onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                        onCommitRename={() => {
+                          renameConversation(c.id, renameValue.trim() || c.title);
+                          setRenamingId(null);
+                        }}
+                        onCancelRename={() => setRenamingId(null)}
+                        onTogglePin={() => togglePin(c.id)}
+                        onDelete={() => {
+                          const snapshot = c;
+                          deleteConversation(c.id);
+                          toast("Chat deleted", {
+                            action: {
+                              label: "Undo",
+                              onClick: () => {
+                                useChatStore.setState((s) => ({
+                                  conversations: [snapshot, ...s.conversations],
+                                  activeId: snapshot.id,
+                                }));
+                              },
+                            },
+                          });
+                        }}
+                        onShare={() => setShareId(c.id)}
+                        folders={folders}
+                        onMoveToFolder={(fid) => setFolder(c.id, fid)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
 
             {recent.length > 0 && (
               <>
@@ -282,6 +374,8 @@ export function Sidebar({ onClose }: SidebarProps) {
                         });
                       }}
                       onShare={() => setShareId(c.id)}
+                      folders={folders}
+                      onMoveToFolder={(fid) => setFolder(c.id, fid)}
                     />
                   ))}
                 </ul>
@@ -339,6 +433,8 @@ interface RowProps {
   onTogglePin: () => void;
   onDelete: () => void;
   onShare: () => void;
+  folders?: import("@/lib/types").Folder[];
+  onMoveToFolder?: (folderId: string | null) => void;
 }
 
 function ConversationRow({
@@ -356,6 +452,8 @@ function ConversationRow({
   onTogglePin,
   onDelete,
   onShare,
+  folders,
+  onMoveToFolder,
 }: RowProps) {
   const [dragX, setDragX] = useState(0);
   const startX = useRef<number | null>(null);
@@ -472,6 +570,21 @@ function ConversationRow({
                 <Share2 className="mr-2 h-4 w-4" />
                 Share link
               </DropdownMenuItem>
+              {onMoveToFolder && (
+                <>
+                  <DropdownMenuLabel className="text-xs">Move to folder</DropdownMenuLabel>
+                  <DropdownMenuItem onClick={() => onMoveToFolder(null)}>
+                    <FolderOpen className="mr-2 h-4 w-4" />
+                    No folder
+                  </DropdownMenuItem>
+                  {folders?.map((f) => (
+                    <DropdownMenuItem key={f.id} onClick={() => onMoveToFolder(f.id)}>
+                      <span className="mr-2">{f.emoji}</span>
+                      {f.name}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onClick={onDelete}

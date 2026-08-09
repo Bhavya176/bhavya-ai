@@ -36,7 +36,8 @@ type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 type ContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "file"; file: { filename: string; file_data: string } };
 
 interface ToolCallShape {
   id: string;
@@ -48,6 +49,7 @@ interface InboundMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: Array<{ dataUrl: string }>;
+  files?: Array<{ dataUrl: string; mimeType: string; name?: string; extractedText?: string }>;
   /** For role==="assistant" turns where the model invoked tools. */
   tool_calls?: ToolCallShape[];
   /** For role==="tool" messages — must reference a prior tool_call id. */
@@ -114,13 +116,28 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-/** Build OpenAI-compatible content (string OR parts array if images present). */
+/** Build OpenAI-compatible content (string OR parts array if images/files present). */
 function buildContent(m: InboundMessage): string | ContentPart[] {
-  if (!m.images || m.images.length === 0) return m.content ?? "";
+  if ((!m.images || m.images.length === 0) && (!m.files || m.files.length === 0)) {
+    return m.content ?? "";
+  }
   const parts: ContentPart[] = [];
   if (m.content && m.content.trim()) parts.push({ type: "text", text: m.content });
-  for (const img of m.images) {
-    if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+  // Inject extracted text from text-based files (txt, md, code, json, etc.)
+  if (m.files) {
+    for (const f of m.files) {
+      if (f?.extractedText) {
+        parts.push({ type: "text", text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---` });
+      } else if (f?.dataUrl && f.mimeType === "application/pdf") {
+        // PDFs can be passed directly to models that support inline documents
+        parts.push({ type: "file", file: { filename: f.name || "document.pdf", file_data: f.dataUrl } });
+      }
+    }
+  }
+  if (m.images) {
+    for (const img of m.images) {
+      if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+    }
   }
   // If user attached only an image with no text, OpenAI still wants at least 1 part.
   if (parts.length === 0) parts.push({ type: "text", text: "" });
@@ -158,8 +175,9 @@ export const Route = createFileRoute("/api/chat")({
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
         // anonymous traffic from draining server LLM credits.
+        let userId: string | null = null;
         if (!userKey) {
-          const userId = await verifyAuth(request);
+          userId = await verifyAuth(request);
           if (!userId) {
             return jsonResponse(
               {
@@ -184,6 +202,53 @@ export const Route = createFileRoute("/api/chat")({
             },
             503,
           );
+        }
+
+        // Rate limiting: protect server API credits for authenticated users
+        // using the server's key. Users who supply their own API key are exempt.
+        const DAILY_LIMIT = 100;
+        if (!userKey && userId) {
+          const today = new Date().toISOString().slice(0, 10);
+          const sbUrl = process.env.SUPABASE_URL;
+          const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          if (sbUrl && sbKey) {
+            try {
+              const adminSb = createClient(sbUrl, sbKey, {
+                auth: { persistSession: false, autoRefreshToken: false },
+              });
+              const { data: usage } = await adminSb
+                .from("chat_usage")
+                .select("count")
+                .eq("user_id", userId)
+                .eq("date", today)
+                .maybeSingle();
+
+              if (usage && (usage as { count: number }).count >= DAILY_LIMIT) {
+                return jsonResponse(
+                  {
+                    error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
+                  },
+                  429,
+                );
+              }
+
+              // Increment or insert (ad-hoc, minor race acceptable)
+              if (usage) {
+                await adminSb
+                  .from("chat_usage")
+                  .update({ count: (usage as { count: number }).count + 1 })
+                  .eq("user_id", userId)
+                  .eq("date", today);
+              } else {
+                await adminSb
+                  .from("chat_usage")
+                  .insert({ user_id: userId, date: today, count: 1 });
+              }
+            } catch (err) {
+              console.error("[chat] rate limit check failed:", err);
+              // Fail open — don't block users if the DB is unavailable
+            }
+          }
         }
 
         const finalMessages: Array<Record<string, unknown>> = [];

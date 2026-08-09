@@ -12,9 +12,12 @@ import { ModelSelector } from "./ModelSelector";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
+import { VoiceMode } from "./VoiceMode";
+import { AgentPicker } from "./AgentPicker";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
+import { useAgentsStore } from "@/lib/agentsStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { getMode, type ModeId } from "@/lib/modes";
@@ -27,7 +30,7 @@ import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
 import { CommandPalette } from "./CommandPalette";
 import { PullToRefresh } from "./PullToRefresh";
-import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
+import type { ChatMessage, MessageImage, MessageFile, Conversation, ToolInvocation, MessageVersion } from "@/lib/types";
 
 export function ChatApp() {
   const {
@@ -41,6 +44,9 @@ export function ChatApp() {
     appendToReasoning,
     truncateAfter,
     setModel,
+    saveVariant,
+    switchVariant,
+    setAgent,
   } = useChatStore();
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
@@ -59,9 +65,10 @@ export function ChatApp() {
   const [compareMode, setCompareMode] = useState(false);
   const [mode, setMode] = useState<ModeId>("default");
   const [auto, setAuto] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
@@ -100,6 +107,12 @@ export function ChatApp() {
   const modelId = active?.modelId ?? DEFAULT_MODEL_ID;
   const model = resolveModel(modelId);
 
+  const agents = useAgentsStore((s) => s.agents);
+  const activeAgent = useMemo(
+    () => agents.find((a) => a.id === active?.agentId) ?? null,
+    [agents, active?.agentId],
+  );
+
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -121,7 +134,10 @@ export function ChatApp() {
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = resolveModel(overrideModelId ?? conv.modelId);
+    // If an agent is active for this conversation, use its model/mode/temp/system prompt
+    const agent = agents.find((a) => a.id === conv.agentId) ?? null;
+    const effectiveModelId = overrideModelId ?? agent?.modelId ?? conv.modelId;
+    const m = resolveModel(effectiveModelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
@@ -138,9 +154,10 @@ export function ChatApp() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    // Compose the effective system prompt: user override → memory → mode preset
-    const modeDef = getMode(activeMode ?? mode);
+    // Compose the effective system prompt: agent → user override → memory → mode preset
+    const modeDef = getMode(activeMode ?? mode ?? agent?.mode);
     const parts: string[] = [];
+    if (agent?.systemPrompt) parts.push(agent.systemPrompt);
     const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
     if (baseSys) parts.push(baseSys);
     if (modeDef.systemPrompt) parts.push(modeDef.systemPrompt);
@@ -150,7 +167,7 @@ export function ChatApp() {
     }
     const finalSystem = parts.join("\n\n") || undefined;
     const finalTemp =
-      conv.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
+      conv.temperature ?? agent?.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
     const result = await streamChat({
       provider: m.provider,
@@ -226,7 +243,7 @@ export function ChatApp() {
 
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
+    opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
   ) => {
     if (!active) return;
 
@@ -243,6 +260,7 @@ export function ChatApp() {
       role: "user",
       content,
       images: opts.images,
+      files: opts.files,
       createdAt: Date.now(),
     };
     addMessage(active.id, userMsg);
@@ -306,6 +324,17 @@ export function ChatApp() {
     let cutIndex = msgs.length - 1;
     while (cutIndex >= 0 && msgs[cutIndex].role !== "assistant") cutIndex--;
     if (cutIndex < 0) return;
+    const oldAssistant = msgs[cutIndex];
+    // Save the current response as a variant before regenerating
+    const variant: MessageVersion = {
+      content: oldAssistant.content,
+      reasoning: oldAssistant.reasoning,
+      modelId: oldAssistant.modelId,
+      modelLabel: oldAssistant.modelLabel,
+      generatedImages: oldAssistant.generatedImages,
+      createdAt: oldAssistant.createdAt,
+    };
+    saveVariant(active.id, oldAssistant.id, variant);
     const newHistory = msgs.slice(0, cutIndex);
     truncateAfter(active.id, msgs[cutIndex - 1]?.id ?? msgs[0].id);
     const fresh = useChatStore
@@ -322,6 +351,16 @@ export function ChatApp() {
     if (idx < 0) return;
     const before = active.messages.slice(0, idx);
     if (before.length === 0) return;
+    // Save the current response as a variant before retrying with a new model
+    const variant: MessageVersion = {
+      content: assistant.content,
+      reasoning: assistant.reasoning,
+      modelId: assistant.modelId,
+      modelLabel: assistant.modelLabel,
+      generatedImages: assistant.generatedImages,
+      createdAt: assistant.createdAt,
+    };
+    saveVariant(active.id, assistant.id, variant);
     truncateAfter(active.id, before[before.length - 1].id);
     const fresh = useChatStore
       .getState()
@@ -334,6 +373,11 @@ export function ChatApp() {
       undefined,
       newModelId,
     );
+  };
+
+  const handleSwitchVariant = (messageId: string, direction: "prev" | "next") => {
+    if (!active) return;
+    switchVariant(active.id, messageId, direction);
   };
 
   const handleEditResend = async (msg: ChatMessage, newContent: string) => {
@@ -466,7 +510,19 @@ export function ChatApp() {
           >
             <PanelLeft className="h-4 w-4" />
           </Button>
-          <div className="flex-1">
+          <div className="flex flex-1 items-center gap-1.5">
+            {active && (
+              <AgentPicker
+                activeAgentId={active.agentId ?? null}
+                onSelect={(agent) => {
+                  setAgent(active.id, agent?.id ?? null);
+                  if (agent) {
+                    setMode(agent.mode);
+                    if (agent.modelId) setModel(active.id, agent.modelId);
+                  }
+                }}
+              />
+            )}
             {active && (
               <ModelSelector
                 value={modelId}
@@ -585,6 +641,11 @@ export function ChatApp() {
                               ? (newModelId) => handleRetryWithModel(m, newModelId)
                               : undefined
                           }
+                          onSwitchVariant={
+                            m.role === "assistant" && (m.variants?.length ?? 0) > 0
+                              ? (dir) => handleSwitchVariant(m.id, dir)
+                              : undefined
+                          }
                         />
                       ))}
                     </div>
@@ -605,6 +666,7 @@ export function ChatApp() {
                 onModeChange={setMode}
                 auto={auto}
                 onAutoChange={setAuto}
+                onVoiceMode={() => setVoiceOpen(true)}
               />
             </div>
           </>
@@ -624,6 +686,14 @@ export function ChatApp() {
         onOpenChange={setShareOpen}
       />
       <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
+      {voiceOpen && active && (
+        <VoiceMode
+          modelId={modelId}
+          conversationId={active.id}
+          history={messages}
+          onExit={() => setVoiceOpen(false)}
+        />
+      )}
     </div>
   );
 }

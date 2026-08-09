@@ -1,11 +1,12 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { ChatMessage, Conversation } from "./types";
+import type { ChatMessage, Conversation, Folder, MessageVersion } from "./types";
 import { DEFAULT_MODEL_ID } from "./models";
 
 interface ChatState {
   conversations: Conversation[];
   activeId: string | null;
+  folders: Folder[];
   // actions
   createConversation: (modelId?: string) => string;
   deleteConversation: (id: string) => void;
@@ -33,6 +34,15 @@ interface ChatState {
   setSystemPrompt: (conversationId: string, prompt: string) => void;
   setTemperature: (conversationId: string, temperature: number) => void;
   setMaxTokens: (conversationId: string, maxTokens: number) => void;
+  setFolder: (conversationId: string, folderId: string | null) => void;
+  setAgent: (conversationId: string, agentId: string | null) => void;
+  // Branching: save the current content as a variant, or restore a variant
+  saveVariant: (conversationId: string, messageId: string, variant: MessageVersion) => void;
+  switchVariant: (conversationId: string, messageId: string, direction: "prev" | "next") => void;
+  // Folders
+  createFolder: (name: string, emoji?: string) => string;
+  deleteFolder: (id: string) => void;
+  renameFolder: (id: string, name: string, emoji?: string) => void;
   clearAll: () => void;
 }
 
@@ -53,6 +63,7 @@ export const useChatStore = create<ChatState>()(
     (set, get) => ({
       conversations: [],
       activeId: null,
+      folders: [],
 
       createConversation: (modelId) => {
         const id = uid();
@@ -214,7 +225,97 @@ export const useChatStore = create<ChatState>()(
           ),
         })),
 
-      clearAll: () => set({ conversations: [], activeId: null }),
+      setFolder: (conversationId, folderId) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, folderId } : c,
+          ),
+        })),
+
+      setAgent: (conversationId, agentId) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, agentId } : c,
+          ),
+        })),
+
+      saveVariant: (conversationId, messageId, variant) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conversationId) return c;
+            return {
+              ...c,
+              messages: c.messages.map((m) => {
+                if (m.id !== messageId) return m;
+                const variants = m.variants ?? [];
+                return { ...m, variants: [variant, ...variants], variantIndex: 0 };
+              }),
+            };
+          }),
+        }));
+      },
+
+      switchVariant: (conversationId, messageId, direction) => {
+        set((s) => ({
+          conversations: s.conversations.map((c) => {
+            if (c.id !== conversationId) return c;
+            return {
+              ...c,
+              messages: c.messages.map((m) => {
+                if (m.id !== messageId) return m;
+                const variants = m.variants ?? [];
+                if (variants.length === 0) return m;
+                const cur = m.variantIndex ?? 0;
+                // 0 = current content, 1..n = variants
+                let next = direction === "next" ? cur + 1 : cur - 1;
+                if (next < 0) next = variants.length;
+                if (next > variants.length) next = 0;
+                if (next === 0) {
+                  // Restore the "current" version — nothing stored as variant 0,
+                  // the current fields ARE the latest. We need to keep them.
+                  return { ...m, variantIndex: 0 };
+                }
+                const v = variants[next - 1];
+                return {
+                  ...m,
+                  content: v.content,
+                  reasoning: v.reasoning,
+                  modelId: v.modelId,
+                  modelLabel: v.modelLabel,
+                  generatedImages: v.generatedImages,
+                  variantIndex: next,
+                };
+              }),
+            };
+          }),
+        }));
+      },
+
+      createFolder: (name, emoji = "📁") => {
+        const id = uid();
+        set((s) => ({
+          folders: [...s.folders, { id, name, emoji, createdAt: Date.now() }],
+        }));
+        return id;
+      },
+
+      deleteFolder: (id) => {
+        set((s) => ({
+          folders: s.folders.filter((f) => f.id !== id),
+          conversations: s.conversations.map((c) =>
+            c.folderId === id ? { ...c, folderId: null } : c,
+          ),
+        }));
+      },
+
+      renameFolder: (id, name, emoji) =>
+        set((s) => ({
+          folders: s.folders.map((f) =>
+            f.id === id ? { ...f, name, ...(emoji ? { emoji } : {}) } : f,
+          ),
+        })),
+
+      clearAll: () => set({ conversations: [], activeId: null, folders: [] }),
     }),
     {
       name: "chatgpt-clone-store-v1",

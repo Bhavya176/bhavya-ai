@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, Phone, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -8,7 +8,7 @@ import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
-import type { MessageImage } from "@/lib/types";
+import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -16,7 +16,7 @@ import { toast } from "sonner";
 interface ChatInputProps {
   modelId: string;
   onModelChange: (id: string) => void;
-  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
+  onSend: (content: string, opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
   onStop?: () => void;
   isStreaming: boolean;
   disabled?: boolean;
@@ -24,9 +24,12 @@ interface ChatInputProps {
   onModeChange: (m: ModeId) => void;
   auto: boolean;
   onAutoChange: (v: boolean) => void;
+  onVoiceMode?: () => void;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
+const TEXT_FILE_EXTS = [".txt", ".md", ".json", ".csv", ".xml", ".yaml", ".yml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rs", ".c", ".cpp", ".sh", ".sql", ".toml", ".env", ".log", ".xml", ".svg"];
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const dataUrl: string = await new Promise((res, rej) => {
@@ -36,6 +39,28 @@ async function fileToImage(file: File): Promise<MessageImage> {
     fr.readAsDataURL(file);
   });
   return { dataUrl, mimeType: file.type, name: file.name };
+}
+
+async function fileToMessageFile(file: File): Promise<MessageFile> {
+  const isText = TEXT_FILE_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext)) ||
+    file.type.startsWith("text/");
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+  if (isText) {
+    // Read text files and extract content inline
+    const text = await file.text();
+    const truncated = text.length > 50000 ? text.slice(0, 50000) + "\n\n[... file truncated ...]" : text;
+    return { dataUrl: "", mimeType: file.type || "text/plain", name: file.name, extractedText: truncated };
+  }
+
+  // PDF or other binary files — encode as base64 data URL
+  const dataUrl: string = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result as string);
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+  return { dataUrl, mimeType: file.type || (isPdf ? "application/pdf" : "application/octet-stream"), name: file.name };
 }
 
 export function ChatInput({
@@ -49,14 +74,18 @@ export function ChatInput({
   onModeChange,
   auto,
   onAutoChange,
+  onVoiceMode,
 }: ChatInputProps) {
   const [value, setValue] = useState("");
   const [images, setImages] = useState<MessageImage[]>([]);
+  const [files, setFiles] = useState<MessageFile[]>([]);
   const [webSearch, setWebSearch] = useState(false);
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const imgRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<HTMLInputElement>(null);
 
   const prompts = usePromptsStore((s) => s.prompts);
 
@@ -86,19 +115,24 @@ export function ChatInput({
 
   const submit = () => {
     const v = value.trim();
-    if ((!v && images.length === 0) || isStreaming || disabled) return;
-    onSend(v, { images: images.length ? images : undefined, webSearch, tools, auto, mode });
+    if ((!v && images.length === 0 && files.length === 0) || isStreaming || disabled) return;
+    onSend(v, {
+      images: images.length ? images : undefined,
+      files: files.length ? files : undefined,
+      webSearch, tools, auto, mode,
+    });
     setValue("");
     setImages([]);
+    setFiles([]);
     requestAnimationFrame(() => {
       if (taRef.current) taRef.current.style.height = "auto";
     });
   };
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files) return;
+  const handleImages = async (fileList: FileList | null) => {
+    if (!fileList) return;
     const next: MessageImage[] = [];
-    for (const f of Array.from(files)) {
+    for (const f of Array.from(fileList)) {
       if (!f.type.startsWith("image/")) {
         toast.error(`Skipped ${f.name}: not an image`);
         continue;
@@ -110,6 +144,24 @@ export function ChatInput({
       next.push(await fileToImage(f));
     }
     if (next.length) setImages((prev) => [...prev, ...next].slice(0, 4));
+  };
+
+  const handleDocuments = async (fileList: FileList | null) => {
+    if (!fileList) return;
+    const next: MessageFile[] = [];
+    for (const f of Array.from(fileList)) {
+      if (f.size > MAX_FILE_BYTES) {
+        toast.error(`${f.name} is over 10 MB`);
+        continue;
+      }
+      try {
+        const mf = await fileToMessageFile(f);
+        next.push(mf);
+      } catch {
+        toast.error(`Could not read ${f.name}`);
+      }
+    }
+    if (next.length) setFiles((prev) => [...prev, ...next].slice(0, 5));
   };
 
   return (
@@ -166,6 +218,25 @@ export function ChatInput({
           </div>
         )}
 
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-2 p-3 pb-0">
+            {files.map((f, i) => (
+              <div key={i} className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1.5">
+                <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                <span className="max-w-[140px] truncate text-xs">{f.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                  className="text-muted-foreground hover:text-foreground shrink-0"
+                  title="Remove"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <Textarea
           ref={taRef}
           value={value}
@@ -199,7 +270,7 @@ export function ChatInput({
               multiple
               hidden
               onChange={(e) => {
-                handleFiles(e.target.files);
+                handleImages(e.target.files);
                 e.target.value = "";
               }}
             />
@@ -211,6 +282,27 @@ export function ChatInput({
               title="Attach image"
             >
               <Paperclip className="h-4 w-4" />
+            </Button>
+
+            <input
+              ref={docRef}
+              type="file"
+              accept=".pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.cpp,.sh,.sql,.toml,.log,.svg,text/*,application/pdf"
+              multiple
+              hidden
+              onChange={(e) => {
+                handleDocuments(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              onClick={() => docRef.current?.click()}
+              title="Attach document (PDF, text, code)"
+            >
+              <FileText className="h-4 w-4" />
             </Button>
 
             <Button
@@ -261,6 +353,18 @@ export function ChatInput({
               </Button>
             )}
 
+            {onVoiceMode && (
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                onClick={onVoiceMode}
+                title="Voice conversation mode"
+              >
+                <Phone className="h-4 w-4" />
+              </Button>
+            )}
+
             <Button
               size="icon"
               variant="ghost"
@@ -290,7 +394,7 @@ export function ChatInput({
               size="icon"
               className="h-9 w-9 rounded-full"
               onClick={submit}
-              disabled={(!value.trim() && images.length === 0) || disabled}
+              disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
               title="Send"
             >
               <ArrowUp className="h-4 w-4" />
