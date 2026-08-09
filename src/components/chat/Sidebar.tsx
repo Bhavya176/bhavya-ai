@@ -447,6 +447,8 @@ function ConversationRow({
   onTogglePin,
   onDelete,
   onShare,
+  folders,
+  onMoveToFolder,
 }: RowProps) {
   const [dragX, setDragX] = useState(0);
   const startX = useRef<number | null>(null);
