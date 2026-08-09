@@ -394,7 +394,7 @@ export function ChatInput({
               size="icon"
               className="h-9 w-9 rounded-full"
               onClick={submit}
-              disabled={(!value.trim() && images.length === 0) || disabled}
+              disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
               title="Send"
             >
               <ArrowUp className="h-4 w-4" />
