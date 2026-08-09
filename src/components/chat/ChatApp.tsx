@@ -65,9 +65,10 @@ export function ChatApp() {
   const [compareMode, setCompareMode] = useState(false);
   const [mode, setMode] = useState<ModeId>("default");
   const [auto, setAuto] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
