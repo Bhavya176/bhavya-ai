@@ -654,6 +654,7 @@ export function ChatApp() {
                 onModeChange={setMode}
                 auto={auto}
                 onAutoChange={setAuto}
+                onVoiceMode={() => setVoiceOpen(true)}
               />
             </div>
           </>
