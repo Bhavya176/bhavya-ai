@@ -175,8 +175,9 @@ export const Route = createFileRoute("/api/chat")({
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
         // anonymous traffic from draining server LLM credits.
+        let userId: string | null = null;
         if (!userKey) {
-          const userId = await verifyAuth(request);
+          userId = await verifyAuth(request);
           if (!userId) {
             return jsonResponse(
               {
