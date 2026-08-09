@@ -324,6 +324,17 @@ export function ChatApp() {
     let cutIndex = msgs.length - 1;
     while (cutIndex >= 0 && msgs[cutIndex].role !== "assistant") cutIndex--;
     if (cutIndex < 0) return;
+    const oldAssistant = msgs[cutIndex];
+    // Save the current response as a variant before regenerating
+    const variant: MessageVersion = {
+      content: oldAssistant.content,
+      reasoning: oldAssistant.reasoning,
+      modelId: oldAssistant.modelId,
+      modelLabel: oldAssistant.modelLabel,
+      generatedImages: oldAssistant.generatedImages,
+      createdAt: oldAssistant.createdAt,
+    };
+    saveVariant(active.id, oldAssistant.id, variant);
     const newHistory = msgs.slice(0, cutIndex);
     truncateAfter(active.id, msgs[cutIndex - 1]?.id ?? msgs[0].id);
     const fresh = useChatStore
@@ -340,6 +351,16 @@ export function ChatApp() {
     if (idx < 0) return;
     const before = active.messages.slice(0, idx);
     if (before.length === 0) return;
+    // Save the current response as a variant before retrying with a new model
+    const variant: MessageVersion = {
+      content: assistant.content,
+      reasoning: assistant.reasoning,
+      modelId: assistant.modelId,
+      modelLabel: assistant.modelLabel,
+      generatedImages: assistant.generatedImages,
+      createdAt: assistant.createdAt,
+    };
+    saveVariant(active.id, assistant.id, variant);
     truncateAfter(active.id, before[before.length - 1].id);
     const fresh = useChatStore
       .getState()
@@ -352,6 +373,11 @@ export function ChatApp() {
       undefined,
       newModelId,
     );
+  };
+
+  const handleSwitchVariant = (messageId: string, direction: "prev" | "next") => {
+    if (!active) return;
+    switchVariant(active.id, messageId, direction);
   };
 
   const handleEditResend = async (msg: ChatMessage, newContent: string) => {
