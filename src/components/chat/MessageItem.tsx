@@ -119,6 +119,16 @@ export function MessageItem({
                   ))}
                 </div>
               )}
+              {message.files && message.files.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-2">
+                  {message.files.map((f, i) => (
+                    <div key={i} className="flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/50 px-2.5 py-1.5">
+                      <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <span className="max-w-[120px] truncate text-xs">{f.name || "file"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {message.content && (
                 <div className="whitespace-pre-wrap break-words text-[0.95rem] leading-relaxed">
                   {message.content}
