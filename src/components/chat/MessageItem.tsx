@@ -300,6 +300,31 @@ export function MessageItem({
                 {message.modelLabel}
               </span>
             )}
+            {!isUser && onSwitchVariant && message.variants && message.variants.length > 0 && (
+              <div className="ml-1 flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  onClick={() => onSwitchVariant("prev")}
+                  title="Previous version"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <span className="tabular-nums">
+                  {(message.variantIndex ?? 0) + 1}/{(message.variants?.length ?? 0) + 1}
+                </span>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  onClick={() => onSwitchVariant("next")}
+                  title="Next version"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>
