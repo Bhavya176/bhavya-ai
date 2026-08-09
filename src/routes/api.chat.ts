@@ -36,7 +36,8 @@ type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
 type ContentPart =
   | { type: "text"; text: string }
-  | { type: "image_url"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "file"; file: { filename: string; file_data: string } };
 
 interface ToolCallShape {
   id: string;
@@ -48,6 +49,7 @@ interface InboundMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   images?: Array<{ dataUrl: string }>;
+  files?: Array<{ dataUrl: string; mimeType: string; name?: string; extractedText?: string }>;
   /** For role==="assistant" turns where the model invoked tools. */
   tool_calls?: ToolCallShape[];
   /** For role==="tool" messages — must reference a prior tool_call id. */
