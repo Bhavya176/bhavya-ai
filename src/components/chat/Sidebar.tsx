@@ -259,6 +259,75 @@ export function Sidebar({ onClose }: SidebarProps) {
               </>
             )}
 
+            {folders.length > 0 && folders.map((folder) => {
+              const fConvs = folderedConvs
+                .filter((c) => c.folderId === folder.id)
+                .sort((a, b) => b.updatedAt - a.updatedAt);
+              if (fConvs.length === 0) return null;
+              return (
+                <div key={folder.id} className="pt-3">
+                  <div className="flex items-center gap-1 px-3 pb-1">
+                    <FolderOpen className="h-3 w-3 text-muted-foreground" />
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {folder.emoji} {folder.name}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground/60">({fConvs.length})</span>
+                    <button
+                      onClick={() => {
+                        if (confirm(`Delete folder "${folder.name}"? Conversations will be moved to Recent.`)) {
+                          deleteFolder(folder.id);
+                        }
+                      }}
+                      className="ml-auto text-muted-foreground/40 hover:text-destructive"
+                      title="Delete folder"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <ul className="space-y-0.5">
+                    {fConvs.map((c) => (
+                      <ConversationRow
+                        key={c.id}
+                        id={c.id}
+                        title={c.title}
+                        isActive={c.id === activeId}
+                        isPinned={false}
+                        isRenaming={renamingId === c.id}
+                        renameValue={renameValue}
+                        setRenameValue={setRenameValue}
+                        onPick={() => setActive(c.id)}
+                        onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
+                        onCommitRename={() => {
+                          renameConversation(c.id, renameValue.trim() || c.title);
+                          setRenamingId(null);
+                        }}
+                        onCancelRename={() => setRenamingId(null)}
+                        onTogglePin={() => togglePin(c.id)}
+                        onDelete={() => {
+                          const snapshot = c;
+                          deleteConversation(c.id);
+                          toast("Chat deleted", {
+                            action: {
+                              label: "Undo",
+                              onClick: () => {
+                                useChatStore.setState((s) => ({
+                                  conversations: [snapshot, ...s.conversations],
+                                  activeId: snapshot.id,
+                                }));
+                              },
+                            },
+                          });
+                        }}
+                        onShare={() => setShareId(c.id)}
+                        folders={folders}
+                        onMoveToFolder={(fid) => setFolder(c.id, fid)}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+
             {recent.length > 0 && (
               <>
                 <p className={cn(
