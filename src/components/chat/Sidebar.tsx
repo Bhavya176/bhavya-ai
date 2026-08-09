@@ -428,6 +428,8 @@ interface RowProps {
   onTogglePin: () => void;
   onDelete: () => void;
   onShare: () => void;
+  folders?: import("@/lib/types").Folder[];
+  onMoveToFolder?: (folderId: string | null) => void;
 }
 
 function ConversationRow({
