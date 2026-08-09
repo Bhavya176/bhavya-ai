@@ -116,11 +116,24 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-/** Build OpenAI-compatible content (string OR parts array if images present). */
+/** Build OpenAI-compatible content (string OR parts array if images/files present). */
 function buildContent(m: InboundMessage): string | ContentPart[] {
-  if (!m.images || m.images.length === 0) return m.content ?? "";
+  if ((!m.images || m.images.length === 0) && (!m.files || m.files.length === 0)) {
+    return m.content ?? "";
+  }
   const parts: ContentPart[] = [];
   if (m.content && m.content.trim()) parts.push({ type: "text", text: m.content });
+  // Inject extracted text from text-based files (txt, md, code, json, etc.)
+  if (m.files) {
+    for (const f of m.files) {
+      if (f?.extractedText) {
+        parts.push({ type: "text", text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---` });
+      } else if (f?.dataUrl && f.mimeType === "application/pdf") {
+        // PDFs can be passed directly to models that support inline documents
+        parts.push({ type: "file", file: { filename: f.name || "document.pdf", file_data: f.dataUrl } });
+      }
+    }
+  }
   for (const img of m.images) {
     if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
   }
