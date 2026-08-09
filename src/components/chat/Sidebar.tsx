@@ -377,6 +377,11 @@ export function Sidebar({ onClose }: SidebarProps) {
                       folders={folders}
                       onMoveToFolder={(fid) => setFolder(c.id, fid)}
                     />
+                  ))}
+                </ul>
+              </>
+            )}
+          </>
           </>
         )}
       </div>
