@@ -44,6 +44,9 @@ export function ChatApp() {
     appendToReasoning,
     truncateAfter,
     setModel,
+    saveVariant,
+    switchVariant,
+    setAgent,
   } = useChatStore();
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
