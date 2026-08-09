@@ -16,7 +16,7 @@ import { toast } from "sonner";
 interface ChatInputProps {
   modelId: string;
   onModelChange: (id: string) => void;
-  onSend: (content: string, opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
+  onSend: (content: string, opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
   onStop?: () => void;
   isStreaming: boolean;
   disabled?: boolean;
@@ -24,9 +24,12 @@ interface ChatInputProps {
   onModeChange: (m: ModeId) => void;
   auto: boolean;
   onAutoChange: (v: boolean) => void;
+  onVoiceMode?: () => void;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
+const TEXT_FILE_EXTS = [".txt", ".md", ".json", ".csv", ".xml", ".yaml", ".yml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rs", ".c", ".cpp", ".sh", ".sql", ".toml", ".env", ".log", ".xml", ".svg"];
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const dataUrl: string = await new Promise((res, rej) => {
@@ -36,6 +39,28 @@ async function fileToImage(file: File): Promise<MessageImage> {
     fr.readAsDataURL(file);
   });
   return { dataUrl, mimeType: file.type, name: file.name };
+}
+
+async function fileToMessageFile(file: File): Promise<MessageFile> {
+  const isText = TEXT_FILE_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext)) ||
+    file.type.startsWith("text/");
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+  if (isText) {
+    // Read text files and extract content inline
+    const text = await file.text();
+    const truncated = text.length > 50000 ? text.slice(0, 50000) + "\n\n[... file truncated ...]" : text;
+    return { dataUrl: "", mimeType: file.type || "text/plain", name: file.name, extractedText: truncated };
+  }
+
+  // PDF or other binary files — encode as base64 data URL
+  const dataUrl: string = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result as string);
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+  return { dataUrl, mimeType: file.type || (isPdf ? "application/pdf" : "application/octet-stream"), name: file.name };
 }
 
 export function ChatInput({
@@ -49,14 +74,17 @@ export function ChatInput({
   onModeChange,
   auto,
   onAutoChange,
+  onVoiceMode,
 }: ChatInputProps) {
   const [value, setValue] = useState("");
   const [images, setImages] = useState<MessageImage[]>([]);
+  const [files, setFiles] = useState<MessageFile[]>([]);
   const [webSearch, setWebSearch] = useState(false);
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const imgRef = useRef<HTMLInputElement>(null);
 
   const prompts = usePromptsStore((s) => s.prompts);
 
