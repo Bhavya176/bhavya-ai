@@ -510,7 +510,19 @@ export function ChatApp() {
           >
             <PanelLeft className="h-4 w-4" />
           </Button>
-          <div className="flex-1">
+          <div className="flex flex-1 items-center gap-1.5">
+            {active && (
+              <AgentPicker
+                activeAgentId={active.agentId ?? null}
+                onSelect={(agent) => {
+                  setAgent(active.id, agent?.id ?? null);
+                  if (agent) {
+                    setMode(agent.mode);
+                    if (agent.modelId) setModel(active.id, agent.modelId);
+                  }
+                }}
+              />
+            )}
             {active && (
               <ModelSelector
                 value={modelId}
