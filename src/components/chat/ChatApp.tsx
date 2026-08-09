@@ -154,9 +154,10 @@ export function ChatApp() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    // Compose the effective system prompt: user override → memory → mode preset
-    const modeDef = getMode(activeMode ?? mode);
+    // Compose the effective system prompt: agent → user override → memory → mode preset
+    const modeDef = getMode(activeMode ?? mode ?? agent?.mode);
     const parts: string[] = [];
+    if (agent?.systemPrompt) parts.push(agent.systemPrompt);
     const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
     if (baseSys) parts.push(baseSys);
     if (modeDef.systemPrompt) parts.push(modeDef.systemPrompt);
@@ -166,7 +167,7 @@ export function ChatApp() {
     }
     const finalSystem = parts.join("\n\n") || undefined;
     const finalTemp =
-      conv.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
+      conv.temperature ?? agent?.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
     const result = await streamChat({
       provider: m.provider,
