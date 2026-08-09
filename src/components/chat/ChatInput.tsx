@@ -114,19 +114,24 @@ export function ChatInput({
 
   const submit = () => {
     const v = value.trim();
-    if ((!v && images.length === 0) || isStreaming || disabled) return;
-    onSend(v, { images: images.length ? images : undefined, webSearch, tools, auto, mode });
+    if ((!v && images.length === 0 && files.length === 0) || isStreaming || disabled) return;
+    onSend(v, {
+      images: images.length ? images : undefined,
+      files: files.length ? files : undefined,
+      webSearch, tools, auto, mode,
+    });
     setValue("");
     setImages([]);
+    setFiles([]);
     requestAnimationFrame(() => {
       if (taRef.current) taRef.current.style.height = "auto";
     });
   };
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files) return;
+  const handleImages = async (fileList: FileList | null) => {
+    if (!fileList) return;
     const next: MessageImage[] = [];
-    for (const f of Array.from(files)) {
+    for (const f of Array.from(fileList)) {
       if (!f.type.startsWith("image/")) {
         toast.error(`Skipped ${f.name}: not an image`);
         continue;
@@ -138,6 +143,24 @@ export function ChatInput({
       next.push(await fileToImage(f));
     }
     if (next.length) setImages((prev) => [...prev, ...next].slice(0, 4));
+  };
+
+  const handleDocuments = async (fileList: FileList | null) => {
+    if (!fileList) return;
+    const next: MessageFile[] = [];
+    for (const f of Array.from(fileList)) {
+      if (f.size > MAX_FILE_BYTES) {
+        toast.error(`${f.name} is over 10 MB`);
+        continue;
+      }
+      try {
+        const mf = await fileToMessageFile(f);
+        next.push(mf);
+      } catch {
+        toast.error(`Could not read ${f.name}`);
+      }
+    }
+    if (next.length) setFiles((prev) => [...prev, ...next].slice(0, 5));
   };
 
   return (
