@@ -97,9 +97,10 @@ export function Sidebar({ onClose }: SidebarProps) {
     .filter((c) => c.pinnedAt)
     .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
   const recent = filtered
-    .filter((c) => !c.pinnedAt)
+    .filter((c) => !c.pinnedAt && !c.folderId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const totalCount = pinned.length + recent.length;
+  const folderedConvs = filtered.filter((c) => !c.pinnedAt && c.folderId);
+  const totalCount = pinned.length + recent.length + folderedConvs.length;
 
   return (
     <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
