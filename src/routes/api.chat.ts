@@ -134,8 +134,10 @@ function buildContent(m: InboundMessage): string | ContentPart[] {
       }
     }
   }
-  for (const img of m.images) {
-    if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+  if (m.images) {
+    for (const img of m.images) {
+      if (img?.dataUrl) parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+    }
   }
   // If user attached only an image with no text, OpenAI still wants at least 1 part.
   if (parts.length === 0) parts.push({ type: "text", text: "" });
