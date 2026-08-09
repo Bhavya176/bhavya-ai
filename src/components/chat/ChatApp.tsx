@@ -686,6 +686,14 @@ export function ChatApp() {
         onOpenChange={setShareOpen}
       />
       <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
+      {voiceOpen && active && (
+        <VoiceMode
+          modelId={modelId}
+          conversationId={active.id}
+          history={messages}
+          onExit={() => setVoiceOpen(false)}
+        />
+      )}
     </div>
   );
 }
