@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, Phone, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -8,7 +8,7 @@ import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
-import type { MessageImage } from "@/lib/types";
+import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
