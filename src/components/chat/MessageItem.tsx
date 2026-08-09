@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -26,6 +26,7 @@ interface MessageItemProps {
   onEditResend?: (newContent: string) => void;
   onBranch?: () => void;
   onRetryWithModel?: (modelId: string) => void;
+  onSwitchVariant?: (direction: "prev" | "next") => void;
 }
 
 export function MessageItem({
@@ -36,6 +37,7 @@ export function MessageItem({
   onEditResend,
   onBranch,
   onRetryWithModel,
+  onSwitchVariant,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
