@@ -63,6 +63,7 @@ export const useChatStore = create<ChatState>()(
     (set, get) => ({
       conversations: [],
       activeId: null,
+      folders: [],
 
       createConversation: (modelId) => {
         const id = uid();
