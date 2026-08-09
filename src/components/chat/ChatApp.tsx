@@ -243,7 +243,7 @@ export function ChatApp() {
 
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
+    opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
   ) => {
     if (!active) return;
 
@@ -260,6 +260,7 @@ export function ChatApp() {
       role: "user",
       content,
       images: opts.images,
+      files: opts.files,
       createdAt: Date.now(),
     };
     addMessage(active.id, userMsg);
