@@ -85,6 +85,7 @@ export function ChatInput({
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLInputElement>(null);
+  const docRef = useRef<HTMLInputElement>(null);
 
   const prompts = usePromptsStore((s) => s.prompts);
 
