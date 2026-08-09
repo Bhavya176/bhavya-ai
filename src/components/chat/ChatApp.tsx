@@ -629,6 +629,11 @@ export function ChatApp() {
                               ? (newModelId) => handleRetryWithModel(m, newModelId)
                               : undefined
                           }
+                          onSwitchVariant={
+                            m.role === "assistant" && (m.variants?.length ?? 0) > 0
+                              ? (dir) => handleSwitchVariant(m.id, dir)
+                              : undefined
+                          }
                         />
                       ))}
                     </div>
