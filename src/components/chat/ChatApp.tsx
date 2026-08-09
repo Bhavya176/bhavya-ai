@@ -107,6 +107,12 @@ export function ChatApp() {
   const modelId = active?.modelId ?? DEFAULT_MODEL_ID;
   const model = resolveModel(modelId);
 
+  const agents = useAgentsStore((s) => s.agents);
+  const activeAgent = useMemo(
+    () => agents.find((a) => a.id === active?.agentId) ?? null,
+    [agents, active?.agentId],
+  );
+
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -128,7 +134,10 @@ export function ChatApp() {
       .conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
-    const m = resolveModel(overrideModelId ?? conv.modelId);
+    // If an agent is active for this conversation, use its model/mode/temp/system prompt
+    const agent = agents.find((a) => a.id === conv.agentId) ?? null;
+    const effectiveModelId = overrideModelId ?? agent?.modelId ?? conv.modelId;
+    const m = resolveModel(effectiveModelId);
     const assistantId = newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
