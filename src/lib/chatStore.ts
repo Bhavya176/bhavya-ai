@@ -1,11 +1,12 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { ChatMessage, Conversation } from "./types";
+import type { ChatMessage, Conversation, Folder, MessageVersion } from "./types";
 import { DEFAULT_MODEL_ID } from "./models";
 
 interface ChatState {
   conversations: Conversation[];
   activeId: string | null;
+  folders: Folder[];
   // actions
   createConversation: (modelId?: string) => string;
   deleteConversation: (id: string) => void;
@@ -33,6 +34,15 @@ interface ChatState {
   setSystemPrompt: (conversationId: string, prompt: string) => void;
   setTemperature: (conversationId: string, temperature: number) => void;
   setMaxTokens: (conversationId: string, maxTokens: number) => void;
+  setFolder: (conversationId: string, folderId: string | null) => void;
+  setAgent: (conversationId: string, agentId: string | null) => void;
+  // Branching: save the current content as a variant, or restore a variant
+  saveVariant: (conversationId: string, messageId: string, variant: MessageVersion) => void;
+  switchVariant: (conversationId: string, messageId: string, direction: "prev" | "next") => void;
+  // Folders
+  createFolder: (name: string, emoji?: string) => string;
+  deleteFolder: (id: string) => void;
+  renameFolder: (id: string, name: string, emoji?: string) => void;
   clearAll: () => void;
 }
 
