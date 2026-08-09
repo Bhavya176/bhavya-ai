@@ -70,6 +70,10 @@ export function Sidebar({ onClose }: SidebarProps) {
     deleteConversation,
     renameConversation,
     togglePin,
+    folders,
+    setFolder,
+    createFolder,
+    deleteFolder,
   } = useChatStore();
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
