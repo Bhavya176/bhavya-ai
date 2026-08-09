@@ -270,7 +270,7 @@ export function ChatInput({
               multiple
               hidden
               onChange={(e) => {
-                handleFiles(e.target.files);
+                handleImages(e.target.files);
                 e.target.value = "";
               }}
             />
@@ -282,6 +282,27 @@ export function ChatInput({
               title="Attach image"
             >
               <Paperclip className="h-4 w-4" />
+            </Button>
+
+            <input
+              ref={docRef}
+              type="file"
+              accept=".pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.cpp,.sh,.sql,.toml,.log,.svg,text/*,application/pdf"
+              multiple
+              hidden
+              onChange={(e) => {
+                handleDocuments(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-8 w-8"
+              onClick={() => docRef.current?.click()}
+              title="Attach document (PDF, text, code)"
+            >
+              <FileText className="h-4 w-4" />
             </Button>
 
             <Button
