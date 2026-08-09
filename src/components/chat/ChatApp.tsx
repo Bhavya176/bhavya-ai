@@ -12,9 +12,12 @@ import { ModelSelector } from "./ModelSelector";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { ShareDialog } from "./ShareDialog";
 import { CompareInline } from "./CompareInline";
+import { VoiceMode } from "./VoiceMode";
+import { AgentPicker } from "./AgentPicker";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
+import { useAgentsStore } from "@/lib/agentsStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { getMode, type ModeId } from "@/lib/modes";
@@ -27,7 +30,7 @@ import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
 import { CommandPalette } from "./CommandPalette";
 import { PullToRefresh } from "./PullToRefresh";
-import type { ChatMessage, MessageImage, Conversation, ToolInvocation } from "@/lib/types";
+import type { ChatMessage, MessageImage, MessageFile, Conversation, ToolInvocation, MessageVersion } from "@/lib/types";
 
 export function ChatApp() {
   const {
