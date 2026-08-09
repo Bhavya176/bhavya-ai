@@ -203,6 +203,53 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
+        // Rate limiting: protect server API credits for authenticated users
+        // using the server's key. Users who supply their own API key are exempt.
+        const DAILY_LIMIT = 100;
+        if (!userKey && userId) {
+          const today = new Date().toISOString().slice(0, 10);
+          const sbUrl = process.env.SUPABASE_URL;
+          const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          if (sbUrl && sbKey) {
+            try {
+              const adminSb = createClient(sbUrl, sbKey, {
+                auth: { persistSession: false, autoRefreshToken: false },
+              });
+              const { data: usage } = await adminSb
+                .from("chat_usage")
+                .select("count")
+                .eq("user_id", userId)
+                .eq("date", today)
+                .maybeSingle();
+
+              if (usage && (usage as { count: number }).count >= DAILY_LIMIT) {
+                return jsonResponse(
+                  {
+                    error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
+                  },
+                  429,
+                );
+              }
+
+              // Increment or insert (ad-hoc, minor race acceptable)
+              if (usage) {
+                await adminSb
+                  .from("chat_usage")
+                  .update({ count: (usage as { count: number }).count + 1 })
+                  .eq("user_id", userId)
+                  .eq("date", today);
+              } else {
+                await adminSb
+                  .from("chat_usage")
+                  .insert({ user_id: userId, date: today, count: 1 });
+              }
+            } catch (err) {
+              console.error("[chat] rate limit check failed:", err);
+              // Fail open — don't block users if the DB is unavailable
+            }
+          }
+        }
+
         const finalMessages: Array<Record<string, unknown>> = [];
 
         if (systemPrompt && systemPrompt.trim()) {

@@ -241,6 +241,12 @@ function buildMessagesForRound(
     role: m.role,
     content: m.content,
     images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
+    files: m.files?.map((f) => ({
+      dataUrl: f.dataUrl,
+      mimeType: f.mimeType,
+      name: f.name,
+      extractedText: f.extractedText,
+    })),
   }));
   for (const m of inProgress) {
     if (m.role === "assistant") {
