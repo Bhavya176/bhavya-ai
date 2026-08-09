@@ -374,11 +374,9 @@ export function Sidebar({ onClose }: SidebarProps) {
                         });
                       }}
                       onShare={() => setShareId(c.id)}
+                      folders={folders}
+                      onMoveToFolder={(fid) => setFolder(c.id, fid)}
                     />
-                  ))}
-                </ul>
-              </>
-            )}
           </>
         )}
       </div>
