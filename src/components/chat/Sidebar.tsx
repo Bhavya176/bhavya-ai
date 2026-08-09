@@ -565,6 +565,21 @@ function ConversationRow({
                 <Share2 className="mr-2 h-4 w-4" />
                 Share link
               </DropdownMenuItem>
+              {onMoveToFolder && (
+                <>
+                  <DropdownMenuLabel className="text-xs">Move to folder</DropdownMenuLabel>
+                  <DropdownMenuItem onClick={() => onMoveToFolder(null)}>
+                    <FolderOpen className="mr-2 h-4 w-4" />
+                    No folder
+                  </DropdownMenuItem>
+                  {folders?.map((f) => (
+                    <DropdownMenuItem key={f.id} onClick={() => onMoveToFolder(f.id)}>
+                      <span className="mr-2">{f.emoji}</span>
+                      {f.name}
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onClick={onDelete}
