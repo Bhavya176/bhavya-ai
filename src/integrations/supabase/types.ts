@@ -14,6 +14,24 @@ export type Database = {
   }
   public: {
     Tables: {
+      chat_usage: {
+        Row: {
+          count: number
+          date: string
+          user_id: string
+        }
+        Insert: {
+          count?: number
+          date?: string
+          user_id: string
+        }
+        Update: {
+          count?: number
+          date?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       conversations: {
         Row: {
           created_at: string
