@@ -193,6 +193,16 @@ export function Sidebar({ onClose }: SidebarProps) {
             </button>
           )}
         </div>
+        <button
+          onClick={() => {
+            const name = prompt("Folder name?");
+            if (name?.trim()) createFolder(name.trim());
+          }}
+          className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+          New folder
+        </button>
       </div>
 
       <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
