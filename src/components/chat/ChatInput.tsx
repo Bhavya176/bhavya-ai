@@ -261,7 +261,7 @@ export function ChatInput({
         />
 
         <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-          <div className="flex items-center gap-1">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
             <ModelSelector value={modelId} onChange={onModelChange} />
 
             <input
@@ -384,7 +384,7 @@ export function ChatInput({
             <Button
               size="icon"
               variant="default"
-              className="h-9 w-9 rounded-full"
+              className="h-9 w-9 shrink-0 rounded-full"
               onClick={onStop}
               title="Stop"
             >
@@ -393,7 +393,7 @@ export function ChatInput({
           ) : (
             <Button
               size="icon"
-              className="h-9 w-9 rounded-full"
+              className="h-9 w-9 shrink-0 rounded-full"
               onClick={submit}
               disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
               title="Send"
