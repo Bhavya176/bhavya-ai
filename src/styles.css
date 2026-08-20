@@ -113,42 +113,43 @@
 
 
 .dark {
-  /* Warm dark — like reading at dusk */
-  --background: oklch(0.21 0.01 50);
-  --foreground: oklch(0.94 0.01 75);
-  --card: oklch(0.25 0.012 50);
-  --card-foreground: oklch(0.94 0.01 75);
-  --popover: oklch(0.25 0.012 50);
-  --popover-foreground: oklch(0.94 0.01 75);
-  --primary: oklch(0.7 0.15 40);
-  --primary-foreground: oklch(0.18 0.01 50);
-  --secondary: oklch(0.28 0.012 50);
-  --secondary-foreground: oklch(0.94 0.01 75);
-  --muted: oklch(0.27 0.012 50);
-  --muted-foreground: oklch(0.7 0.015 60);
-  --accent: oklch(0.3 0.018 50);
-  --accent-foreground: oklch(0.94 0.01 75);
-  --destructive: oklch(0.65 0.2 25);
+  /* Warm dark sand — walnut ink at dusk */
+  --background: oklch(0.195 0.008 62);
+  --foreground: oklch(0.945 0.008 80);
+  --card: oklch(0.235 0.01 62);
+  --card-foreground: oklch(0.945 0.008 80);
+  --popover: oklch(0.235 0.01 62);
+  --popover-foreground: oklch(0.945 0.008 80);
+  --primary: oklch(0.791 0.046 84);
+  --primary-foreground: oklch(0.213 0.009 59);
+  --secondary: oklch(0.27 0.011 62);
+  --secondary-foreground: oklch(0.945 0.008 80);
+  --muted: oklch(0.26 0.01 62);
+  --muted-foreground: oklch(0.72 0.02 78);
+  --accent: oklch(0.3 0.014 62);
+  --accent-foreground: oklch(0.945 0.008 80);
+  --destructive: oklch(0.62 0.19 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 7%);
-  --ring: oklch(0.7 0.15 40);
-  --user-bubble: oklch(0.32 0.02 50);
-  --user-bubble-foreground: oklch(0.96 0.01 75);
-  --chart-1: oklch(0.7 0.15 40);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.18 0.01 50);
-  --sidebar-foreground: oklch(0.9 0.01 75);
-  --sidebar-primary: oklch(0.7 0.15 40);
-  --sidebar-primary-foreground: oklch(0.18 0.01 50);
-  --sidebar-accent: oklch(0.26 0.012 50);
-  --sidebar-accent-foreground: oklch(0.94 0.01 75);
-  --sidebar-border: oklch(1 0 0 / 7%);
-  --sidebar-ring: oklch(0.7 0.15 40);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 8%);
+  --ring: oklch(0.791 0.046 84);
+  --user-bubble: oklch(0.305 0.016 66);
+  --user-bubble-foreground: oklch(0.96 0.008 80);
+  --chart-1: oklch(0.791 0.046 84);
+  --chart-2: oklch(0.66 0.06 70);
+  --chart-3: oklch(0.55 0.05 62);
+  --chart-4: oklch(0.86 0.035 82);
+  --chart-5: oklch(0.45 0.04 66);
+  --sidebar: oklch(0.165 0.007 62);
+  --sidebar-foreground: oklch(0.9 0.01 80);
+  --sidebar-primary: oklch(0.791 0.046 84);
+  --sidebar-primary-foreground: oklch(0.213 0.009 59);
+  --sidebar-accent: oklch(0.25 0.01 62);
+  --sidebar-accent-foreground: oklch(0.945 0.008 80);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.791 0.046 84);
 }
+
 
 /* Sepia — warm paper, ink-brown text, easy on the eyes for long reading. */
 .sepia {
