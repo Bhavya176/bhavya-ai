@@ -104,22 +104,25 @@ export function Sidebar({ onClose }: SidebarProps) {
   const totalCount = pinned.length + recent.length + folderedConvs.length;
 
   return (
-    <aside className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex items-center justify-between gap-2 px-3 pt-3">
-        <Button
-          variant="outline"
-          data-tour="new-chat"
-          className="h-9 flex-1 justify-start gap-2 border-sidebar-border bg-transparent text-sidebar-foreground hover:bg-sidebar-accent"
-          onClick={() => createConversation()}
-        >
-          <MessageSquarePlus className="h-4 w-4" />
-          New chat
-        </Button>
+    <aside className="flex h-full w-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 pt-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <img
+            src="/icon-192.png"
+            alt=""
+            width={26}
+            height={26}
+            className="h-[26px] w-[26px] shrink-0 rounded-lg border border-sidebar-border"
+          />
+          <span className="truncate font-display text-[15px] font-semibold tracking-tight">
+            Bhavya AI
+          </span>
+        </div>
         {onClose && (
           <Button
             size="icon"
             variant="ghost"
-            className="h-9 w-9 hover:bg-sidebar-accent"
+            className="h-8 w-8 shrink-0 hover:bg-sidebar-accent"
             onClick={onClose}
             title="Hide sidebar"
           >
@@ -127,6 +130,18 @@ export function Sidebar({ onClose }: SidebarProps) {
           </Button>
         )}
       </div>
+
+      <div className="px-3 pt-3">
+        <Button
+          data-tour="new-chat"
+          className="h-9 w-full justify-start gap-2 bg-sidebar-primary text-sidebar-primary-foreground shadow-sm hover:bg-sidebar-primary/90"
+          onClick={() => createConversation()}
+        >
+          <MessageSquarePlus className="h-4 w-4" />
+          New chat
+        </Button>
+      </div>
+
 
       <div className="px-3 pt-2 space-y-0.5">
         <Link
