@@ -260,7 +260,7 @@ export function ChatInput({
           className="min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-4 pt-3.5 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[0.975rem]"
         />
 
-        <div className="flex items-center justify-between gap-2 px-2 pb-2">
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
           <div className="flex items-center gap-1">
             <ModelSelector value={modelId} onChange={onModelChange} />
 
