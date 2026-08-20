@@ -53,100 +53,103 @@
   --color-user-bubble: var(--user-bubble);
   --color-user-bubble-foreground: var(--user-bubble-foreground);
   --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     sans-serif;
+  --font-display:
+    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-serif:
-    "Source Serif 4", "Source Serif Pro", "Iowan Old Style", "Apple Garamond",
-    Georgia, "Times New Roman", serif;
+    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace;
 }
 
-/* Inter + Source Serif 4 are loaded via <link> tags in src/routes/__root.tsx
+/* Space Grotesk + DM Sans are loaded via <link> tags in src/routes/__root.tsx
    (remote @import here breaks Lightning CSS). */
 
 
 
-/* Editorial Claude-inspired palette: warm cream background, terracotta accent.
+
+/* Warm Sand — refined. Sand paper background, taupe ink, walnut accent.
    Default light. Dark variant for low-light reading. */
 :root {
-  --radius: 0.75rem;
-  /* Warm cream paper */
-  --background: oklch(0.985 0.01 75);
-  --foreground: oklch(0.22 0.01 60);
-  --card: oklch(0.99 0.005 75);
-  --card-foreground: oklch(0.22 0.01 60);
-  --popover: oklch(0.99 0.005 75);
-  --popover-foreground: oklch(0.22 0.01 60);
-  /* Terracotta — Claude's signature warmth */
-  --primary: oklch(0.62 0.16 38);
-  --primary-foreground: oklch(0.99 0.01 75);
-  --secondary: oklch(0.94 0.015 70);
-  --secondary-foreground: oklch(0.25 0.01 60);
-  --muted: oklch(0.95 0.012 70);
-  --muted-foreground: oklch(0.5 0.015 60);
-  --accent: oklch(0.92 0.02 65);
-  --accent-foreground: oklch(0.25 0.01 60);
-  --destructive: oklch(0.58 0.22 27);
+  --radius: 0.875rem;
+  --background: oklch(0.98 0.005 78);
+  --foreground: oklch(0.282 0.013 62);
+  --card: oklch(0.995 0.004 78);
+  --card-foreground: oklch(0.282 0.013 62);
+  --popover: oklch(0.995 0.004 78);
+  --popover-foreground: oklch(0.282 0.013 62);
+  /* Walnut — grounded warm neutral accent */
+  --primary: oklch(0.5 0.05 68);
+  --primary-foreground: oklch(0.98 0.005 78);
+  --secondary: oklch(0.942 0.012 80);
+  --secondary-foreground: oklch(0.3 0.013 62);
+  --muted: oklch(0.952 0.011 80);
+  --muted-foreground: oklch(0.53 0.024 72);
+  --accent: oklch(0.918 0.02 80);
+  --accent-foreground: oklch(0.3 0.013 62);
+  --destructive: oklch(0.55 0.19 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.88 0.012 70);
-  --input: oklch(0.92 0.012 70);
-  --ring: oklch(0.62 0.16 38);
-  --user-bubble: oklch(0.93 0.02 60);
-  --user-bubble-foreground: oklch(0.22 0.01 60);
-  --chart-1: oklch(0.62 0.16 38);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.96 0.015 75);
-  --sidebar-foreground: oklch(0.25 0.01 60);
-  --sidebar-primary: oklch(0.62 0.16 38);
-  --sidebar-primary-foreground: oklch(0.99 0.01 75);
-  --sidebar-accent: oklch(0.91 0.02 65);
-  --sidebar-accent-foreground: oklch(0.22 0.01 60);
-  --sidebar-border: oklch(0.86 0.015 70);
-  --sidebar-ring: oklch(0.62 0.16 38);
+  --border: oklch(0.888 0.018 79);
+  --input: oklch(0.93 0.016 79);
+  --ring: oklch(0.571 0.053 73);
+  --user-bubble: oklch(0.925 0.024 80);
+  --user-bubble-foreground: oklch(0.282 0.013 62);
+  --chart-1: oklch(0.571 0.053 73);
+  --chart-2: oklch(0.791 0.046 84);
+  --chart-3: oklch(0.423 0.035 63);
+  --chart-4: oklch(0.66 0.09 60);
+  --chart-5: oklch(0.86 0.03 82);
+  --sidebar: oklch(0.952 0.014 80);
+  --sidebar-foreground: oklch(0.3 0.013 62);
+  --sidebar-primary: oklch(0.5 0.05 68);
+  --sidebar-primary-foreground: oklch(0.98 0.005 78);
+  --sidebar-accent: oklch(0.904 0.018 78);
+  --sidebar-accent-foreground: oklch(0.282 0.013 62);
+  --sidebar-border: oklch(0.878 0.02 79);
+  --sidebar-ring: oklch(0.571 0.053 73);
 }
 
+
 .dark {
-  /* Warm dark — like reading at dusk */
-  --background: oklch(0.21 0.01 50);
-  --foreground: oklch(0.94 0.01 75);
-  --card: oklch(0.25 0.012 50);
-  --card-foreground: oklch(0.94 0.01 75);
-  --popover: oklch(0.25 0.012 50);
-  --popover-foreground: oklch(0.94 0.01 75);
-  --primary: oklch(0.7 0.15 40);
-  --primary-foreground: oklch(0.18 0.01 50);
-  --secondary: oklch(0.28 0.012 50);
-  --secondary-foreground: oklch(0.94 0.01 75);
-  --muted: oklch(0.27 0.012 50);
-  --muted-foreground: oklch(0.7 0.015 60);
-  --accent: oklch(0.3 0.018 50);
-  --accent-foreground: oklch(0.94 0.01 75);
-  --destructive: oklch(0.65 0.2 25);
+  /* Warm dark sand — walnut ink at dusk */
+  --background: oklch(0.195 0.008 62);
+  --foreground: oklch(0.945 0.008 80);
+  --card: oklch(0.235 0.01 62);
+  --card-foreground: oklch(0.945 0.008 80);
+  --popover: oklch(0.235 0.01 62);
+  --popover-foreground: oklch(0.945 0.008 80);
+  --primary: oklch(0.791 0.046 84);
+  --primary-foreground: oklch(0.213 0.009 59);
+  --secondary: oklch(0.27 0.011 62);
+  --secondary-foreground: oklch(0.945 0.008 80);
+  --muted: oklch(0.26 0.01 62);
+  --muted-foreground: oklch(0.72 0.02 78);
+  --accent: oklch(0.3 0.014 62);
+  --accent-foreground: oklch(0.945 0.008 80);
+  --destructive: oklch(0.62 0.19 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 7%);
-  --ring: oklch(0.7 0.15 40);
-  --user-bubble: oklch(0.32 0.02 50);
-  --user-bubble-foreground: oklch(0.96 0.01 75);
-  --chart-1: oklch(0.7 0.15 40);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.18 0.01 50);
-  --sidebar-foreground: oklch(0.9 0.01 75);
-  --sidebar-primary: oklch(0.7 0.15 40);
-  --sidebar-primary-foreground: oklch(0.18 0.01 50);
-  --sidebar-accent: oklch(0.26 0.012 50);
-  --sidebar-accent-foreground: oklch(0.94 0.01 75);
-  --sidebar-border: oklch(1 0 0 / 7%);
-  --sidebar-ring: oklch(0.7 0.15 40);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 8%);
+  --ring: oklch(0.791 0.046 84);
+  --user-bubble: oklch(0.305 0.016 66);
+  --user-bubble-foreground: oklch(0.96 0.008 80);
+  --chart-1: oklch(0.791 0.046 84);
+  --chart-2: oklch(0.66 0.06 70);
+  --chart-3: oklch(0.55 0.05 62);
+  --chart-4: oklch(0.86 0.035 82);
+  --chart-5: oklch(0.45 0.04 66);
+  --sidebar: oklch(0.165 0.007 62);
+  --sidebar-foreground: oklch(0.9 0.01 80);
+  --sidebar-primary: oklch(0.791 0.046 84);
+  --sidebar-primary-foreground: oklch(0.213 0.009 59);
+  --sidebar-accent: oklch(0.25 0.01 62);
+  --sidebar-accent-foreground: oklch(0.945 0.008 80);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.791 0.046 84);
 }
+
 
 /* Sepia — warm paper, ink-brown text, easy on the eyes for long reading. */
 .sepia {
@@ -284,9 +287,12 @@
   .prose-chat h3 {
     font-size: 1.15rem;
   }
-  .font-serif {
-    font-family: var(--font-serif);
+  .font-serif,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
   }
+
   .prose-chat ul,
   .prose-chat ol {
     padding-left: 1.5rem;
@@ -319,7 +325,7 @@
     font-family: var(--font-mono);
   }
   .prose-chat pre {
-    background: oklch(0.97 0.01 70);
+    background: oklch(0.955 0.012 80);
     border: 1px solid var(--color-border);
     border-radius: 0.75rem;
     padding: 1rem;
@@ -327,7 +333,7 @@
     font-size: 0.875rem;
   }
   .dark .prose-chat pre {
-    background: oklch(0.16 0.01 50);
+    background: oklch(0.16 0.008 62);
   }
   .prose-chat pre code {
     background: transparent;

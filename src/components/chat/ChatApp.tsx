@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { PanelLeft, Sparkles, Settings2, Columns2, Share2 } from "lucide-react";
+import { PanelLeft, Settings2, Columns2, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -488,9 +488,10 @@ export function ChatApp() {
 
       <main className="flex h-full min-w-0 flex-1 flex-col">
         <header
-          className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 md:gap-2"
+          className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/70 bg-background/80 px-2 backdrop-blur-xl md:gap-2 md:px-3"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
         >
+
           {!sidebarOpen && (
             <Button
               size="icon"
@@ -595,26 +596,27 @@ export function ChatApp() {
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden px-6">
                       <div className="hero-gradient" aria-hidden />
                       <div className="relative z-10 mx-auto flex max-w-2xl flex-col items-center text-center">
-                        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-sm">
-                          <Sparkles className="h-6 w-6" />
-                        </div>
-                        <h1 className="text-2xl font-semibold tracking-tight">
-                          Welcome to Bhavya AI
+                        <span className="mb-5 grid h-14 w-14 place-items-center rounded-2xl border border-border/60 bg-primary font-display text-2xl font-bold text-primary-foreground shadow-sm">
+                          B
+                        </span>
+                        <h1 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
+                          Bhavya AI
                         </h1>
-                        <p className="mt-2 text-sm text-muted-foreground">
+                        <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
                           You're chatting with{" "}
                           <span className="font-medium text-foreground">{model.label}</span>
-                          . Pick a different model anytime.
+                          . Switch models, agents, or modes anytime.
                         </p>
-                        <p className="mt-4 text-[11px] text-muted-foreground">
+                        <p className="mt-6 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
                           Press{" "}
-                          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                          <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-normal">
                             ⌘K
                           </kbd>{" "}
-                          to open the command palette
+                          for the command palette
                         </p>
                       </div>
                     </div>
+
                   ) : (
                     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8">
                       {messages.map((m, i) => (

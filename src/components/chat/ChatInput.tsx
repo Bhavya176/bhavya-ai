@@ -197,9 +197,10 @@ export function ChatInput({
       )}
 
       <div className={cn(
-        "rounded-3xl border border-border bg-card shadow-sm transition-colors focus-within:border-foreground/30 focus-within:shadow-md",
+        "rounded-[1.75rem] border border-border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_6%,transparent),0_10px_30px_-16px_color-mix(in_oklab,var(--foreground)_22%,transparent)] transition-all focus-within:border-ring/60 focus-within:shadow-[0_2px_4px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_16px_40px_-18px_color-mix(in_oklab,var(--foreground)_28%,transparent)]",
         isImageMode && "border-primary/40 focus-within:border-primary/60",
       )}>
+
         {images.length > 0 && (
           <div className="flex flex-wrap gap-2 p-3 pb-0">
             {images.map((img, i) => (
@@ -259,8 +260,8 @@ export function ChatInput({
           className="min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-4 pt-3.5 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[0.975rem]"
         />
 
-        <div className="flex items-center justify-between gap-2 px-2 pb-2">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
             <ModelSelector value={modelId} onChange={onModelChange} />
 
             <input
@@ -383,7 +384,7 @@ export function ChatInput({
             <Button
               size="icon"
               variant="default"
-              className="h-9 w-9 rounded-full"
+              className="h-9 w-9 shrink-0 rounded-full"
               onClick={onStop}
               title="Stop"
             >
@@ -392,7 +393,7 @@ export function ChatInput({
           ) : (
             <Button
               size="icon"
-              className="h-9 w-9 rounded-full"
+              className="h-9 w-9 shrink-0 rounded-full"
               onClick={submit}
               disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
               title="Send"
