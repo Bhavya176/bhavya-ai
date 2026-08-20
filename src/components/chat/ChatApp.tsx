@@ -488,9 +488,10 @@ export function ChatApp() {
 
       <main className="flex h-full min-w-0 flex-1 flex-col">
         <header
-          className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 md:gap-2"
+          className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/70 bg-background/80 px-2 backdrop-blur-xl md:gap-2 md:px-3"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
         >
+
           {!sidebarOpen && (
             <Button
               size="icon"
