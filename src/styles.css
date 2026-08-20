@@ -53,18 +53,20 @@
   --color-user-bubble: var(--user-bubble);
   --color-user-bubble-foreground: var(--user-bubble-foreground);
   --font-sans:
-    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     sans-serif;
+  --font-display:
+    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-serif:
-    "Source Serif 4", "Source Serif Pro", "Iowan Old Style", "Apple Garamond",
-    Georgia, "Times New Roman", serif;
+    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
     monospace;
 }
 
-/* Inter + Source Serif 4 are loaded via <link> tags in src/routes/__root.tsx
+/* Space Grotesk + DM Sans are loaded via <link> tags in src/routes/__root.tsx
    (remote @import here breaks Lightning CSS). */
+
 
 
 
