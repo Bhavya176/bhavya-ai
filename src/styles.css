@@ -287,9 +287,12 @@
   .prose-chat h3 {
     font-size: 1.15rem;
   }
-  .font-serif {
-    font-family: var(--font-serif);
+  .font-serif,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
   }
+
   .prose-chat ul,
   .prose-chat ol {
     padding-left: 1.5rem;
