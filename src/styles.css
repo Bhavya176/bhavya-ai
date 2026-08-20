@@ -330,7 +330,7 @@
     font-size: 0.875rem;
   }
   .dark .prose-chat pre {
-    background: oklch(0.16 0.01 50);
+    background: oklch(0.16 0.008 62);
   }
   .prose-chat pre code {
     background: transparent;
