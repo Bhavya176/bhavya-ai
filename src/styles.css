@@ -70,47 +70,47 @@
 
 
 
-/* Editorial Claude-inspired palette: warm cream background, terracotta accent.
+/* Warm Sand — refined. Sand paper background, taupe ink, walnut accent.
    Default light. Dark variant for low-light reading. */
 :root {
-  --radius: 0.75rem;
-  /* Warm cream paper */
-  --background: oklch(0.985 0.01 75);
-  --foreground: oklch(0.22 0.01 60);
-  --card: oklch(0.99 0.005 75);
-  --card-foreground: oklch(0.22 0.01 60);
-  --popover: oklch(0.99 0.005 75);
-  --popover-foreground: oklch(0.22 0.01 60);
-  /* Terracotta — Claude's signature warmth */
-  --primary: oklch(0.62 0.16 38);
-  --primary-foreground: oklch(0.99 0.01 75);
-  --secondary: oklch(0.94 0.015 70);
-  --secondary-foreground: oklch(0.25 0.01 60);
-  --muted: oklch(0.95 0.012 70);
-  --muted-foreground: oklch(0.5 0.015 60);
-  --accent: oklch(0.92 0.02 65);
-  --accent-foreground: oklch(0.25 0.01 60);
-  --destructive: oklch(0.58 0.22 27);
+  --radius: 0.875rem;
+  --background: oklch(0.98 0.005 78);
+  --foreground: oklch(0.282 0.013 62);
+  --card: oklch(0.995 0.004 78);
+  --card-foreground: oklch(0.282 0.013 62);
+  --popover: oklch(0.995 0.004 78);
+  --popover-foreground: oklch(0.282 0.013 62);
+  /* Walnut — grounded warm neutral accent */
+  --primary: oklch(0.5 0.05 68);
+  --primary-foreground: oklch(0.98 0.005 78);
+  --secondary: oklch(0.942 0.012 80);
+  --secondary-foreground: oklch(0.3 0.013 62);
+  --muted: oklch(0.952 0.011 80);
+  --muted-foreground: oklch(0.53 0.024 72);
+  --accent: oklch(0.918 0.02 80);
+  --accent-foreground: oklch(0.3 0.013 62);
+  --destructive: oklch(0.55 0.19 27);
   --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.88 0.012 70);
-  --input: oklch(0.92 0.012 70);
-  --ring: oklch(0.62 0.16 38);
-  --user-bubble: oklch(0.93 0.02 60);
-  --user-bubble-foreground: oklch(0.22 0.01 60);
-  --chart-1: oklch(0.62 0.16 38);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.96 0.015 75);
-  --sidebar-foreground: oklch(0.25 0.01 60);
-  --sidebar-primary: oklch(0.62 0.16 38);
-  --sidebar-primary-foreground: oklch(0.99 0.01 75);
-  --sidebar-accent: oklch(0.91 0.02 65);
-  --sidebar-accent-foreground: oklch(0.22 0.01 60);
-  --sidebar-border: oklch(0.86 0.015 70);
-  --sidebar-ring: oklch(0.62 0.16 38);
+  --border: oklch(0.888 0.018 79);
+  --input: oklch(0.93 0.016 79);
+  --ring: oklch(0.571 0.053 73);
+  --user-bubble: oklch(0.925 0.024 80);
+  --user-bubble-foreground: oklch(0.282 0.013 62);
+  --chart-1: oklch(0.571 0.053 73);
+  --chart-2: oklch(0.791 0.046 84);
+  --chart-3: oklch(0.423 0.035 63);
+  --chart-4: oklch(0.66 0.09 60);
+  --chart-5: oklch(0.86 0.03 82);
+  --sidebar: oklch(0.952 0.014 80);
+  --sidebar-foreground: oklch(0.3 0.013 62);
+  --sidebar-primary: oklch(0.5 0.05 68);
+  --sidebar-primary-foreground: oklch(0.98 0.005 78);
+  --sidebar-accent: oklch(0.904 0.018 78);
+  --sidebar-accent-foreground: oklch(0.282 0.013 62);
+  --sidebar-border: oklch(0.878 0.02 79);
+  --sidebar-ring: oklch(0.571 0.053 73);
 }
+
 
 .dark {
   /* Warm dark — like reading at dusk */
