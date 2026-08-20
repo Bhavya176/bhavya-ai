@@ -449,10 +449,17 @@ export const MODELS: ModelDef[] = [
     "provider": "ollama",
     "modelId": "gpt-oss:120b-cloud",
     "description": "Run via local Ollama"
+  },
+  {
+    "id": "ollama/gemma4",
+    "label": "gemma4",
+    "provider": "ollama",
+    "modelId": "gemma4",
+    "description": "Run via local Ollama"
   }
 ];
 
-export const DEFAULT_MODEL_ID = "openrouter/deepseek-v3";
+export const DEFAULT_MODEL_ID = "ollama/gemma4";
 
 export function getModel(id: string): ModelDef {
   const found = MODELS.find((m) => m.id === id);
