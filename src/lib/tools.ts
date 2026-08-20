@@ -106,6 +106,23 @@ export const TOOL_DEFS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "get_current_time",
+      description:
+        "Get the current accurate real-world date, time, day of the week, and timezone. Use when the user asks what day or time it is.",
+      parameters: {
+        type: "object",
+        properties: {
+          timezone: {
+            type: "string",
+            description: "Optional IANA timezone name, e.g. 'Asia/Kolkata', 'America/New_York', 'UTC'. Defaults to user local timezone.",
+          },
+        },
+      },
+    },
+  },
 ];
 
 /** Result returned by a tool execution — always serialized to a string for the model. */
@@ -127,7 +144,12 @@ function safeMathExpr(expr: string): boolean {
 export async function executeTool(
   name: string,
   rawArgs: string,
+  signal?: AbortSignal,
 ): Promise<ToolExecutionResult> {
+  if (signal?.aborted) {
+    return { ok: false, output: "Tool execution cancelled." };
+  }
+
   let args: Record<string, unknown> = {};
   try {
     args = rawArgs ? JSON.parse(rawArgs) : {};
@@ -139,7 +161,8 @@ export async function executeTool(
     const query = String(args.query || "").trim();
     const limit = Math.max(1, Math.min(8, Number(args.limit) || 5));
     if (!query) return { ok: false, output: "Missing 'query'." };
-    const r = await webSearch(query, limit);
+    const r = await webSearch(query, limit, signal);
+    if (signal?.aborted) return { ok: false, output: "Search cancelled." };
     if (!r.ok) return { ok: false, output: `Search failed: ${r.error}` };
     const items = r.hits.map((h, i) => ({
       n: i + 1,
@@ -162,8 +185,10 @@ export async function executeTool(
       const resp = await fetch("/api/fetch-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal,
         body: JSON.stringify({ url, maxChars }),
       });
+      if (signal?.aborted) return { ok: false, output: "Fetch cancelled." };
       const j = (await resp.json().catch(() => ({}))) as {
         url?: string;
         title?: string;
@@ -190,6 +215,9 @@ export async function executeTool(
         display: `📄 fetched ${host}`,
       };
     } catch (e) {
+      if ((e as Error).name === "AbortError" || signal?.aborted) {
+        return { ok: false, output: "Fetch cancelled." };
+      }
       return { ok: false, output: `Error: ${(e as Error).message}` };
     }
   }
@@ -217,6 +245,7 @@ export async function executeTool(
     if (!code.trim()) return { ok: false, output: "Missing 'code'." };
     if (code.length > 8000) return { ok: false, output: "Code too long (max 8000 chars)." };
     const r = await runJavaScriptSandboxed(code, 3000);
+    if (signal?.aborted) return { ok: false, output: "Execution cancelled." };
     const lines: string[] = [];
     if (r.logs.length > 0) lines.push("// console:", ...r.logs);
     if (r.result && r.result !== "undefined") lines.push("// result:", r.result);
@@ -247,8 +276,10 @@ export async function executeTool(
       const resp = await fetch("/api/generate-image", {
         method: "POST",
         headers,
+        signal,
         body: JSON.stringify({ prompt }),
       });
+      if (signal?.aborted) return { ok: false, output: "Image generation cancelled." };
       if (!resp.ok) {
         const j = await resp.json().catch(() => ({}) as { error?: string });
         return {
@@ -266,7 +297,32 @@ export async function executeTool(
         images: [{ dataUrl, mimeType: "image/png", name: "generated.png" }],
       };
     } catch (e) {
+      if ((e as Error).name === "AbortError" || signal?.aborted) {
+        return { ok: false, output: "Image generation cancelled." };
+      }
       return { ok: false, output: `Error: ${(e as Error).message}` };
+    }
+  }
+
+  if (name === "get_current_time") {
+    const tz = String(args.timezone || "").trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try {
+      const now = new Date();
+      const dateStr = now.toLocaleDateString("en-US", { timeZone: tz, weekday: "long", year: "numeric", month: "long", day: "numeric" });
+      const timeStr = now.toLocaleTimeString("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+      const iso = now.toISOString();
+      return {
+        ok: true,
+        output: JSON.stringify({ timezone: tz, localDate: dateStr, localTime: timeStr, isoTimestamp: iso }, null, 2),
+        display: `🕒 ${dateStr} ${timeStr}`,
+      };
+    } catch {
+      const now = new Date();
+      return {
+        ok: true,
+        output: JSON.stringify({ utcDate: now.toUTCString(), isoTimestamp: now.toISOString() }),
+        display: `🕒 ${now.toUTCString()}`,
+      };
     }
   }
 

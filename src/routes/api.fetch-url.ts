@@ -56,6 +56,120 @@ function htmlToText(html: string): { title: string; description: string; text: s
   return { title, description, text };
 }
 
+function isPrivateIPv4(ipParts: number[]): boolean {
+  if (ipParts.length !== 4) return true;
+  const [a, b, c] = ipParts;
+  if (ipParts.some((p) => isNaN(p) || p < 0 || p > 255)) return true;
+
+  // 0.0.0.0/8 (Broadcast/Current network)
+  if (a === 0) return true;
+  // 10.0.0.0/8 (Private network)
+  if (a === 10) return true;
+  // 100.64.0.0/10 (Shared Address Space / CGNAT)
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  // 127.0.0.0/8 (Loopback)
+  if (a === 127) return true;
+  // 169.254.0.0/16 (Link-local & Cloud Metadata)
+  if (a === 169 && b === 254) return true;
+  // 172.16.0.0/12 (Private network: 172.16.0.0 - 172.31.255.255)
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // 192.0.0.0/24 (IETF Protocol Assignments)
+  if (a === 192 && b === 0 && c === 0) return true;
+  // 192.0.2.0/24 (TEST-NET-1)
+  if (a === 192 && b === 0 && c === 2) return true;
+  // 192.168.0.0/16 (Private network)
+  if (a === 192 && b === 168) return true;
+  // 198.18.0.0/15 (Network benchmark tests)
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  // 198.51.100.0/24 (TEST-NET-2)
+  if (a === 198 && b === 51 && c === 100) return true;
+  // 203.0.113.0/24 (TEST-NET-3)
+  if (a === 203 && b === 0 && c === 113) return true;
+  // 224.0.0.0/4 (Multicast) & 240.0.0.0/4 (Reserved)
+  if (a >= 224) return true;
+
+  return false;
+}
+
+function parseNumericHostToIPv4(host: string): number[] | null {
+  // Single integer (e.g. 2130706433 or 0x7f000001)
+  if (/^(0x[0-9a-fA-F]+|\d+)$/.test(host)) {
+    const num = Number(host);
+    if (!isNaN(num) && num >= 0 && num <= 0xffffffff) {
+      return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255];
+    }
+  }
+  // Standard dotted notation (including octal/hex components)
+  const parts = host.split(".");
+  if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))) {
+    return parts.map((p) => Number(p));
+  }
+  return null;
+}
+
+function isBlockedHost(host: string, portStr?: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, ""); // strip IPv6 brackets
+
+  if (!h || h === "localhost" || h === "0.0.0.0") return true;
+
+  // Block IPv6 Loopback, Link-local, Unique-local, and IPv4-mapped addresses
+  if (
+    h === "::1" ||
+    h === "::" ||
+    h.startsWith("fe80:") ||
+    h.startsWith("fc00:") ||
+    h.startsWith("fd") ||
+    h.startsWith("::ffff:")
+  ) {
+    return true;
+  }
+
+  // Parse IPv4 (standard, decimal integer, hex, octal)
+  const ipv4 = parseNumericHostToIPv4(h);
+  if (ipv4 && isPrivateIPv4(ipv4)) {
+    return true;
+  }
+
+  // Block private network suffixes and DNS rebinding / wildcard domains
+  const blockedSuffixes = [
+    ".local",
+    ".internal",
+    ".lan",
+    ".home",
+    ".corp",
+    ".localdomain",
+    ".arpa",
+    ".nip.io",
+    ".sslip.io",
+    ".xip.io",
+    ".localtest.me",
+    ".localhost.direct",
+  ];
+  if (blockedSuffixes.some((s) => h === s.slice(1) || h.endsWith(s))) {
+    return true;
+  }
+
+  // Block cloud metadata services
+  if (
+    h === "metadata.google.internal" ||
+    h === "metadata.internal" ||
+    h === "instance-data"
+  ) {
+    return true;
+  }
+
+  // Block sensitive internal service ports
+  if (portStr) {
+    const port = parseInt(portStr, 10);
+    const blockedPorts = [21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000, 9200, 11211, 27017];
+    if (blockedPorts.includes(port)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export const Route = createFileRoute("/api/fetch-url")({
   server: {
     handlers: {
@@ -80,18 +194,8 @@ export const Route = createFileRoute("/api/fetch-url")({
           return jsonResponse({ error: "Only http(s) URLs supported" }, 400);
         }
 
-        // Block obvious private hosts to prevent SSRF.
-        const host = parsed.hostname.toLowerCase();
-        if (
-          host === "localhost" ||
-          host === "0.0.0.0" ||
-          host.endsWith(".local") ||
-          /^127\./.test(host) ||
-          /^10\./.test(host) ||
-          /^192\.168\./.test(host) ||
-          /^169\.254\./.test(host) ||
-          /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-        ) {
+        // Validate host against SSRF blocklist
+        if (isBlockedHost(parsed.hostname, parsed.port)) {
           return jsonResponse({ error: "Blocked host" }, 400);
         }
 
@@ -115,6 +219,19 @@ export const Route = createFileRoute("/api/fetch-url")({
           if (!resp.ok) {
             return jsonResponse({ error: `Upstream ${resp.status}` }, 502);
           }
+
+          // Check redirected URL to prevent redirect-based SSRF
+          if (resp.url) {
+            try {
+              const finalUrl = new URL(resp.url);
+              if (isBlockedHost(finalUrl.hostname, finalUrl.port)) {
+                return jsonResponse({ error: "Redirected to blocked host" }, 400);
+              }
+            } catch {
+              return jsonResponse({ error: "Invalid redirect target" }, 400);
+            }
+          }
+
           const ctype = resp.headers.get("content-type") || "";
           const isHtml = /text\/html|application\/xhtml/i.test(ctype);
           const isText = /text\//i.test(ctype) || /json|xml/i.test(ctype);
@@ -122,9 +239,9 @@ export const Route = createFileRoute("/api/fetch-url")({
             return jsonResponse({ error: `Unsupported content-type: ${ctype}` }, 415);
           }
 
-          const raw = await resp.text();
+          const rawText = await resp.text();
           if (isHtml) {
-            const { title, description, text } = htmlToText(raw);
+            const { title, description, text } = htmlToText(rawText);
             return jsonResponse({
               url: parsed.toString(),
               title,
@@ -137,8 +254,8 @@ export const Route = createFileRoute("/api/fetch-url")({
             url: parsed.toString(),
             title: "",
             description: "",
-            text: raw.slice(0, maxChars),
-            truncated: raw.length > maxChars,
+            text: rawText.slice(0, maxChars),
+            truncated: rawText.length > maxChars,
           });
         } catch (err) {
           console.error("[fetch-url] error:", err);

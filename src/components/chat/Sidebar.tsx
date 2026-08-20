@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   MessageSquarePlus,
@@ -23,6 +23,9 @@ import {
   Folder as FolderIcon,
   ChevronDown,
   ChevronRight,
+  Plus,
+  FolderEdit,
+  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -31,6 +34,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
@@ -40,22 +44,44 @@ import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
 import { ShareDialog } from "./ShareDialog";
 import { MemoryDialog } from "./MemoryDialog";
+import { FolderDialog } from "./FolderDialog";
 import { AccountButton } from "./AccountButton";
+import type { Conversation, Folder } from "@/lib/types";
 import { toast } from "sonner";
 
 function downloadExtension() {
   toast.info("Downloading extension…");
   fetch("/bhavya-ai-extension.zip")
-    .then((r) => { if (!r.ok) throw new Error(`Download failed (${r.status})`); return r.blob(); })
+    .then((r) => {
+      if (!r.ok) throw new Error(`Download failed (${r.status})`);
+      return r.blob();
+    })
     .then((blob) => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "bhavya-ai-extension.zip";
       a.click();
       URL.revokeObjectURL(a.href);
-      toast.success("Downloaded — open chrome://extensions, enable Developer mode, then Load unpacked.", { duration: 8000 });
+      toast.success(
+        "Downloaded — open chrome://extensions, enable Developer mode, then Load unpacked.",
+        { duration: 8000 }
+      );
     })
     .catch((e) => toast.error(e.message));
+}
+
+function getDateGroup(timestamp: number): "Today" | "Yesterday" | "Previous 7 Days" | "Previous 30 Days" | "Older" {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const startOf7Days = startOfToday - 7 * 24 * 60 * 60 * 1000;
+  const startOf30Days = startOfToday - 30 * 24 * 60 * 60 * 1000;
+
+  if (timestamp >= startOfToday) return "Today";
+  if (timestamp >= startOfYesterday) return "Yesterday";
+  if (timestamp >= startOf7Days) return "Previous 7 Days";
+  if (timestamp >= startOf30Days) return "Previous 30 Days";
+  return "Older";
 }
 
 interface SidebarProps {
@@ -75,6 +101,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     setFolder,
     createFolder,
     deleteFolder,
+    renameFolder,
   } = useChatStore();
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -82,10 +109,43 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [folderToEdit, setFolderToEdit] = useState<Folder | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [toolsExpanded, setToolsExpanded] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+
   const memoryCount = useMemoryStore((s) => s.facts.length);
   const memoryEnabled = useMemoryStore((s) => s.enabled);
+
+  const toggleFolderExpand = (folderId: string) => {
+    setExpandedFolders((prev) => ({
+      ...prev,
+      [folderId]: !prev[folderId],
+    }));
+  };
+
+  const handleCreateChatInFolder = (folderId: string) => {
+    createConversation();
+    const newId = useChatStore.getState().activeId;
+    if (newId) {
+      setFolder(newId, folderId);
+      setExpandedFolders((prev) => ({ ...prev, [folderId]: true }));
+    }
+  };
+
+  const handleSaveFolder = (name: string, emoji: string) => {
+    if (folderToEdit) {
+      renameFolder(folderToEdit.id, name, emoji);
+      toast.success("Folder updated");
+    } else {
+      const id = createFolder(name, emoji);
+      setExpandedFolders((prev) => ({ ...prev, [id]: true }));
+      toast.success("Folder created");
+    }
+    setFolderToEdit(null);
+  };
 
   const q = search.trim().toLowerCase();
   const filtered = q
@@ -94,23 +154,40 @@ export function Sidebar({ onClose }: SidebarProps) {
         return c.messages.some((m) => m.content.toLowerCase().includes(q));
       })
     : conversations;
+
   const pinned = filtered
     .filter((c) => c.pinnedAt)
     .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
-  const recent = filtered
+
+  const unpinnedNonFoldered = filtered
     .filter((c) => !c.pinnedAt && !c.folderId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const folderedConvs = filtered.filter((c) => !c.pinnedAt && c.folderId);
-  const totalCount = pinned.length + recent.length + folderedConvs.length;
+
+  // Group unpinned & non-foldered conversations by date
+  const groupedConvs = useMemo(() => {
+    const groups: Record<string, Conversation[]> = {
+      Today: [],
+      Yesterday: [],
+      "Previous 7 Days": [],
+      "Previous 30 Days": [],
+      Older: [],
+    };
+    for (const c of unpinnedNonFoldered) {
+      const g = getDateGroup(c.updatedAt);
+      groups[g].push(c);
+    }
+    return groups;
+  }, [unpinnedNonFoldered]);
 
   return (
-    <aside className="flex h-full w-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 pt-3">
+    <aside className="flex h-full w-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground select-none">
+      {/* Header */}
+      <div className="flex items-center justify-between px-3.5 pt-3 pb-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-lg bg-sidebar-primary font-display text-xs font-bold text-sidebar-primary-foreground">
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-sidebar-primary font-display text-xs font-bold text-sidebar-primary-foreground shadow-xs">
             B
           </span>
-          <span className="truncate font-display text-[15px] font-semibold tracking-tight">
+          <span className="truncate font-display text-sm font-semibold tracking-tight">
             Bhavya AI
           </span>
         </div>
@@ -118,308 +195,425 @@ export function Sidebar({ onClose }: SidebarProps) {
           <Button
             size="icon"
             variant="ghost"
-            className="h-8 w-8 shrink-0 hover:bg-sidebar-accent"
+            className="h-7 w-7 shrink-0 hover:bg-sidebar-accent text-muted-foreground hover:text-sidebar-foreground"
             onClick={onClose}
-            title="Hide sidebar"
+            title="Hide sidebar (⌘+Shift+S)"
           >
             <PanelLeftClose className="h-4 w-4" />
           </Button>
         )}
       </div>
 
-      <div className="px-3 pt-3">
+      {/* New Chat Button */}
+      <div className="px-3 pt-1">
         <Button
           data-tour="new-chat"
-          className="h-9 w-full justify-start gap-2 bg-sidebar-primary text-sidebar-primary-foreground shadow-sm hover:bg-sidebar-primary/90"
+          className="h-9 w-full justify-between bg-sidebar-primary text-sidebar-primary-foreground shadow-xs hover:bg-sidebar-primary/90 rounded-xl px-3 font-medium text-xs"
           onClick={() => createConversation()}
         >
-          <MessageSquarePlus className="h-4 w-4" />
-          New chat
+          <span className="flex items-center gap-2">
+            <MessageSquarePlus className="h-4 w-4" />
+            <span>New chat</span>
+          </span>
+          <kbd className="text-[10px] font-mono opacity-60 bg-background/20 px-1.5 py-0.5 rounded">⌘O</kbd>
         </Button>
       </div>
 
-
-      <div className="px-3 pt-2 space-y-0.5">
-        <Link
-          to="/compare"
-          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-          activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground" }}
-        >
-          <Columns2 className="h-4 w-4" />
-          Compare models
-        </Link>
-        <Link
-          to="/leaderboard"
-          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-          activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground" }}
-        >
-          <Trophy className="h-4 w-4" />
-          Leaderboard
-        </Link>
-        <Link
-          to="/usage"
-          className="flex h-8 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-          activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground" }}
-        >
-          <BarChart3 className="h-4 w-4" />
-          Usage
-        </Link>
-        <button
-          onClick={() => setPromptsOpen(true)}
-          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-        >
-          <BookMarked className="h-4 w-4" />
-          Prompt library
-        </button>
-        <button
-          onClick={() => setMemoryOpen(true)}
-          data-tour="memory"
-          className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-        >
-          <Brain className={cn("h-4 w-4", memoryEnabled && memoryCount > 0 && "text-primary")} />
-          <span className="flex-1 text-left">Memory</span>
-          {memoryCount > 0 && (
-            <span className="rounded bg-sidebar-accent px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              {memoryCount}
+      {/* Explore & Tools Collapsible Dock */}
+      <div className="px-3 pt-2">
+        <div className="rounded-xl border border-sidebar-border/70 bg-sidebar-accent/30 p-1.5 space-y-1">
+          <div
+            onClick={() => setToolsExpanded(!toolsExpanded)}
+            className="flex items-center justify-between px-1.5 py-1 text-[11px] font-medium text-muted-foreground hover:text-sidebar-foreground cursor-pointer rounded-md hover:bg-sidebar-accent/50"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-primary" />
+              <span>Explore & Tools</span>
             </span>
+            <ChevronDown
+              className={cn("h-3 w-3 transition-transform duration-200", toolsExpanded ? "rotate-180" : "")}
+            />
+          </div>
+
+          {toolsExpanded && (
+            <div className="grid grid-cols-2 gap-1 pt-1 border-t border-sidebar-border/50">
+              <Link
+                to="/compare"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground font-medium" }}
+              >
+                <Columns2 className="h-3.5 w-3.5 text-amber-500" />
+                <span className="truncate">Compare</span>
+              </Link>
+              <Link
+                to="/leaderboard"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground font-medium" }}
+              >
+                <Trophy className="h-3.5 w-3.5 text-yellow-500" />
+                <span className="truncate">Leaderboard</span>
+              </Link>
+              <Link
+                to="/usage"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground font-medium" }}
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-sky-500" />
+                <span className="truncate">Usage</span>
+              </Link>
+              <button
+                onClick={() => setPromptsOpen(true)}
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground text-left"
+              >
+                <BookMarked className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="truncate">Prompts</span>
+              </button>
+              <button
+                onClick={() => setMemoryOpen(true)}
+                className="col-span-2 flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Brain className={cn("h-3.5 w-3.5", memoryEnabled && memoryCount > 0 ? "text-purple-500" : "text-muted-foreground")} />
+                  <span>Memory</span>
+                </span>
+                {memoryCount > 0 && (
+                  <span className="rounded-full bg-primary/20 text-primary px-1.5 py-0.2 text-[10px] font-medium">
+                    {memoryCount}
+                  </span>
+                )}
+              </button>
+            </div>
           )}
-        </button>
+        </div>
       </div>
 
+      {/* Search Input */}
       <div className="px-3 pt-2">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search chats…"
-            className="h-8 border-sidebar-border bg-transparent pl-7 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground"
+            placeholder="Search conversations…"
+            className="h-8 border-sidebar-border bg-sidebar-accent/40 rounded-lg pl-8 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground/70"
           />
           {search && (
             <button
               onClick={() => setSearch("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
               title="Clear"
             >
               <X className="h-3 w-3" />
             </button>
           )}
         </div>
-        <button
-          onClick={() => {
-            const name = prompt("Folder name?");
-            if (name?.trim()) createFolder(name.trim());
-          }}
-          className="mt-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-        >
-          <FolderPlus className="h-3.5 w-3.5" />
-          New folder
-        </button>
       </div>
 
-      <div className="mt-2 flex-1 overflow-y-auto px-2 pb-2">
-        {totalCount === 0 ? (
-          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-            {q ? "No matches." : "No conversations yet."}
-          </p>
-        ) : (
-          <>
-            {pinned.length > 0 && (
-              <>
-                <p className="flex items-center gap-1 px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  <Pin className="h-3 w-3" />
-                  Pinned
-                </p>
-                <ul className="space-y-0.5">
-                  {pinned.map((c) => (
-                    <ConversationRow
-                      key={c.id}
-                      id={c.id}
-                      title={c.title}
-                      isActive={c.id === activeId}
-                      isPinned
-                      isRenaming={renamingId === c.id}
-                      renameValue={renameValue}
-                      setRenameValue={setRenameValue}
-                      onPick={() => setActive(c.id)}
-                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
-                      onCommitRename={() => {
-                        renameConversation(c.id, renameValue.trim() || c.title);
-                        setRenamingId(null);
-                      }}
-                      onCancelRename={() => setRenamingId(null)}
-                      onTogglePin={() => togglePin(c.id)}
-                      onDelete={() => {
-                        const snapshot = c;
-                        deleteConversation(c.id);
-                        toast("Chat deleted", {
-                          action: {
-                            label: "Undo",
-                            onClick: () => {
-                              useChatStore.setState((s) => ({
-                                conversations: [snapshot, ...s.conversations],
-                                activeId: snapshot.id,
-                              }));
-                            },
-                          },
-                        });
-                      }}
-                      onShare={() => setShareId(c.id)}
-                      folders={folders}
-                      onMoveToFolder={(fid) => setFolder(c.id, fid)}
-                    />
-                  ))}
-                </ul>
-              </>
-            )}
+      {/* Main Scrollable Conversation & Folder Area */}
+      <div className="mt-2 flex-1 overflow-y-auto px-2 space-y-4 pb-2">
+        {/* Folders / Projects Section */}
+        <div>
+          <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+            <span className="flex items-center gap-1.5">
+              <FolderOpen className="h-3 w-3" />
+              <span>Project Folders</span>
+            </span>
+            <button
+              onClick={() => {
+                setFolderToEdit(null);
+                setFolderDialogOpen(true);
+              }}
+              className="rounded p-0.5 hover:bg-sidebar-accent hover:text-sidebar-foreground text-muted-foreground"
+              title="Create new folder"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
 
-            {folders.length > 0 && folders.map((folder) => {
-              const fConvs = folderedConvs
-                .filter((c) => c.folderId === folder.id)
-                .sort((a, b) => b.updatedAt - a.updatedAt);
-              if (fConvs.length === 0) return null;
-              return (
-                <div key={folder.id} className="pt-3">
-                  <div className="flex items-center gap-1 px-3 pb-1">
-                    <FolderOpen className="h-3 w-3 text-muted-foreground" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {folder.emoji} {folder.name}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground/60">({fConvs.length})</span>
-                    <button
-                      onClick={() => {
-                        if (confirm(`Delete folder "${folder.name}"? Conversations will be moved to Recent.`)) {
-                          deleteFolder(folder.id);
-                        }
-                      }}
-                      className="ml-auto text-muted-foreground/40 hover:text-destructive"
-                      title="Delete folder"
+          {folders.length === 0 ? (
+            <div className="px-2 py-1.5">
+              <button
+                onClick={() => {
+                  setFolderToEdit(null);
+                  setFolderDialogOpen(true);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg border border-dashed border-sidebar-border px-2.5 py-1.5 text-xs text-muted-foreground hover:border-primary/60 hover:text-sidebar-foreground hover:bg-sidebar-accent/30 transition-all"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-primary" />
+                <span>Create a folder to organize chats</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {folders.map((folder) => {
+                const fConvs = filtered.filter((c) => c.folderId === folder.id);
+                const isExpanded = expandedFolders[folder.id] ?? false;
+                const hasActiveChat = fConvs.some((c) => c.id === activeId);
+
+                return (
+                  <div key={folder.id} className="rounded-lg overflow-hidden">
+                    <div
+                      className={cn(
+                        "group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs hover:bg-sidebar-accent/60 cursor-pointer transition-colors",
+                        hasActiveChat && "bg-sidebar-accent/50 font-medium"
+                      )}
+                      onClick={() => toggleFolderExpand(folder.id)}
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                  <ul className="space-y-0.5">
-                    {fConvs.map((c) => (
-                      <ConversationRow
-                        key={c.id}
-                        id={c.id}
-                        title={c.title}
-                        isActive={c.id === activeId}
-                        isPinned={false}
-                        isRenaming={renamingId === c.id}
-                        renameValue={renameValue}
-                        setRenameValue={setRenameValue}
-                        onPick={() => setActive(c.id)}
-                        onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
-                        onCommitRename={() => {
-                          renameConversation(c.id, renameValue.trim() || c.title);
-                          setRenamingId(null);
-                        }}
-                        onCancelRename={() => setRenamingId(null)}
-                        onTogglePin={() => togglePin(c.id)}
-                        onDelete={() => {
-                          const snapshot = c;
-                          deleteConversation(c.id);
-                          toast("Chat deleted", {
-                            action: {
-                              label: "Undo",
-                              onClick: () => {
-                                useChatStore.setState((s) => ({
-                                  conversations: [snapshot, ...s.conversations],
-                                  activeId: snapshot.id,
-                                }));
-                              },
-                            },
-                          });
-                        }}
-                        onShare={() => setShareId(c.id)}
-                        folders={folders}
-                        onMoveToFolder={(fid) => setFolder(c.id, fid)}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              );
-            })}
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <span className="text-muted-foreground/60 transition-transform duration-150">
+                          {isExpanded ? (
+                            <ChevronDown className="h-3 w-3" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3" />
+                          )}
+                        </span>
+                        <span className="text-sm shrink-0">{folder.emoji}</span>
+                        <span className="truncate text-sidebar-foreground/90">{folder.name}</span>
+                        <span className="text-[10px] text-muted-foreground/60">({fConvs.length})</span>
+                      </div>
 
-            {recent.length > 0 && (
-              <>
-                <p className={cn(
-                  "px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
-                  pinned.length > 0 && "pt-3",
-                )}>
-                  {q ? `${totalCount} match${totalCount === 1 ? "" : "es"}` : "Recent"}
-                </p>
-                <ul className="space-y-0.5">
-                  {recent.map((c) => (
-                    <ConversationRow
-                      key={c.id}
-                      id={c.id}
-                      title={c.title}
-                      isActive={c.id === activeId}
-                      isPinned={false}
-                      isRenaming={renamingId === c.id}
-                      renameValue={renameValue}
-                      setRenameValue={setRenameValue}
-                      onPick={() => setActive(c.id)}
-                      onStartRename={() => { setRenamingId(c.id); setRenameValue(c.title); }}
-                      onCommitRename={() => {
-                        renameConversation(c.id, renameValue.trim() || c.title);
-                        setRenamingId(null);
-                      }}
-                      onCancelRename={() => setRenamingId(null)}
-                      onTogglePin={() => togglePin(c.id)}
-                      onDelete={() => {
-                        const snapshot = c;
-                        deleteConversation(c.id);
-                        toast("Chat deleted", {
-                          action: {
-                            label: "Undo",
-                            onClick: () => {
-                              useChatStore.setState((s) => ({
-                                conversations: [snapshot, ...s.conversations],
-                                activeId: snapshot.id,
-                              }));
-                            },
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+                          <button className="h-5 w-5 rounded opacity-0 group-hover:opacity-100 hover:bg-sidebar-accent flex items-center justify-center text-muted-foreground">
+                            <MoreHorizontal className="h-3 w-3" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem onClick={() => handleCreateChatInFolder(folder.id)}>
+                            <Plus className="mr-2 h-3.5 w-3.5" />
+                            New Chat in Folder
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setFolderToEdit(folder);
+                              setFolderDialogOpen(true);
+                            }}
+                          >
+                            <FolderEdit className="mr-2 h-3.5 w-3.5" />
+                            Rename Folder
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onClick={() => {
+                              if (confirm(`Delete folder "${folder.name}"? Chats will be moved out.`)) {
+                                deleteFolder(folder.id);
+                              }
+                            }}
+                          >
+                            <Trash2 className="mr-2 h-3.5 w-3.5" />
+                            Delete Folder
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="pl-4 pr-1 py-0.5 space-y-0.5 border-l-2 border-sidebar-border ml-3 mt-0.5">
+                        {fConvs.length === 0 ? (
+                          <div className="px-2 py-1 text-[11px] text-muted-foreground/60 italic">
+                            No chats in folder
+                          </div>
+                        ) : (
+                          fConvs.map((c) => (
+                            <ConversationRow
+                              key={c.id}
+                              id={c.id}
+                              title={c.title}
+                              isActive={c.id === activeId}
+                              isPinned={false}
+                              isRenaming={renamingId === c.id}
+                              renameValue={renameValue}
+                              setRenameValue={setRenameValue}
+                              onPick={() => setActive(c.id)}
+                              onStartRename={() => {
+                                setRenamingId(c.id);
+                                setRenameValue(c.title);
+                              }}
+                              onCommitRename={() => {
+                                renameConversation(c.id, renameValue.trim() || c.title);
+                                setRenamingId(null);
+                              }}
+                              onCancelRename={() => setRenamingId(null)}
+                              onTogglePin={() => togglePin(c.id)}
+                              onDelete={() => {
+                                const snapshot = c;
+                                deleteConversation(c.id);
+                                toast("Chat deleted", {
+                                  action: {
+                                    label: "Undo",
+                                    onClick: () => {
+                                      useChatStore.setState((s) => ({
+                                        conversations: [snapshot, ...s.conversations],
+                                        activeId: snapshot.id,
+                                      }));
+                                    },
+                                  },
+                                });
+                              }}
+                              onShare={() => setShareId(c.id)}
+                              folders={folders}
+                              onMoveToFolder={(fid) => setFolder(c.id, fid)}
+                            />
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Pinned Chats */}
+        {pinned.length > 0 && (
+          <div>
+            <p className="flex items-center gap-1 px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+              <Pin className="h-3 w-3 text-primary" />
+              <span>Pinned</span>
+            </p>
+            <ul className="space-y-0.5">
+              {pinned.map((c) => (
+                <ConversationRow
+                  key={c.id}
+                  id={c.id}
+                  title={c.title}
+                  isActive={c.id === activeId}
+                  isPinned
+                  isRenaming={renamingId === c.id}
+                  renameValue={renameValue}
+                  setRenameValue={setRenameValue}
+                  onPick={() => setActive(c.id)}
+                  onStartRename={() => {
+                    setRenamingId(c.id);
+                    setRenameValue(c.title);
+                  }}
+                  onCommitRename={() => {
+                    renameConversation(c.id, renameValue.trim() || c.title);
+                    setRenamingId(null);
+                  }}
+                  onCancelRename={() => setRenamingId(null)}
+                  onTogglePin={() => togglePin(c.id)}
+                  onDelete={() => {
+                    const snapshot = c;
+                    deleteConversation(c.id);
+                    toast("Chat deleted", {
+                      action: {
+                        label: "Undo",
+                        onClick: () => {
+                          useChatStore.setState((s) => ({
+                            conversations: [snapshot, ...s.conversations],
+                            activeId: snapshot.id,
+                          }));
+                        },
+                      },
+                    });
+                  }}
+                  onShare={() => setShareId(c.id)}
+                  folders={folders}
+                  onMoveToFolder={(fid) => setFolder(c.id, fid)}
+                />
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Date Grouped Chats */}
+        {Object.entries(groupedConvs).map(([groupTitle, convs]) => {
+          if (convs.length === 0) return null;
+          return (
+            <div key={groupTitle}>
+              <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+                {groupTitle}
+              </p>
+              <ul className="space-y-0.5">
+                {convs.map((c) => (
+                  <ConversationRow
+                    key={c.id}
+                    id={c.id}
+                    title={c.title}
+                    isActive={c.id === activeId}
+                    isPinned={false}
+                    isRenaming={renamingId === c.id}
+                    renameValue={renameValue}
+                    setRenameValue={setRenameValue}
+                    onPick={() => setActive(c.id)}
+                    onStartRename={() => {
+                      setRenamingId(c.id);
+                      setRenameValue(c.title);
+                    }}
+                    onCommitRename={() => {
+                      renameConversation(c.id, renameValue.trim() || c.title);
+                      setRenamingId(null);
+                    }}
+                    onCancelRename={() => setRenamingId(null)}
+                    onTogglePin={() => togglePin(c.id)}
+                    onDelete={() => {
+                      const snapshot = c;
+                      deleteConversation(c.id);
+                      toast("Chat deleted", {
+                        action: {
+                          label: "Undo",
+                          onClick: () => {
+                            useChatStore.setState((s) => ({
+                              conversations: [snapshot, ...s.conversations],
+                              activeId: snapshot.id,
+                            }));
                           },
-                        });
-                      }}
-                      onShare={() => setShareId(c.id)}
-                      folders={folders}
-                      onMoveToFolder={(fid) => setFolder(c.id, fid)}
-                    />
-                  ))}
-                </ul>
-              </>
-            )}
-          </>
+                        },
+                      });
+                    }}
+                    onShare={() => setShareId(c.id)}
+                    folders={folders}
+                    onMoveToFolder={(fid) => setFolder(c.id, fid)}
+                  />
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+
+        {filtered.length === 0 && (
+          <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+            {q ? "No matches found." : "No conversations yet."}
+          </p>
         )}
       </div>
 
-
-      <div className="space-y-1 border-t border-sidebar-border px-2 py-2">
+      {/* Footer Navigation & Settings */}
+      <div className="border-t border-sidebar-border px-2 py-2 space-y-0.5">
         <Button
           variant="ghost"
-          className="h-9 w-full justify-start gap-2 px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent"
+          className="h-8 w-full justify-start gap-2 px-2 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
           onClick={downloadExtension}
         >
-          <Chrome className="h-4 w-4" />
-          Browser extension
+          <Chrome className="h-3.5 w-3.5" />
+          <span>Extension</span>
         </Button>
         <Button
           variant="ghost"
-          className="h-9 w-full justify-start gap-2 px-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent"
+          className="h-8 w-full justify-start gap-2 px-2 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
           onClick={() => setSettingsOpen(true)}
         >
-          <Settings className="h-4 w-4" />
-          Settings & API keys
+          <Settings className="h-3.5 w-3.5" />
+          <span>Settings & API keys</span>
         </Button>
-        <AccountButton />
+        <div className="pt-1">
+          <AccountButton />
+        </div>
       </div>
 
+      {/* Dialogs */}
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
       <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
       <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
+      <FolderDialog
+        open={folderDialogOpen}
+        onOpenChange={setFolderDialogOpen}
+        folderToEdit={folderToEdit}
+        onSave={handleSaveFolder}
+      />
       <ShareDialog
         conversationId={shareId}
         open={!!shareId}
@@ -427,25 +621,6 @@ export function Sidebar({ onClose }: SidebarProps) {
       />
     </aside>
   );
-}
-
-interface RowProps {
-  id: string;
-  title: string;
-  isActive: boolean;
-  isPinned: boolean;
-  isRenaming: boolean;
-  renameValue: string;
-  setRenameValue: (v: string) => void;
-  onPick: () => void;
-  onStartRename: () => void;
-  onCommitRename: () => void;
-  onCancelRename: () => void;
-  onTogglePin: () => void;
-  onDelete: () => void;
-  onShare: () => void;
-  folders?: import("@/lib/types").Folder[];
-  onMoveToFolder?: (folderId: string | null) => void;
 }
 
 function ConversationRow({
@@ -465,38 +640,39 @@ function ConversationRow({
   onShare,
   folders,
   onMoveToFolder,
-}: RowProps) {
+}: {
+  id: string;
+  title: string;
+  isActive: boolean;
+  isPinned: boolean;
+  isRenaming: boolean;
+  renameValue: string;
+  setRenameValue: (v: string) => void;
+  onPick: () => void;
+  onStartRename: () => void;
+  onCommitRename: () => void;
+  onCancelRename: () => void;
+  onTogglePin: () => void;
+  onDelete: () => void;
+  onShare: () => void;
+  folders?: Folder[];
+  onMoveToFolder?: (folderId: string | null) => void;
+}) {
   const [dragX, setDragX] = useState(0);
-  const startX = useRef<number | null>(null);
-  const startY = useRef<number | null>(null);
-  const locked = useRef<"h" | "v" | null>(null);
+  const startX = useRef(0);
 
   const onTouchStart = (e: React.TouchEvent) => {
     startX.current = e.touches[0].clientX;
-    startY.current = e.touches[0].clientY;
-    locked.current = null;
   };
+
   const onTouchMove = (e: React.TouchEvent) => {
-    if (startX.current == null || startY.current == null) return;
     const dx = e.touches[0].clientX - startX.current;
-    const dy = e.touches[0].clientY - startY.current;
-    if (!locked.current) {
-      if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
-        locked.current = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
-      }
-    }
-    if (locked.current === "h") {
-      setDragX(Math.min(0, dx));
-    }
+    if (dx < 0 && dx > -100) setDragX(dx);
   };
+
   const onTouchEnd = () => {
-    if (locked.current === "h" && dragX < -90) {
-      onDelete();
-    }
+    if (dragX < -60) onDelete();
     setDragX(0);
-    startX.current = null;
-    startY.current = null;
-    locked.current = null;
   };
 
   return (
@@ -509,8 +685,10 @@ function ConversationRow({
       )}
       <div
         className={cn(
-          "group relative flex items-center rounded-lg hover-lift",
-          isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60",
+          "group relative flex items-center rounded-lg transition-colors",
+          isActive
+            ? "bg-sidebar-accent text-sidebar-foreground font-medium"
+            : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
         )}
         style={{
           transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
@@ -530,16 +708,16 @@ function ConversationRow({
               if (e.key === "Enter") onCommitRename();
               else if (e.key === "Escape") onCancelRename();
             }}
-            className="h-9 border-0 bg-transparent px-3 text-sm shadow-none focus-visible:ring-1"
+            className="h-8 border-0 bg-transparent px-2.5 text-xs shadow-none focus-visible:ring-1"
           />
         ) : (
           <Link
             to="/"
             onClick={onPick}
-            className="flex flex-1 items-center gap-1.5 truncate px-3 py-2 text-left text-sm"
+            className="flex flex-1 items-center gap-1.5 truncate px-2.5 py-1.5 text-left text-xs"
             title={title}
           >
-            {isPinned && <Pin className="h-3 w-3 shrink-0 text-muted-foreground" />}
+            {isPinned && <Pin className="h-3 w-3 shrink-0 text-primary" />}
             <span className="truncate">{title || "New chat"}</span>
           </Link>
         )}
@@ -551,64 +729,64 @@ function ConversationRow({
                 size="icon"
                 variant="ghost"
                 className={cn(
-                  "mr-1 h-7 w-7 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
-                  isActive && "opacity-100",
+                  "mr-1 h-6 w-6 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
+                  isActive && "opacity-100"
                 )}
                 onClick={(e) => e.stopPropagation()}
               >
-                <MoreHorizontal className="h-4 w-4" />
+                <MoreHorizontal className="h-3.5 w-3.5" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
               <DropdownMenuItem onClick={onTogglePin}>
                 {isPinned ? (
                   <>
-                    <PinOff className="mr-2 h-4 w-4" />
+                    <PinOff className="mr-2 h-3.5 w-3.5" />
                     Unpin
                   </>
                 ) : (
                   <>
-                    <Pin className="mr-2 h-4 w-4" />
+                    <Pin className="mr-2 h-3.5 w-3.5" />
                     Pin to top
                   </>
                 )}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onStartRename}>
-                <Pencil className="mr-2 h-4 w-4" />
+                <Pencil className="mr-2 h-3.5 w-3.5" />
                 Rename
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onShare}>
-                <Share2 className="mr-2 h-4 w-4" />
+                <Share2 className="mr-2 h-3.5 w-3.5" />
                 Share link
               </DropdownMenuItem>
               {onMoveToFolder && (
                 <>
-                  <DropdownMenuLabel className="text-xs">Move to folder</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="text-[11px]">Move to folder</DropdownMenuLabel>
                   <DropdownMenuItem onClick={() => onMoveToFolder(null)}>
-                    <FolderOpen className="mr-2 h-4 w-4" />
-                    No folder
+                    <FolderOpen className="mr-2 h-3.5 w-3.5" />
+                    No folder (General)
                   </DropdownMenuItem>
                   {folders?.map((f) => (
                     <DropdownMenuItem key={f.id} onClick={() => onMoveToFolder(f.id)}>
                       <span className="mr-2">{f.emoji}</span>
-                      {f.name}
+                      <span className="truncate">{f.name}</span>
                     </DropdownMenuItem>
                   ))}
                 </>
               )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
                 onClick={onDelete}
               >
-                <Trash2 className="mr-2 h-4 w-4" />
+                <Trash2 className="mr-2 h-3.5 w-3.5" />
                 Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
-      {/* swipe hint for mobile only — invisible on desktop */}
-      <span className="sr-only">id-{id}</span>
     </li>
   );
 }

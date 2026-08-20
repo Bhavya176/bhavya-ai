@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, Phone, FileText } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -84,8 +84,6 @@ export function ChatInput({
   const [slashOpen, setSlashOpen] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const imgRef = useRef<HTMLInputElement>(null);
-  const docRef = useRef<HTMLInputElement>(null);
 
   const prompts = usePromptsStore((s) => s.prompts);
 
@@ -94,8 +92,21 @@ export function ChatInput({
   const isImageMode = !!model.isImage;
   const isEditMode = isImageMode && images.length > 0;
 
+  const textBeforeVoiceRef = useRef("");
   const { listening, supported: voiceOk, start: startVoice, stop: stopVoice } =
-    useSpeechRecognition((t) => setValue((v) => (v ? v + " " + t : t)));
+    useSpeechRecognition((t) => {
+      const base = textBeforeVoiceRef.current.trim();
+      setValue(base ? `${base} ${t}` : t);
+    });
+
+  const handleVoiceToggle = () => {
+    if (listening) {
+      stopVoice();
+    } else {
+      textBeforeVoiceRef.current = value;
+      startVoice();
+    }
+  };
 
   useEffect(() => {
     const el = taRef.current;
@@ -129,39 +140,58 @@ export function ChatInput({
     });
   };
 
-  const handleImages = async (fileList: FileList | null) => {
+  const handleUploadFiles = async (fileList: FileList | null) => {
     if (!fileList) return;
-    const next: MessageImage[] = [];
+    const nextImages: MessageImage[] = [];
+    const nextFiles: MessageFile[] = [];
+
     for (const f of Array.from(fileList)) {
-      if (!f.type.startsWith("image/")) {
-        toast.error(`Skipped ${f.name}: not an image`);
-        continue;
+      if (f.type.startsWith("image/")) {
+        if (f.size > MAX_IMAGE_BYTES) {
+          toast.error(`${f.name} is over 4 MB`);
+          continue;
+        }
+        try {
+          nextImages.push(await fileToImage(f));
+        } catch {
+          toast.error(`Could not read ${f.name}`);
+        }
+      } else {
+        if (f.size > MAX_FILE_BYTES) {
+          toast.error(`${f.name} is over 10 MB`);
+          continue;
+        }
+        try {
+          const mf = await fileToMessageFile(f);
+          nextFiles.push(mf);
+        } catch {
+          toast.error(`Could not read ${f.name}`);
+        }
       }
-      if (f.size > MAX_IMAGE_BYTES) {
-        toast.error(`${f.name} is over 4 MB`);
-        continue;
-      }
-      next.push(await fileToImage(f));
     }
-    if (next.length) setImages((prev) => [...prev, ...next].slice(0, 4));
+
+    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, 4));
+    if (nextFiles.length) setFiles((prev) => [...prev, ...nextFiles].slice(0, 5));
   };
 
-  const handleDocuments = async (fileList: FileList | null) => {
-    if (!fileList) return;
-    const next: MessageFile[] = [];
-    for (const f of Array.from(fileList)) {
-      if (f.size > MAX_FILE_BYTES) {
-        toast.error(`${f.name} is over 10 MB`);
-        continue;
-      }
-      try {
-        const mf = await fileToMessageFile(f);
-        next.push(mf);
-      } catch {
-        toast.error(`Could not read ${f.name}`);
+  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const filesToAttach: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) filesToAttach.push(file);
       }
     }
-    if (next.length) setFiles((prev) => [...prev, ...next].slice(0, 5));
+    if (filesToAttach.length > 0) {
+      e.preventDefault();
+      const dt = new DataTransfer();
+      filesToAttach.forEach((f) => dt.items.add(f));
+      await handleUploadFiles(dt.files);
+      toast.success(`Attached ${filesToAttach.length} item(s) from clipboard`);
+    }
   };
 
   return (
@@ -242,13 +272,14 @@ export function ChatInput({
           ref={taRef}
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          onPaste={handlePaste}
           enterKeyHint="send"
           placeholder={
             isEditMode
-              ? "Describe the edit… e.g. 'make it look like a watercolor painting'"
+              ? "Describe how to edit this image…"
               : isImageMode
-                ? "Describe an image to generate… e.g. 'a neon-lit Tokyo street at night'"
-                : "Message Bhavya AI…   (try / for prompts)"
+                ? "Describe an image to generate…"
+                : "Ask anything… (/ for prompts)"
           }
           rows={1}
           onKeyDown={(e) => {
@@ -257,100 +288,101 @@ export function ChatInput({
               submit();
             }
           }}
-          className="min-h-[52px] max-h-[220px] resize-none border-0 bg-transparent px-4 pt-3.5 text-base shadow-none placeholder:text-muted-foreground focus-visible:ring-0 sm:text-[0.975rem]"
+          className="min-h-[48px] max-h-[200px] resize-none border-0 bg-transparent px-4 pt-3 text-[15px] leading-relaxed shadow-none placeholder:text-muted-foreground/70 focus-visible:ring-0 sm:text-[0.95rem]"
         />
 
-        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <div className="flex items-center justify-between gap-1.5 px-3 pb-2.5 pt-1">
+          {/* Left Controls: Model, Mode, Attach, Search, Tools */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
             <ModelSelector value={modelId} onChange={onModelChange} />
+
+            <ModePicker value={mode} onChange={onModeChange} />
 
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
+              accept="image/*,.pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.cpp,.sh,.sql,.toml,.log,.svg,text/*,application/pdf"
               multiple
               hidden
               onChange={(e) => {
-                handleImages(e.target.files);
+                handleUploadFiles(e.target.files);
                 e.target.value = "";
               }}
             />
             <Button
               size="icon"
               variant="ghost"
-              className="h-8 w-8"
+              className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-all shrink-0"
               onClick={() => fileRef.current?.click()}
-              title="Attach image"
+              title="Attach files (images, PDFs, documents, code)"
             >
               <Paperclip className="h-4 w-4" />
             </Button>
 
-            <input
-              ref={docRef}
-              type="file"
-              accept=".pdf,.txt,.md,.json,.csv,.xml,.yaml,.yml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.cpp,.sh,.sql,.toml,.log,.svg,text/*,application/pdf"
-              multiple
-              hidden
-              onChange={(e) => {
-                handleDocuments(e.target.files);
-                e.target.value = "";
-              }}
-            />
             <Button
-              size="icon"
+              size="sm"
               variant="ghost"
-              className="h-8 w-8"
-              onClick={() => docRef.current?.click()}
-              title="Attach document (PDF, text, code)"
-            >
-              <FileText className="h-4 w-4" />
-            </Button>
-
-            <Button
-              size="sm"
-              variant={auto ? "default" : "ghost"}
-              className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
-              onClick={() => onAutoChange(!auto)}
-              title="Auto-pick the cheapest capable model per query"
-            >
-              <Zap className="h-3.5 w-3.5" />
-              Auto
-            </Button>
-
-            <ModePicker value={mode} onChange={onModeChange} />
-
-            <Button
-              size="sm"
-              variant={webSearch ? "default" : "ghost"}
-              className={cn("h-8 gap-1.5 rounded-full px-2.5 text-xs", webSearch && "")}
+              className={cn(
+                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                webSearch
+                  ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold hover:bg-sky-500/20"
+                  : "hover:bg-muted hover:text-foreground"
+              )}
               onClick={() => setWebSearch((v) => !v)}
-              title="Ground answer in web search"
+              title="Ground answer in live web search"
             >
               <Globe className="h-3.5 w-3.5" />
-              Search
+              <span>Search</span>
             </Button>
 
             <Button
               size="sm"
-              variant={tools ? "default" : "ghost"}
+              variant="ghost"
               data-tour="tools-toggle"
-              className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
+              className={cn(
+                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                tools
+                  ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-500/20"
+                  : "hover:bg-muted hover:text-foreground"
+              )}
               onClick={() => setTools((v) => !v)}
-              title="Let the model use tools: web search, calculator, JS sandbox"
+              title="Built-in Tools: Search, Calculator, JS Sandbox, Clock"
             >
               <Wrench className="h-3.5 w-3.5" />
-              Tools
+              <span>Tools</span>
             </Button>
 
+            <Button
+              size="sm"
+              variant="ghost"
+              className={cn(
+                "h-7 gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                auto
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/20"
+                  : "hover:bg-muted hover:text-foreground"
+              )}
+              onClick={() => onAutoChange(!auto)}
+              title="Auto-pick fastest/cheapest capable model per query"
+            >
+              <Zap className={cn("h-3 w-3", auto && "fill-current")} />
+              <span>Auto</span>
+            </Button>
+          </div>
+
+          {/* Right Controls: Voice & Send */}
+          <div className="flex items-center gap-1 shrink-0 pl-1">
             {voiceOk && (
               <Button
                 size="icon"
-                variant={listening ? "default" : "ghost"}
-                className="h-8 w-8"
-                onClick={() => (listening ? stopVoice() : startVoice())}
+                variant="ghost"
+                className={cn(
+                  "h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-all",
+                  listening && "bg-red-500 hover:bg-red-600 text-white animate-pulse"
+                )}
+                onClick={handleVoiceToggle}
                 title={listening ? "Stop listening" : "Voice input"}
               >
-                <Mic className={cn("h-4 w-4", listening && "animate-pulse")} />
+                <Mic className="h-4 w-4" />
               </Button>
             )}
 
@@ -358,53 +390,45 @@ export function ChatInput({
               <Button
                 size="icon"
                 variant="ghost"
-                className="h-8 w-8"
+                className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-all"
                 onClick={onVoiceMode}
-                title="Voice conversation mode"
+                title="Live voice conversation mode"
               >
-                <Phone className="h-4 w-4" />
+                <AudioLines className="h-4 w-4" />
               </Button>
             )}
 
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8"
-              onClick={() => {
-                setValue("/");
-                taRef.current?.focus();
-              }}
-              title="Prompt library"
-            >
-              <Slash className="h-4 w-4" />
-            </Button>
+            {isStreaming ? (
+              <Button
+                size="icon"
+                variant="default"
+                className="h-8 w-8 rounded-full bg-foreground text-background hover:opacity-90 transition-all cursor-pointer shadow-sm"
+                onClick={onStop}
+                title="Stop generation"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+              </Button>
+            ) : (
+              <Button
+                size="icon"
+                className={cn(
+                  "h-8 w-8 rounded-full transition-all duration-150 shadow-xs cursor-pointer",
+                  value.trim() || images.length > 0 || files.length > 0
+                    ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95 shadow-sm"
+                    : "bg-muted text-muted-foreground/40 hover:bg-muted"
+                )}
+                onClick={submit}
+                disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
+                title="Send message"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </Button>
+            )}
           </div>
-
-          {isStreaming ? (
-            <Button
-              size="icon"
-              variant="default"
-              className="h-9 w-9 shrink-0 rounded-full"
-              onClick={onStop}
-              title="Stop"
-            >
-              <Square className="h-4 w-4 fill-current" />
-            </Button>
-          ) : (
-            <Button
-              size="icon"
-              className="h-9 w-9 shrink-0 rounded-full"
-              onClick={submit}
-              disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
-              title="Send"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </Button>
-          )}
         </div>
       </div>
 
-      <p className="mt-2 text-center text-[11px] text-muted-foreground">
+      <p className="mt-1.5 text-center text-[11px] text-muted-foreground/70">
         AI may produce inaccurate information. Press Shift+Enter for newline.
       </p>
     </div>

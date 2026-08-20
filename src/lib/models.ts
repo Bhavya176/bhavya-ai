@@ -320,11 +320,19 @@ export const MODELS: ModelDef[] = [
   },
   // ---- Google Gemini direct (requires user GEMINI_API_KEY from AI Studio) ----
   {
+    id: "gemini/gemini-3.7-flash",
+    label: "Gemini 3.7 Flash",
+    provider: "gemini",
+    modelId: "gemini-3.7-flash",
+    description: "Flagship multimodal reasoning model (5 RPM / 20 RPD)",
+    badge: "Gemini",
+  },
+  {
     id: "gemini/gemini-3.6-flash",
     label: "Gemini 3.6 Flash",
     provider: "gemini",
     modelId: "gemini-3.6-flash",
-    description: "Latest fast LLM — chatbots, agents",
+    description: "Fast frontier LLM for chat & code (5 RPM / 20 RPD)",
     badge: "Gemini",
   },
   {
@@ -332,7 +340,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 3.5 Flash",
     provider: "gemini",
     modelId: "gemini-3.5-flash",
-    description: "General-purpose AI",
+    description: "High-performance multimodal model (5 RPM / 20 RPD)",
     badge: "Gemini",
   },
   {
@@ -340,7 +348,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 3.5 Flash Lite",
     provider: "gemini",
     modelId: "gemini-3.5-flash-lite",
-    description: "Cheapest & fastest text gen",
+    description: "Ultra-fast high daily quota (15 RPM / 500 RPD)",
     badge: "Gemini",
   },
   {
@@ -348,7 +356,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 3.1 Flash Lite",
     provider: "gemini",
     modelId: "gemini-3.1-flash-lite",
-    description: "High-volume apps",
+    description: "High-volume throughput (15 RPM / 500 RPD)",
     badge: "Gemini",
   },
   {
@@ -356,7 +364,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 3 Flash",
     provider: "gemini",
     modelId: "gemini-3-flash",
-    description: "General chat",
+    description: "General chat & multimodal (5 RPM / 20 RPD)",
     badge: "Gemini",
   },
   {
@@ -364,7 +372,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 2.5 Flash",
     provider: "gemini",
     modelId: "gemini-2.5-flash",
-    description: "Good quality text generation",
+    description: "Reliable multimodal workhorse (5 RPM / 20 RPD)",
     badge: "Gemini",
   },
   {
@@ -372,7 +380,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemini 2.5 Flash Lite",
     provider: "gemini",
     modelId: "gemini-2.5-flash-lite",
-    description: "Lightweight AI tasks",
+    description: "Lightweight efficient model (10 RPM / 20 RPD)",
     badge: "Gemini",
   },
   {
@@ -380,7 +388,7 @@ export const MODELS: ModelDef[] = [
     label: "Gemma 4 26B",
     provider: "gemini",
     modelId: "gemma-4-26b",
-    description: "Open-weight text model",
+    description: "Open-weight model with high limits (30 RPM / 14.4K RPD)",
     badge: "Gemini",
   },
   {
@@ -388,7 +396,31 @@ export const MODELS: ModelDef[] = [
     label: "Gemma 4 31B",
     provider: "gemini",
     modelId: "gemma-4-31b",
-    description: "Better open-weight model",
+    description: "Flagship open-weight model (30 RPM / 14.4K RPD)",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-robotics-er-1.5-preview",
+    label: "Gemini Robotics ER 1.5 Preview",
+    provider: "gemini",
+    modelId: "gemini-robotics-er-1.5-preview",
+    description: "Embodied reasoning & spatial AI (10 RPM / 20 RPD)",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-robotics-er-1.6-preview",
+    label: "Gemini Robotics ER 1.6 Preview",
+    provider: "gemini",
+    modelId: "gemini-robotics-er-1.6-preview",
+    description: "Advanced spatial reasoning (5 RPM / 20 RPD)",
+    badge: "Gemini",
+  },
+  {
+    id: "gemini/gemini-robotics-er-2-preview",
+    label: "Gemini Robotics ER 2 Preview",
+    provider: "gemini",
+    modelId: "gemini-robotics-er-2-preview",
+    description: "Next-gen embodied intelligence (5 RPM / 20 RPD)",
     badge: "Gemini",
   },
 

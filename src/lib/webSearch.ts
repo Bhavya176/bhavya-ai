@@ -12,11 +12,13 @@ export interface SearchHit {
 export async function webSearch(
   query: string,
   limit = 5,
+  signal?: AbortSignal,
 ): Promise<{ ok: true; hits: SearchHit[] } | { ok: false; error: string }> {
   try {
     const r = await fetch("/api/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
+      signal,
       body: JSON.stringify({ query, limit }),
     });
     if (!r.ok) {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -44,12 +44,30 @@ export function MessageItem({
   const [draft, setDraft] = useState(message.content);
   const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
   const allModels = useAllModels();
-
   const isUser = message.role === "user";
+
+  const { cleanContent, reasoning } = useMemo(() => {
+    let rawContent = message.content || "";
+    let rawReasoning = message.reasoning || "";
+
+    if (rawContent.includes("<think>")) {
+      const match = rawContent.match(/<think>([\s\S]*?)<\/think>/i);
+      if (match) {
+        if (!rawReasoning) rawReasoning = match[1].trim();
+        rawContent = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+      } else if (rawContent.startsWith("<think>")) {
+        const thinkBody = rawContent.replace(/^<think>/i, "");
+        if (!rawReasoning) rawReasoning = thinkBody.trim();
+        rawContent = "";
+      }
+    }
+
+    return { cleanContent: rawContent, reasoning: rawReasoning };
+  }, [message.content, message.reasoning]);
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(message.content);
+      await navigator.clipboard.writeText(cleanContent);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -138,7 +156,7 @@ export function MessageItem({
           )
         ) : (
           <div className="min-w-0 max-w-full">
-            {message.reasoning && (
+            {reasoning && (
               <details
                 className="group/reasoning mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
               >
@@ -149,15 +167,15 @@ export function MessageItem({
                   </span>
                 </summary>
                 <div className="mt-2 max-h-[280px] overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground animate-message-in">
-                  {message.reasoning}
+                  {reasoning}
                 </div>
               </details>
             )}
             {message.toolInvocations && message.toolInvocations.length > 0 && (
               <ToolCallList items={message.toolInvocations} />
             )}
-            {message.content && (
-              <Markdown content={message.content} streaming={isStreaming && isLast} />
+            {cleanContent && (
+              <Markdown content={cleanContent} streaming={isStreaming && isLast} />
             )}
             {message.generatedImages && message.generatedImages.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
@@ -180,7 +198,7 @@ export function MessageItem({
                 ))}
               </div>
             )}
-            {!message.content && (!message.generatedImages || message.generatedImages.length === 0) && (!message.toolInvocations || message.toolInvocations.length === 0) && isStreaming && isLast && (
+            {!cleanContent && !reasoning && (!message.generatedImages || message.generatedImages.length === 0) && (!message.toolInvocations || message.toolInvocations.length === 0) && isStreaming && isLast && (
               message.modelId && getModel(message.modelId).isImage ? (
                 <div className="mt-1 flex h-64 w-64 max-w-full flex-col items-center justify-center gap-2 rounded-xl border border-border skeleton-shimmer text-muted-foreground">
                   <ImageIcon className="h-8 w-8" />

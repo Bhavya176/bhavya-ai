@@ -6,19 +6,22 @@
 <title>Bhavya AI</title>
 <style>
   :root {
-    --bg: #1a1612;
-    --panel: #221d18;
-    --border: #3a322a;
+    --bg: #14120f;
+    --panel: #1e1a16;
+    --panel-hover: #2a241e;
+    --border: #383027;
     --text: #f5ede0;
-    --muted: #a89685;
-    --primary: #d4844a;
-    --primary-fg: #1a1612;
-    --user: #2f2820;
+    --muted: #a69888;
+    --primary: #d97736;
+    --primary-fg: #ffffff;
+    --user-bg: #2d241b;
+    --bot-bg: #1e1a16;
+    --code-bg: #100e0c;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
-    width: 380px; height: 520px;
+    width: 390px; height: 540px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 13px;
     background: var(--bg); color: var(--text);
@@ -27,70 +30,115 @@
   header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 10px 12px; border-bottom: 1px solid var(--border);
+    background: var(--panel);
   }
-  header .brand { display:flex; align-items:center; gap:8px; font-weight:600; }
-  header .brand .dot {
-    width:18px; height:18px; border-radius:5px;
-    background: linear-gradient(135deg, var(--primary), #b85d2a);
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+  .brand-badge {
+    width: 20px; height: 20px; border-radius: 6px;
+    background: linear-gradient(135deg, #e07a38, #b8541e);
+    color: #fff; display: grid; place-items: center; font-size: 10px; font-weight: 700;
   }
-  header a {
-    color: var(--muted); text-decoration: none; font-size: 11px;
+  .actions { display: flex; gap: 6px; align-items: center; }
+  select {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 4px 6px; font-size: 11px; outline: none;
+    cursor: pointer;
   }
-  header a:hover { color: var(--text); }
+  .icon-btn {
+    background: transparent; border: 0; color: var(--muted);
+    cursor: pointer; padding: 4px; border-radius: 6px; display: flex; align-items: center;
+  }
+  .icon-btn:hover { background: var(--panel-hover); color: var(--text); }
   #log {
-    flex: 1; overflow-y: auto; padding: 10px 12px;
-    display: flex; flex-direction: column; gap: 8px;
+    flex: 1; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px;
   }
+  .empty {
+    color: var(--muted); text-align: center; padding: 40px 16px; font-size: 12px;
+    line-height: 1.5;
+  }
+  .msg-row { display: flex; flex-direction: column; gap: 3px; max-width: 92%; }
+  .msg-row.user { align-self: flex-end; }
+  .msg-row.bot  { align-self: flex-start; }
   .msg {
-    max-width: 90%; padding: 8px 10px; border-radius: 12px;
-    line-height: 1.45; white-space: pre-wrap; word-wrap: break-word;
+    padding: 9px 12px; border-radius: 12px;
+    line-height: 1.5; font-size: 12.5px;
+    word-break: break-word;
   }
-  .msg.user { align-self: flex-end; background: var(--user); }
-  .msg.bot  { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); }
-  .empty { color: var(--muted); text-align: center; padding: 32px 16px; font-size: 12px; }
+  .msg.user { background: var(--user-bg); border: 1px solid var(--border); }
+  .msg.bot  { background: var(--bot-bg); border: 1px solid var(--border); }
+  .msg p { margin: 0 0 6px 0; }
+  .msg p:last-child { margin-bottom: 0; }
+  .msg code {
+    background: var(--code-bg); padding: 2px 4px; border-radius: 4px;
+    font-family: ui-monospace, SFMono-Regular, monospace; font-size: 11px;
+  }
+  .msg pre {
+    background: var(--code-bg); padding: 8px 10px; border-radius: 8px;
+    overflow-x: auto; margin: 6px 0; border: 1px solid var(--border);
+  }
+  .msg pre code { background: transparent; padding: 0; }
+  .msg-footer {
+    display: flex; justify-content: flex-start; gap: 8px;
+    padding-left: 2px;
+  }
+  .copy-btn {
+    background: transparent; border: 0; color: var(--muted);
+    font-size: 10px; cursor: pointer; padding: 2px 4px; border-radius: 4px;
+  }
+  .copy-btn:hover { color: var(--text); background: var(--panel-hover); }
   form {
-    display: flex; gap: 6px; padding: 8px;
+    display: flex; gap: 8px; padding: 10px;
     border-top: 1px solid var(--border); background: var(--panel);
   }
   textarea {
-    flex: 1; resize: none; min-height: 36px; max-height: 100px;
+    flex: 1; resize: none; min-height: 38px; max-height: 100px;
     padding: 8px 10px; border-radius: 10px;
     background: var(--bg); color: var(--text);
-    border: 1px solid var(--border); font: inherit; outline: none;
+    border: 1px solid var(--border); font: inherit; font-size: 12.5px; outline: none;
   }
   textarea:focus { border-color: var(--primary); }
-  button {
+  .send-btn {
     background: var(--primary); color: var(--primary-fg); border: 0;
-    padding: 0 14px; border-radius: 10px; font-weight: 600; cursor: pointer;
+    padding: 0 14px; border-radius: 10px; font-weight: 600; font-size: 12px; cursor: pointer;
+    transition: opacity 0.15s;
   }
-  button:disabled { opacity: 0.5; cursor: not-allowed; }
-  select {
-    background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 8px; padding: 4px 6px; font-size: 11px;
-  }
+  .send-btn:hover:not(:disabled) { opacity: 0.9; }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 </style>
 </head>
 <body>
   <header>
-    <div class="brand"><span class="dot"></span> Bhavya AI</div>
-    <div style="display:flex; gap:8px; align-items:center;">
-      <select id="model" title="Model">
-        <option value="google/gemini-3-flash-preview">Gemini 3 Flash</option>
-        <option value="google/gemini-2.5-flash">Gemini 2.5 Flash</option>
-        <option value="google/gemini-2.5-pro">Gemini 2.5 Pro</option>
-        <option value="openai/gpt-5-mini">GPT-5 Mini</option>
-        <option value="openai/gpt-5">GPT-5</option>
+    <div class="brand">
+      <span class="brand-badge">B</span>
+      <span>Bhavya AI</span>
+    </div>
+    <div class="actions">
+      <select id="model" title="Select AI Model">
+        <option value="gemini-3.7-flash">Gemini 3.7 Flash</option>
+        <option value="gemini-2.5-flash" selected>Gemini 2.5 Flash</option>
+        <option value="gemini-2.5-flash-lite">Gemini 2.5 Lite</option>
+        <option value="gemma-4-26b">Gemma 4 26B</option>
+        <option value="llama-3.3-70b-versatile">Groq Llama 3.3 70B</option>
+        <option value="deepseek-r1-distill-llama-70b">DeepSeek R1 70B</option>
       </select>
-      <a id="openApp" href="https://bhavya-ai.lovable.app" target="_blank" rel="noopener">Open ↗</a>
+      <button id="clearBtn" class="icon-btn" title="Clear chat history">🗑️</button>
+      <button id="openApp" class="icon-btn" title="Open full Bhavya AI web app">↗</button>
     </div>
   </header>
+
   <div id="log">
-    <div class="empty">Ask anything — replies stream live. Use the right-click menu on any page to send selected text here.</div>
+    <div class="empty">
+      👋 <strong>Welcome to Bhavya AI!</strong><br />
+      Ask any question or select text on any web page and right-click to send it here.
+    </div>
   </div>
+
   <form id="form">
-    <textarea id="input" placeholder="Message Bhavya AI…" autofocus></textarea>
-    <button type="submit" id="send">Send</button>
+    <textarea id="input" placeholder="Ask Bhavya AI… (Enter to send)" autofocus></textarea>
+    <button type="submit" id="send" class="send-btn">Send</button>
   </form>
+
   <script src="popup.js"></script>
 </body>
 </html>

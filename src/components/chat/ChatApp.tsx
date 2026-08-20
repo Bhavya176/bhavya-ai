@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { PanelLeft, Settings2, Columns2, Share2 } from "lucide-react";
+import { PanelLeft, Settings2, Columns2, Share2, FileDown, Keyboard } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -11,9 +11,13 @@ import { ChatInput } from "./ChatInput";
 import { ModelSelector } from "./ModelSelector";
 import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
 import { ShareDialog } from "./ShareDialog";
+import { ExportImportDialog } from "./ExportImportDialog";
+import { ShortcutsHelpDialog } from "./ShortcutsHelpDialog";
 import { CompareInline } from "./CompareInline";
 import { VoiceMode } from "./VoiceMode";
 import { AgentPicker } from "./AgentPicker";
+import { ChatHero } from "./ChatHero";
+import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
@@ -62,6 +66,8 @@ export function ChatApp() {
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [convSettingsOpen, setConvSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [exportImportOpen, setExportImportOpen] = useState(false);
+  const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [mode, setMode] = useState<ModeId>("default");
   const [auto, setAuto] = useState(false);
@@ -78,6 +84,24 @@ export function ChatApp() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "/") {
+        e.preventDefault();
+        setShortcutsHelpOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "O" || e.key === "o")) {
+        e.preventDefault();
+        createConversation();
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === "S" || e.key === "s")) {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [createConversation]);
 
   // Handle "Ask Bhavya" prefill from the browser extension: /?ask=<text>
   useEffect(() => {
@@ -467,6 +491,28 @@ export function ChatApp() {
     await Promise.all([runOne("a", primaryId), runOne("b", secondaryId)]);
   };
 
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceToBottom > 160);
+  };
+
+  const scrollToBottom = () => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTo({
+        top: scrollRef.current.scrollHeight,
+        behavior: "smooth",
+      });
+    }
+  };
+
+  const handleSelectPrompt = (promptText: string) => {
+    handleSend(promptText, {});
+  };
+
   const messages = active?.messages ?? [];
   const isEmpty = messages.length === 0;
 
@@ -553,6 +599,26 @@ export function ChatApp() {
             size="icon"
             variant="ghost"
             className="h-8 w-8"
+            onClick={() => setExportImportOpen(true)}
+            title="Export / Import Chat (PDF, Markdown, HTML, JSON)"
+          >
+            <FileDown className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 hidden sm:inline-flex"
+            onClick={() => setShortcutsHelpOpen(true)}
+            title="Keyboard Shortcuts (⌘/)"
+          >
+            <Keyboard className="h-4 w-4" />
+          </Button>
+
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8"
             onClick={() => {
               if (!active) return;
               setShareOpen(true);
@@ -591,32 +657,16 @@ export function ChatApp() {
                   toast.success("Chat refreshed");
                 }}
               >
-                <div ref={scrollRef} className="absolute inset-0 overflow-y-auto">
+                <div
+                  ref={scrollRef}
+                  onScroll={handleScroll}
+                  className="absolute inset-0 overflow-y-auto"
+                >
                   {isEmpty ? (
-                    <div className="relative flex h-full w-full items-center justify-center overflow-hidden px-6">
-                      <div className="hero-gradient" aria-hidden />
-                      <div className="relative z-10 mx-auto flex max-w-2xl flex-col items-center text-center">
-                        <span className="mb-5 grid h-14 w-14 place-items-center rounded-2xl border border-border/60 bg-primary font-display text-2xl font-bold text-primary-foreground shadow-sm">
-                          B
-                        </span>
-                        <h1 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
-                          Bhavya AI
-                        </h1>
-                        <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
-                          You're chatting with{" "}
-                          <span className="font-medium text-foreground">{model.label}</span>
-                          . Switch models, agents, or modes anytime.
-                        </p>
-                        <p className="mt-6 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                          Press{" "}
-                          <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-normal">
-                            ⌘K
-                          </kbd>{" "}
-                          for the command palette
-                        </p>
-                      </div>
-                    </div>
-
+                    <ChatHero
+                      modelLabel={model.label}
+                      onSelectPrompt={handleSelectPrompt}
+                    />
                   ) : (
                     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8">
                       {messages.map((m, i) => (
@@ -654,6 +704,10 @@ export function ChatApp() {
                   )}
                 </div>
               </PullToRefresh>
+              <ScrollToBottomButton
+                visible={!isEmpty && showScrollBottom}
+                onClick={scrollToBottom}
+              />
             </div>
 
             <div className="shrink-0">
@@ -686,6 +740,15 @@ export function ChatApp() {
         modelId={active?.modelId}
         open={shareOpen}
         onOpenChange={setShareOpen}
+      />
+      <ExportImportDialog
+        open={exportImportOpen}
+        onOpenChange={setExportImportOpen}
+        conversation={active}
+      />
+      <ShortcutsHelpDialog
+        open={shortcutsHelpOpen}
+        onOpenChange={setShortcutsHelpOpen}
       />
       <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
       {voiceOpen && active && (

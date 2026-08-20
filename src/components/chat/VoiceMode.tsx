@@ -1,9 +1,8 @@
-// Full voice conversation mode: a full-screen overlay that continuously
-// listens → transcribes → sends to AI → speaks the response → listens again.
-// Uses the Web Speech API (no extra deps, works in Chrome/Edge).
+// Full voice conversation mode: full-screen interactive voice overlay.
+// Listens → transcribes with debounce → executes AI with tools → speaks response via TTS → loops seamlessly.
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { X, Mic, MicOff } from "lucide-react";
+import { X, Mic, MicOff, Send, Square, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useSpeechRecognition, useSpeechSynthesis } from "@/lib/voice";
@@ -11,7 +10,7 @@ import { streamChat } from "@/lib/streamChat";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
-import type { ChatMessage, MessageImage } from "@/lib/types";
+import type { ChatMessage } from "@/lib/types";
 
 interface VoiceModeProps {
   modelId: string;
@@ -35,218 +34,352 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
   const [aiResponse, setAiResponse] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const latestTranscriptRef = useRef("");
 
-  const { supported: srOk, start: startSR, stop: stopSR } = useSpeechRecognition((text) => {
-    setTranscript(text);
-    // Auto-send when speech recognition ends (onresult fires once, then onend)
-    void sendToAI(text);
-  });
+  const { speak, stop: stopTTS } = useSpeechSynthesis();
 
-  const { supported: ttsOk, speak, stop: stopTTS } = useSpeechSynthesis();
+  const handleSendPrompt = useCallback(
+    async (textToSend: string) => {
+      const trimmed = textToSend.trim();
+      if (!trimmed) {
+        setPhase("idle");
+        return;
+      }
 
-  const sendToAI = useCallback(async (text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) {
-      setPhase("idle");
-      return;
-    }
-    setPhase("thinking");
-    setAiResponse("");
-    setError(null);
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+        silenceTimerRef.current = null;
+      }
 
-    const userMsg: ChatMessage = {
-      id: newMessageId(),
-      role: "user",
-      content: trimmed,
-      createdAt: Date.now(),
-    };
-    addMessage(conversationId, userMsg);
-    const newHistory = [...history, userMsg];
+      setPhase("thinking");
+      setAiResponse("");
+      setError(null);
 
-    const assistantId = newMessageId();
-    const assistantMsg: ChatMessage = {
-      id: assistantId,
-      role: "assistant",
-      content: "",
-      modelId: model.id,
-      modelLabel: model.label,
-      createdAt: Date.now(),
-    };
-    addMessage(conversationId, assistantMsg);
+      const userMsg: ChatMessage = {
+        id: newMessageId(),
+        role: "user",
+        content: trimmed,
+        createdAt: Date.now(),
+      };
+      addMessage(conversationId, userMsg);
+      const newHistory = [...history, userMsg];
 
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    let fullText = "";
+      const assistantId = newMessageId();
+      const assistantMsg: ChatMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        modelId: model.id,
+        modelLabel: model.label,
+        createdAt: Date.now(),
+      };
+      addMessage(conversationId, assistantMsg);
 
-    const result = await streamChat({
-      provider: model.provider,
-      modelId: model.modelId,
-      messages: newHistory,
-      systemPrompt: defaultSystemPrompt || undefined,
-      temperature: defaultTemperature,
-      maxTokens: defaultMaxTokens,
-      apiKey: apiKeys[model.provider],
-      signal: ctrl.signal,
-      onDelta: (chunk) => {
-        fullText += chunk;
-        appendToMessage(conversationId, assistantId, chunk);
-        setAiResponse(fullText);
-      },
-    });
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
+      let fullText = "";
 
-    abortRef.current = null;
+      try {
+        const result = await streamChat({
+          provider: model.provider,
+          modelId: model.modelId,
+          messages: newHistory,
+          systemPrompt: defaultSystemPrompt || undefined,
+          temperature: defaultTemperature,
+          maxTokens: defaultMaxTokens,
+          apiKey: apiKeys[model.provider],
+          signal: ctrl.signal,
+          enableTools: true,
+          onDelta: (chunk) => {
+            fullText += chunk;
+            appendToMessage(conversationId, assistantId, chunk);
+            setAiResponse(fullText);
+          },
+        });
 
-    if (!result.ok) {
-      setError(result.error || "Something went wrong");
-      setPhase("idle");
-      return;
-    }
+        abortRef.current = null;
 
-    // Speak the response
-    if (fullText.trim() && !muted && ttsOk) {
-      setPhase("speaking");
-      speak("voice-mode", fullText);
-    } else {
-      setPhase("idle");
-    }
-  }, [model, conversationId, history, addMessage, appendToMessage, apiKeys, defaultSystemPrompt, defaultTemperature, defaultMaxTokens, muted, ttsOk, speak]);
+        if (!result.ok) {
+          setError(result.error || "Failed to generate response");
+          setPhase("idle");
+          return;
+        }
 
-  // When TTS finishes, go back to listening
-  useEffect(() => {
-    if (phase !== "speaking") return;
-    const interval = setInterval(() => {
-      if (typeof window !== "undefined" && !window.speechSynthesis.speaking) {
-        clearInterval(interval);
+        if (fullText.trim() && !muted) {
+          setPhase("speaking");
+          speak("voice-mode", fullText, () => {
+            // When TTS completes, return to listening
+            setPhase("idle");
+          });
+        } else {
+          setPhase("idle");
+        }
+      } catch (err) {
+        abortRef.current = null;
+        if ((err as Error).name !== "AbortError") {
+          setError((err as Error).message);
+        }
         setPhase("idle");
       }
-    }, 300);
-    return () => clearInterval(interval);
-  }, [phase]);
+    },
+    [
+      conversationId,
+      history,
+      model,
+      defaultSystemPrompt,
+      defaultTemperature,
+      defaultMaxTokens,
+      apiKeys,
+      addMessage,
+      appendToMessage,
+      muted,
+      speak,
+    ]
+  );
 
-  // Auto-start listening when idle
+  const { listening, supported: srOk, start: startSR, stop: stopSR } = useSpeechRecognition(
+    (text, isFinal) => {
+      setTranscript(text);
+      latestTranscriptRef.current = text;
+
+      if (silenceTimerRef.current) {
+        clearTimeout(silenceTimerRef.current);
+      }
+
+      // Auto-send after brief silence or if final chunk
+      const delayMs = isFinal ? 800 : 1400;
+      silenceTimerRef.current = setTimeout(() => {
+        if (latestTranscriptRef.current.trim()) {
+          stopSR();
+          const toSend = latestTranscriptRef.current;
+          latestTranscriptRef.current = "";
+          void handleSendPrompt(toSend);
+        }
+      }, delayMs);
+    }
+  );
+
+  // Auto-listen when in idle state
   useEffect(() => {
     if (phase === "idle" && srOk && !muted) {
       setPhase("listening");
       setTranscript("");
+      latestTranscriptRef.current = "";
       startSR();
     }
   }, [phase, srOk, muted, startSR]);
 
+  const handleInterruptOrToggle = () => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+
+    if (phase === "speaking") {
+      stopTTS();
+      setPhase("listening");
+      setTranscript("");
+      latestTranscriptRef.current = "";
+      startSR();
+    } else if (phase === "listening") {
+      stopSR();
+      setPhase("idle");
+    } else if (phase === "thinking") {
+      abortRef.current?.abort();
+      setPhase("idle");
+    } else {
+      setPhase("listening");
+      setTranscript("");
+      latestTranscriptRef.current = "";
+      startSR();
+    }
+  };
+
+  const handleManualSend = () => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+    const text = (latestTranscriptRef.current || transcript).trim();
+    if (text) {
+      stopSR();
+      latestTranscriptRef.current = "";
+      void handleSendPrompt(text);
+    }
+  };
+
   const handleExit = () => {
+    if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
     stopSR();
     stopTTS();
     abortRef.current?.abort();
     onExit();
   };
 
-  const handleMicClick = () => {
-    if (phase === "listening") {
-      stopSR();
-      setPhase("idle");
-    } else if (phase === "speaking") {
-      stopTTS();
-      setPhase("idle");
-    } else {
-      setPhase("listening");
-      setTranscript("");
-      startSR();
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background/95 backdrop-blur-xl">
-      <button
-        onClick={handleExit}
-        className="absolute right-4 top-4 rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-        title="Exit voice mode"
-      >
-        <X className="h-6 w-6" />
-      </button>
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-background/95 backdrop-blur-2xl px-4 py-8">
+      {/* Top Header */}
+      <div className="w-full max-w-xl flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+          <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            Voice Mode · {model.label}
+          </span>
+        </div>
+        <button
+          onClick={handleExit}
+          className="rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+          title="Exit voice mode"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
 
-      <div className="flex flex-1 flex-col items-center justify-center gap-8 px-6">
-        {/* Pulsing orb */}
-        <div className="relative flex h-40 w-40 items-center justify-center">
+      {/* Center Interactive Orb & Waveform */}
+      <div className="flex flex-1 flex-col items-center justify-center gap-6 w-full max-w-lg">
+        <div className="relative flex flex-col items-center justify-center gap-5">
           <div
-            className={cn(
-              "absolute inset-0 rounded-full transition-all duration-500",
-              phase === "listening" && "animate-ping bg-primary/20",
-              phase === "thinking" && "animate-pulse bg-primary/30",
-              phase === "speaking" && "bg-primary/25 animate-pulse",
-              phase === "idle" && "bg-muted/50",
-            )}
-            style={{ animationDuration: phase === "listening" ? "1.5s" : "2s" }}
-          />
-          <div
-            className={cn(
-              "relative flex h-28 w-28 items-center justify-center rounded-full shadow-lg transition-all duration-300",
-              phase === "listening" ? "bg-primary scale-110" : phase === "idle" ? "bg-muted" : "bg-primary/80",
-            )}
+            onClick={handleInterruptOrToggle}
+            className="relative flex h-36 w-36 items-center justify-center cursor-pointer group"
           >
-            {muted ? (
-              <MicOff className="h-12 w-12 text-muted-foreground" />
-            ) : (
-              <Mic className={cn("h-12 w-12 text-primary-foreground", phase === "listening" && "animate-pulse")} />
-            )}
+            <div
+              className={cn(
+                "absolute inset-0 rounded-full transition-all duration-500",
+                phase === "listening" && "animate-ping bg-primary/20",
+                phase === "thinking" && "animate-pulse bg-primary/30",
+                phase === "speaking" && "bg-primary/25 animate-pulse",
+                phase === "idle" && "bg-muted/50"
+              )}
+              style={{ animationDuration: phase === "listening" ? "1.5s" : "2s" }}
+            />
+            <div
+              className={cn(
+                "relative flex h-24 w-24 items-center justify-center rounded-full shadow-lg transition-all duration-300 group-hover:scale-105",
+                phase === "listening"
+                  ? "bg-primary text-primary-foreground scale-110 shadow-primary/30"
+                  : phase === "speaking"
+                  ? "bg-emerald-500 text-white shadow-emerald-500/30"
+                  : phase === "thinking"
+                  ? "bg-amber-500 text-white"
+                  : "bg-muted text-muted-foreground"
+              )}
+            >
+              {muted ? (
+                <MicOff className="h-10 w-10" />
+              ) : phase === "thinking" ? (
+                <Square className="h-8 w-8 animate-spin fill-current" />
+              ) : phase === "speaking" ? (
+                <Volume2 className="h-10 w-10 animate-pulse" />
+              ) : (
+                <Mic className={cn("h-10 w-10", phase === "listening" && "animate-pulse")} />
+              )}
+            </div>
+          </div>
+
+          {/* Dynamic Audio Waveform Visualizer */}
+          <div className="flex items-center justify-center gap-1 h-8 px-4">
+            {[0.4, 0.8, 1.2, 0.6, 1.0, 0.5, 0.9, 0.7, 1.1, 0.4, 0.8].map((factor, i) => (
+              <span
+                key={i}
+                className={cn(
+                  "w-1 rounded-full bg-primary transition-all duration-150",
+                  phase === "listening" && "animate-pulse",
+                  phase === "speaking" && "bg-emerald-500 animate-bounce",
+                  phase === "thinking" && "bg-amber-500 animate-pulse",
+                  phase === "idle" && "h-1 bg-muted-foreground/30"
+                )}
+                style={{
+                  height:
+                    phase === "listening" || phase === "speaking"
+                      ? `${Math.max(4, factor * 26)}px`
+                      : phase === "thinking"
+                      ? `${Math.max(3, factor * 14)}px`
+                      : "4px",
+                  animationDelay: `${i * 70}ms`,
+                }}
+              />
+            ))}
           </div>
         </div>
 
-        {/* Status label */}
-        <div className="text-center">
-          <p className="text-lg font-medium">
-            {phase === "listening" && "Listening…"}
-            {phase === "thinking" && "Thinking…"}
-            {phase === "speaking" && "Speaking…"}
-            {phase === "idle" && (muted ? "Mic muted" : "Tap to speak")}
+        {/* Status Text */}
+        <div className="text-center space-y-1">
+          <p className="text-base font-medium">
+            {phase === "listening" && "Listening to you…"}
+            {phase === "thinking" && "AI is thinking & processing…"}
+            {phase === "speaking" && "Speaking response… (tap orb to interrupt)"}
+            {phase === "idle" && (muted ? "Microphone muted" : "Tap orb to speak")}
           </p>
-          {model && (
-            <p className="mt-1 text-sm text-muted-foreground">{model.label}</p>
-          )}
+          <p className="text-xs text-muted-foreground">
+            {phase === "listening"
+              ? "Pause speaking to send automatically"
+              : phase === "speaking"
+              ? "Tap anytime to speak"
+              : ""}
+          </p>
         </div>
 
-        {/* Live transcript */}
-        {transcript && phase !== "speaking" && (
-          <div className="max-w-lg rounded-2xl bg-muted/50 px-4 py-3 text-center text-sm">
-            <span className="text-muted-foreground">You: </span>
-            <span>{transcript}</span>
+        {/* Live Spoken Transcript */}
+        {transcript && (phase === "listening" || phase === "thinking") && (
+          <div className="w-full rounded-2xl border border-border/80 bg-muted/30 px-4 py-3 text-center text-sm shadow-xs backdrop-blur-sm">
+            <span className="text-muted-foreground font-medium">You: </span>
+            <span className="text-foreground">{transcript}</span>
           </div>
         )}
 
-        {/* AI response */}
+        {/* Live AI Response Bubble */}
         {aiResponse && (phase === "thinking" || phase === "speaking") && (
-          <div className="max-h-32 max-w-lg overflow-y-auto rounded-2xl bg-primary/10 px-4 py-3 text-center text-sm">
-            <span className="text-primary/70">AI: </span>
-            <span className="whitespace-pre-wrap">{aiResponse}</span>
+          <div className="max-h-40 w-full overflow-y-auto rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-left text-sm leading-relaxed shadow-xs">
+            <span className="text-primary font-semibold block mb-1">Bhavya AI:</span>
+            <span className="whitespace-pre-wrap text-foreground/90">{aiResponse}</span>
           </div>
         )}
 
+        {/* Error message */}
         {error && (
-          <div className="max-w-md rounded-xl bg-destructive/10 px-4 py-3 text-center text-sm text-destructive">
+          <div className="w-full rounded-xl bg-destructive/10 border border-destructive/30 px-4 py-2.5 text-center text-xs text-destructive">
             {error}
           </div>
         )}
       </div>
 
-      {/* Controls */}
-      <div className="flex gap-3 pb-12">
+      {/* Bottom Controls */}
+      <div className="w-full max-w-sm flex items-center justify-center gap-3">
         <Button
           variant={muted ? "default" : "outline"}
           size="lg"
-          className="h-14 rounded-full px-6"
-          onClick={() => setMuted((m) => !m)}
-          title={muted ? "Unmute" : "Mute AI voice"}
+          className="h-12 rounded-full px-5 gap-2 text-xs"
+          onClick={() => {
+            if (!muted && phase === "speaking") stopTTS();
+            setMuted(!muted);
+          }}
         >
-          {muted ? "Unmute AI" : "Mute AI"}
+          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          <span>{muted ? "Unmute AI" : "Mute AI"}</span>
         </Button>
+
+        {transcript && phase === "listening" && (
+          <Button
+            size="lg"
+            variant="default"
+            className="h-12 rounded-full px-5 gap-2 text-xs bg-primary"
+            onClick={handleManualSend}
+          >
+            <Send className="h-4 w-4" />
+            <span>Send Now</span>
+          </Button>
+        )}
+
         <Button
           size="lg"
-          variant={phase === "listening" ? "default" : "outline"}
-          className="h-14 rounded-full px-6"
-          onClick={handleMicClick}
+          variant={phase === "listening" ? "secondary" : "outline"}
+          className="h-12 rounded-full px-5 gap-2 text-xs"
+          onClick={handleInterruptOrToggle}
         >
-          {phase === "listening" ? "Stop" : "Tap to speak"}
+          {phase === "listening" ? "Pause" : "Start Speaking"}
         </Button>
       </div>
     </div>

@@ -126,6 +126,7 @@ async function streamRound(
   let streamDone = false;
   let finishReason: string | undefined;
   const toolAcc: AccumulatedToolCall[] = [];
+  let inThinkTag = false;
 
   const handleLine = (line: string) => {
     const trimmed = line.trim();
@@ -150,7 +151,23 @@ async function streamRound(
           choice?.message?.content ??
           choice?.text;
 
-        if (content) onDelta(content);
+        if (content) {
+          if (content.includes("<think>")) {
+            inThinkTag = true;
+            const [before, after] = content.split("<think>");
+            if (before) onDelta(before);
+            if (after && onReasoning) onReasoning(after);
+          } else if (content.includes("</think>")) {
+            inThinkTag = false;
+            const [thinkPart, resultPart] = content.split("</think>");
+            if (thinkPart && onReasoning) onReasoning(thinkPart);
+            if (resultPart) onDelta(resultPart);
+          } else if (inThinkTag) {
+            if (onReasoning) onReasoning(content);
+          } else {
+            onDelta(content);
+          }
+        }
 
         const reasoning: string | undefined =
           choice?.delta?.reasoning ??
@@ -379,8 +396,14 @@ export async function streamChat(
     });
 
     for (const tc of tcs) {
+      if (signal?.aborted) {
+        return { ok: false, error: "Cancelled" };
+      }
       onToolEvent?.({ id: tc.id, name: tc.name, argsJson: tc.argsJson, status: "running" });
-      const exec = await executeTool(tc.name, tc.argsJson);
+      const exec = await executeTool(tc.name, tc.argsJson, signal);
+      if (signal?.aborted) {
+        return { ok: false, error: "Cancelled" };
+      }
       if (exec.images && exec.images.length > 0 && onImage) {
         for (const img of exec.images) onImage(img);
       }
