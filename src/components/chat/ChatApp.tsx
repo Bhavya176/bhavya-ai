@@ -596,26 +596,31 @@ export function ChatApp() {
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden px-6">
                       <div className="hero-gradient" aria-hidden />
                       <div className="relative z-10 mx-auto flex max-w-2xl flex-col items-center text-center">
-                        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-sm">
-                          <Sparkles className="h-6 w-6" />
-                        </div>
-                        <h1 className="text-2xl font-semibold tracking-tight">
-                          Welcome to Bhavya AI
+                        <img
+                          src="/icon-192.png"
+                          alt="Bhavya AI"
+                          width={56}
+                          height={56}
+                          className="mb-5 h-14 w-14 rounded-2xl border border-border/60 shadow-sm"
+                        />
+                        <h1 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
+                          Bhavya AI
                         </h1>
-                        <p className="mt-2 text-sm text-muted-foreground">
+                        <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
                           You're chatting with{" "}
                           <span className="font-medium text-foreground">{model.label}</span>
-                          . Pick a different model anytime.
+                          . Switch models, agents, or modes anytime.
                         </p>
-                        <p className="mt-4 text-[11px] text-muted-foreground">
+                        <p className="mt-6 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
                           Press{" "}
-                          <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                          <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] tracking-normal">
                             ⌘K
                           </kbd>{" "}
-                          to open the command palette
+                          for the command palette
                         </p>
                       </div>
                     </div>
+
                   ) : (
                     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8">
                       {messages.map((m, i) => (
