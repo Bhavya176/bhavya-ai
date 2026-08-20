@@ -322,7 +322,7 @@
     font-family: var(--font-mono);
   }
   .prose-chat pre {
-    background: oklch(0.97 0.01 70);
+    background: oklch(0.955 0.012 80);
     border: 1px solid var(--color-border);
     border-radius: 0.75rem;
     padding: 1rem;
