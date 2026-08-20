@@ -107,13 +107,9 @@ export function Sidebar({ onClose }: SidebarProps) {
     <aside className="flex h-full w-full flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 pt-3">
         <div className="flex min-w-0 items-center gap-2">
-          <img
-            src="/icon-192.png"
-            alt=""
-            width={26}
-            height={26}
-            className="h-[26px] w-[26px] shrink-0 rounded-lg border border-sidebar-border"
-          />
+          <span className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-lg bg-sidebar-primary font-display text-xs font-bold text-sidebar-primary-foreground">
+            B
+          </span>
           <span className="truncate font-display text-[15px] font-semibold tracking-tight">
             Bhavya AI
           </span>

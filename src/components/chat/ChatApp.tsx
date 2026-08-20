@@ -596,13 +596,9 @@ export function ChatApp() {
                     <div className="relative flex h-full w-full items-center justify-center overflow-hidden px-6">
                       <div className="hero-gradient" aria-hidden />
                       <div className="relative z-10 mx-auto flex max-w-2xl flex-col items-center text-center">
-                        <img
-                          src="/icon-192.png"
-                          alt="Bhavya AI"
-                          width={56}
-                          height={56}
-                          className="mb-5 h-14 w-14 rounded-2xl border border-border/60 shadow-sm"
-                        />
+                        <span className="mb-5 grid h-14 w-14 place-items-center rounded-2xl border border-border/60 bg-primary font-display text-2xl font-bold text-primary-foreground shadow-sm">
+                          B
+                        </span>
                         <h1 className="font-display text-3xl font-semibold tracking-tight md:text-4xl">
                           Bhavya AI
                         </h1>
