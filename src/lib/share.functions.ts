@@ -98,7 +98,7 @@ export const setConversationShare = createServerFn({ method: "POST" })
         id: data.conversationId,
         user_id: userId,
         title: data.title ?? "Shared chat",
-        model_id: data.modelId ?? "google/gemini-2.5-flash",
+        model_id: data.modelId ?? "google/gemini-3.5-flash",
         created_at: nowIso,
         updated_at: nowIso,
       });

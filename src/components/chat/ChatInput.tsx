@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText } from "lucide-react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
 import { ModePicker } from "./ModePicker";
 import { SlashMenu } from "./SlashMenu";
 import { usePromptsStore } from "@/lib/promptsStore";
+import { useSettingsStore } from "@/lib/settingsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
+import { enhancePrompt } from "@/lib/promptEnhancer";
+import { parseFileAttachment } from "@/lib/fileParser";
 import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
@@ -29,7 +32,7 @@ interface ChatInputProps {
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
-const TEXT_FILE_EXTS = [".txt", ".md", ".json", ".csv", ".xml", ".yaml", ".yml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rs", ".c", ".cpp", ".sh", ".sql", ".toml", ".env", ".log", ".xml", ".svg"];
+const TEXT_FILE_EXTS = [".txt", ".md", ".json", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rs", ".c", ".cpp", ".sh", ".sql", ".toml", ".env", ".log", ".xml", ".svg"];
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const dataUrl: string = await new Promise((res, rej) => {
@@ -42,25 +45,7 @@ async function fileToImage(file: File): Promise<MessageImage> {
 }
 
 async function fileToMessageFile(file: File): Promise<MessageFile> {
-  const isText = TEXT_FILE_EXTS.some((ext) => file.name.toLowerCase().endsWith(ext)) ||
-    file.type.startsWith("text/");
-  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-
-  if (isText) {
-    // Read text files and extract content inline
-    const text = await file.text();
-    const truncated = text.length > 50000 ? text.slice(0, 50000) + "\n\n[... file truncated ...]" : text;
-    return { dataUrl: "", mimeType: file.type || "text/plain", name: file.name, extractedText: truncated };
-  }
-
-  // PDF or other binary files — encode as base64 data URL
-  const dataUrl: string = await new Promise((res, rej) => {
-    const fr = new FileReader();
-    fr.onload = () => res(fr.result as string);
-    fr.onerror = rej;
-    fr.readAsDataURL(file);
-  });
-  return { dataUrl, mimeType: file.type || (isPdf ? "application/pdf" : "application/octet-stream"), name: file.name };
+  return parseFileAttachment(file);
 }
 
 export function ChatInput({
@@ -82,13 +67,44 @@ export function ChatInput({
   const [webSearch, setWebSearch] = useState(false);
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
+  const [isEnhancing, setIsEnhancing] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-
+  const apiKeys = useSettingsStore((s) => s.apiKeys);
   const prompts = usePromptsStore((s) => s.prompts);
-
   const resolveModel = useResolveModel();
   const model = resolveModel(modelId);
+
+  const handleEnhancePrompt = async () => {
+    const v = value.trim();
+    if (!v || isEnhancing || isStreaming) return;
+    setIsEnhancing(true);
+    toast.loading("✨ Enhancing prompt...", { id: "prompt-enhance" });
+    try {
+      const r = await enhancePrompt(v, {
+        provider: (model.provider as any) || "gemini",
+        modelId: model.modelId,
+        apiKeys,
+      });
+      if (r.ok && r.enhanced) {
+        setValue(r.enhanced);
+        toast.success("✨ Prompt enhanced!", { id: "prompt-enhance" });
+        requestAnimationFrame(() => {
+          if (taRef.current) {
+            taRef.current.focus();
+            taRef.current.style.height = "auto";
+            taRef.current.style.height = `${Math.min(taRef.current.scrollHeight, 220)}px`;
+          }
+        });
+      } else {
+        toast.error(r.error || "Could not enhance prompt", { id: "prompt-enhance" });
+      }
+    } catch {
+      toast.error("Failed to enhance prompt", { id: "prompt-enhance" });
+    } finally {
+      setIsEnhancing(false);
+    }
+  };
   const isImageMode = !!model.isImage;
   const isEditMode = isImageMode && images.length > 0;
 
@@ -251,20 +267,54 @@ export function ChatInput({
 
         {files.length > 0 && (
           <div className="flex flex-wrap gap-2 p-3 pb-0">
-            {files.map((f, i) => (
-              <div key={i} className="flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1.5">
-                <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
-                <span className="max-w-[140px] truncate text-xs">{f.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
-                  className="text-muted-foreground hover:text-foreground shrink-0"
-                  title="Remove"
+            {files.map((f, i) => {
+              const isCsv = f.fileType === "csv";
+              const isCode = f.fileType === "code";
+              const isJson = f.fileType === "json";
+              const isPdf = f.fileType === "pdf";
+
+              let badgeText = "";
+              if (f.tableData) {
+                badgeText = `${f.tableData.totalRows} rows`;
+              } else if (f.lineCount) {
+                badgeText = `${f.lineCount} lines`;
+              } else if (f.sizeBytes) {
+                badgeText = `${(f.sizeBytes / 1024).toFixed(0)} KB`;
+              }
+
+              return (
+                <div
+                  key={i}
+                  className="flex items-center gap-1.5 rounded-lg border border-border/80 bg-muted/60 px-2.5 py-1.5 text-xs shadow-2xs"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
+                  {isCsv ? (
+                    <FileSpreadsheet className="h-4 w-4 text-emerald-500 shrink-0" />
+                  ) : isCode ? (
+                    <Code2 className="h-4 w-4 text-blue-500 shrink-0" />
+                  ) : isJson ? (
+                    <Database className="h-4 w-4 text-amber-500 shrink-0" />
+                  ) : (
+                    <FileText className="h-4 w-4 text-primary shrink-0" />
+                  )}
+                  <div className="flex items-center gap-1 max-w-[180px] min-w-0">
+                    <span className="truncate font-medium text-foreground">{f.name}</span>
+                    {badgeText && (
+                      <span className="shrink-0 rounded bg-background/80 px-1.5 py-0.2 text-[10px] font-mono text-muted-foreground">
+                        {badgeText}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                    className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer ml-0.5"
+                    title="Remove"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -366,6 +416,23 @@ export function ChatInput({
             >
               <Zap className={cn("h-3 w-3", auto && "fill-current")} />
               <span>Auto</span>
+            </Button>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!value.trim() || isEnhancing || isStreaming}
+              className={cn(
+                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
+                value.trim()
+                  ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 font-semibold hover:bg-purple-500/25 cursor-pointer shadow-xs"
+                  : "text-muted-foreground/40 opacity-40 cursor-not-allowed"
+              )}
+              onClick={handleEnhancePrompt}
+              title="✨ Magic Prompt Enhancer: Turn short drafts into rich, structured prompts"
+            >
+              <Wand2 className={cn("h-3.5 w-3.5", isEnhancing && "animate-spin text-purple-500")} />
+              <span>{isEnhancing ? "Enhancing…" : "Enhance"}</span>
             </Button>
           </div>
 

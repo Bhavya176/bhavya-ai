@@ -47,16 +47,24 @@ function decodeDdgRedirect(href: string): string {
 
 async function searchDuckDuckGo(query: string, limit: number): Promise<SearchResult[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "text/html",
-    },
-    body: `q=${encodeURIComponent(query)}`,
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "text/html",
+      },
+      body: `q=${encodeURIComponent(query)}`,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
 
   if (!resp.ok) throw new Error(`Search upstream ${resp.status}`);
   const html = await resp.text();

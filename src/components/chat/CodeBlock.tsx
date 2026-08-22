@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
-import { Check, Copy, Play, Eye, Code, Terminal, ChevronDown, ChevronUp } from "lucide-react";
+import { Check, Copy, Play, Eye, Code, Terminal, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
+import { useArtifactsStore } from "@/lib/artifactsStore";
 import { MermaidRenderer } from "./MermaidRenderer";
 
 interface CodeBlockProps {
@@ -93,6 +94,16 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     }
   };
 
+  const openArtifact = useArtifactsStore((s) => s.openArtifact);
+
+  const handleOpenCanvas = () => {
+    openArtifact({
+      title: `${displayLang} Snippet`,
+      language: lang,
+      content: code,
+    });
+  };
+
   return (
     <div className="my-3.5 rounded-xl border border-border/80 bg-muted/20 overflow-hidden shadow-sm">
       {/* Top Header Bar */}
@@ -105,7 +116,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
               <button
                 type="button"
                 onClick={() => setActiveTab("code")}
-                className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                   activeTab === "code" ? "bg-primary text-primary-foreground" : "hover:text-foreground"
                 }`}
               >
@@ -114,7 +125,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
               <button
                 type="button"
                 onClick={() => setActiveTab("preview")}
-                className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                   activeTab === "preview" ? "bg-primary text-primary-foreground" : "hover:text-foreground"
                 }`}
               >
@@ -125,13 +136,24 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
         </div>
 
         <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleOpenCanvas}
+            className="h-6 gap-1 px-2 text-[11px] font-medium border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 hover:border-primary/50 cursor-pointer shadow-2xs"
+            title="Open in Canvas Live Preview"
+          >
+            <Sparkles className="h-2.5 w-2.5 fill-current" />
+            <span>Canvas</span>
+          </Button>
+
           {isExecutable && (
             <Button
               variant="outline"
               size="sm"
               onClick={handleRun}
               disabled={isRunning}
-              className="h-6 gap-1 px-2 text-[11px] font-medium border-border/60 bg-background/50 hover:bg-primary/10 hover:text-primary hover:border-primary/40"
+              className="h-6 gap-1 px-2 text-[11px] font-medium border-border/60 bg-background/50 hover:bg-primary/10 hover:text-primary hover:border-primary/40 cursor-pointer"
             >
               <Play className="h-2.5 w-2.5 fill-current" />
               {isRunning ? "Running..." : "Run"}
@@ -142,7 +164,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
             variant="ghost"
             size="sm"
             onClick={handleCopy}
-            className="h-6 gap-1 px-2 text-[11px] hover:bg-background/80"
+            className="h-6 gap-1 px-2 text-[11px] hover:bg-background/80 cursor-pointer"
           >
             {copied ? (
               <>

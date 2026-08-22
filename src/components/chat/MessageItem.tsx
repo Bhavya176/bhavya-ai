@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight, FileSpreadsheet, Code2, Database, ChevronDown, ChevronUp, Table } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -138,12 +138,9 @@ export function MessageItem({
                 </div>
               )}
               {message.files && message.files.length > 0 && (
-                <div className="mb-2 flex flex-wrap gap-2">
+                <div className="mb-2.5 flex flex-col gap-2 w-full">
                   {message.files.map((f, i) => (
-                    <div key={i} className="flex items-center gap-1.5 rounded-lg border border-border/50 bg-background/50 px-2.5 py-1.5">
-                      <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
-                      <span className="max-w-[120px] truncate text-xs">{f.name || "file"}</span>
-                    </div>
+                    <FileAttachmentCard key={i} file={f} />
                   ))}
                 </div>
               )}
@@ -350,6 +347,91 @@ export function MessageItem({
       {isUser && (
         <div className="ml-3 mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <User className="h-4 w-4" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FileAttachmentCard({ file }: { file: NonNullable<ChatMessage["files"]>[number] }) {
+  const [tableOpen, setTableOpen] = useState(false);
+  const isCsv = file.fileType === "csv" || !!file.tableData;
+  const isCode = file.fileType === "code";
+  const isJson = file.fileType === "json";
+
+  let badge = "";
+  if (file.tableData) {
+    badge = `${file.tableData.totalRows} rows × ${file.tableData.totalCols} cols`;
+  } else if (file.lineCount) {
+    badge = `${file.lineCount} lines`;
+  } else if (file.sizeBytes) {
+    badge = `${(file.sizeBytes / 1024).toFixed(0)} KB`;
+  }
+
+  return (
+    <div className="rounded-xl border border-border/70 bg-background/90 p-2.5 text-xs text-foreground shadow-2xs">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          {isCsv ? (
+            <FileSpreadsheet className="h-4 w-4 text-emerald-500 shrink-0" />
+          ) : isCode ? (
+            <Code2 className="h-4 w-4 text-blue-500 shrink-0" />
+          ) : isJson ? (
+            <Database className="h-4 w-4 text-amber-500 shrink-0" />
+          ) : (
+            <FileText className="h-4 w-4 text-primary shrink-0" />
+          )}
+          <span className="truncate font-medium">{file.name || "File"}</span>
+          {badge && (
+            <span className="shrink-0 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+              {badge}
+            </span>
+          )}
+        </div>
+
+        {file.tableData && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+            onClick={() => setTableOpen(!tableOpen)}
+          >
+            <Table className="h-3 w-3" />
+            <span>{tableOpen ? "Hide Table" : "View Table"}</span>
+            {tableOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          </Button>
+        )}
+      </div>
+
+      {file.tableData && tableOpen && (
+        <div className="mt-2 max-h-56 overflow-auto rounded-lg border border-border/60 bg-muted/30">
+          <table className="w-full text-left text-[11px] border-collapse font-mono">
+            <thead>
+              <tr className="border-b border-border bg-muted/70 text-muted-foreground sticky top-0">
+                {file.tableData.headers.map((h, i) => (
+                  <th key={i} className="px-2.5 py-1.5 font-semibold whitespace-nowrap">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {file.tableData.rows.slice(0, 20).map((r, ri) => (
+                <tr key={ri} className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors">
+                  {file.tableData!.headers.map((_, ci) => (
+                    <td key={ci} className="px-2.5 py-1 truncate max-w-[160px]">
+                      {r[ci] !== undefined ? r[ci] : ""}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {file.tableData.totalRows > 20 && (
+            <div className="p-1.5 text-center text-[10px] text-muted-foreground border-t border-border/40 font-mono">
+              Showing first 20 of {file.tableData.totalRows} rows
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -24,9 +24,9 @@ async function verifyAuth(request: Request): Promise<string | null> {
     const sb = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data, error } = await sb.auth.getClaims(token);
-    if (error || !data?.claims?.sub) return null;
-    return data.claims.sub as string;
+    const { data, error } = await sb.auth.getUser(token);
+    if (error || !data?.user?.id) return null;
+    return data.user.id;
   } catch {
     return null;
   }
@@ -216,6 +216,8 @@ export const Route = createFileRoute("/api/chat")({
               const adminSb = createClient(sbUrl, sbKey, {
                 auth: { persistSession: false, autoRefreshToken: false },
               });
+
+              // Check existing count first
               const { data: usage } = await adminSb
                 .from("chat_usage")
                 .select("count")
@@ -232,17 +234,27 @@ export const Route = createFileRoute("/api/chat")({
                 );
               }
 
-              // Increment or insert (ad-hoc, minor race acceptable)
-              if (usage) {
-                await adminSb
-                  .from("chat_usage")
-                  .update({ count: (usage as { count: number }).count + 1 })
-                  .eq("user_id", userId)
-                  .eq("date", today);
-              } else {
-                await adminSb
-                  .from("chat_usage")
-                  .insert({ user_id: userId, date: today, count: 1 });
+              // Increment atomically via RPC or fallback to upsert
+              const { error: rpcErr } = await adminSb.rpc("increment_chat_usage", {
+                p_user_id: userId,
+                p_date: today,
+              });
+
+              if (rpcErr) {
+                if (usage) {
+                  await adminSb
+                    .from("chat_usage")
+                    .update({ count: (usage as { count: number }).count + 1 })
+                    .eq("user_id", userId)
+                    .eq("date", today);
+                } else {
+                  await adminSb
+                    .from("chat_usage")
+                    .upsert(
+                      { user_id: userId, date: today, count: 1 },
+                      { onConflict: "user_id,date" },
+                    );
+                }
               }
             } catch (err) {
               console.error("[chat] rate limit check failed:", err);
@@ -317,6 +329,7 @@ export const Route = createFileRoute("/api/chat")({
             method: "POST",
             headers: {
               Authorization: `Bearer ${apiKey}`,
+              ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
               "Content-Type": "application/json",
               ...(provider === "openrouter"
                 ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
@@ -347,6 +360,11 @@ export const Route = createFileRoute("/api/chat")({
           let errText = "";
           try { errText = await upstream.text(); } catch { /* ignore */ }
           console.error(`[chat] ${cfg.label} upstream ${upstream.status}: ${errText}`);
+          if (upstream.status === 503) {
+            return jsonResponse({
+              error: `${cfg.label} is currently experiencing high demand (503). Please retry or switch to a high-quota model like Gemini 3.5 Flash Lite or Groq.`,
+            }, 503);
+          }
           if (upstream.status === 429) {
             return jsonResponse({ error: `${cfg.label} rate limit reached. Please wait a moment.` }, 429);
           }

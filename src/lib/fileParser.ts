@@ -1,0 +1,206 @@
+// File & Data Parser: Handles client-side parsing for CSV, TSV, code, PDF, and text files.
+// Produces structured data for UI tables and rich context for LLM reasoning.
+
+import type { MessageFile, TablePreviewData } from "./types";
+
+const CODE_EXTS: Record<string, string> = {
+  js: "javascript",
+  jsx: "jsx",
+  ts: "typescript",
+  tsx: "tsx",
+  py: "python",
+  sql: "sql",
+  json: "json",
+  html: "html",
+  css: "css",
+  rs: "rust",
+  go: "go",
+  java: "java",
+  cpp: "cpp",
+  c: "c",
+  sh: "bash",
+  bash: "bash",
+  yaml: "yaml",
+  yml: "yaml",
+  xml: "xml",
+  md: "markdown",
+  txt: "text",
+};
+
+/** Parse raw CSV or TSV string into headers and rows with robust quote handling. */
+export function parseCSVText(rawText: string, delimiter?: string): { headers: string[]; rows: string[][] } {
+  const clean = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const delim = delimiter || (clean.indexOf("\t") !== -1 && clean.indexOf("\t") < clean.indexOf("\n") ? "\t" : ",");
+
+  const lines: string[][] = [];
+  let currentRow: string[] = [];
+  let currentVal = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i++) {
+    const char = clean[i];
+    const nextChar = clean[i + 1];
+
+    if (inQuotes) {
+      if (char === '"' && nextChar === '"') {
+        currentVal += '"';
+        i++; // skip escaped quote
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        currentVal += char;
+      }
+    } else {
+      if (char === '"') {
+        inQuotes = true;
+      } else if (char === delim) {
+        currentRow.push(currentVal.trim());
+        currentVal = "";
+      } else if (char === "\n") {
+        currentRow.push(currentVal.trim());
+        if (currentRow.some((c) => c.length > 0)) {
+          lines.push(currentRow);
+        }
+        currentRow = [];
+        currentVal = "";
+      } else {
+        currentVal += char;
+      }
+    }
+  }
+
+  if (currentVal.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentVal.trim());
+    if (currentRow.some((c) => c.length > 0)) {
+      lines.push(currentRow);
+    }
+  }
+
+  if (lines.length === 0) {
+    return { headers: [], rows: [] };
+  }
+
+  const headers = lines[0].map((h, i) => h || `Column_${i + 1}`);
+  const rows = lines.slice(1);
+
+  return { headers, rows };
+}
+
+/** Convert table data to Markdown table string for LLM context. */
+export function tableToMarkdown(headers: string[], rows: string[][], maxRows = 100): string {
+  if (headers.length === 0) return "";
+  const headerLine = `| ${headers.join(" | ")} |`;
+  const separatorLine = `| ${headers.map(() => "---").join(" | ")} |`;
+  const dataRows = rows
+    .slice(0, maxRows)
+    .map((row) => `| ${headers.map((_, i) => (row[i] !== undefined ? row[i] : "")).join(" | ")} |`);
+
+  let md = `${headerLine}\n${separatorLine}\n${dataRows.join("\n")}`;
+  if (rows.length > maxRows) {
+    md += `\n\n*(Showing first ${maxRows} rows of ${rows.length} total rows in dataset)*`;
+  }
+  return md;
+}
+
+/** Main file attachment parser. */
+export async function parseFileAttachment(file: File): Promise<MessageFile> {
+  const name = file.name;
+  const lowerName = name.toLowerCase();
+  const ext = lowerName.split(".").pop() || "";
+  const sizeBytes = file.size;
+
+  const isCsvOrTsv = ext === "csv" || ext === "tsv";
+  const isPdf = file.type === "application/pdf" || ext === "pdf";
+  const isJson = ext === "json" || file.type === "application/json";
+  const isCode = !!CODE_EXTS[ext] && !isCsvOrTsv && !isJson;
+
+  // 1. CSV / TSV handling
+  if (isCsvOrTsv) {
+    const rawText = await file.text();
+    const { headers, rows } = parseCSVText(rawText);
+    const totalRows = rows.length;
+    const totalCols = headers.length;
+    const tableData: TablePreviewData = {
+      headers,
+      rows: rows.slice(0, 100), // preserve preview rows
+      totalRows,
+      totalCols,
+    };
+
+    const formattedMd =
+      `\n\n[Attached Dataset: "${name}" (${totalRows} rows, ${totalCols} columns)]\n` +
+      tableToMarkdown(headers, rows, 80);
+
+    return {
+      dataUrl: "",
+      mimeType: file.type || "text/csv",
+      name,
+      sizeBytes,
+      fileType: "csv",
+      tableData,
+      extractedText: formattedMd,
+    };
+  }
+
+  // 2. JSON handling
+  if (isJson) {
+    const rawText = await file.text();
+    let jsonFormatted = rawText;
+    try {
+      const parsed = JSON.parse(rawText);
+      jsonFormatted = JSON.stringify(parsed, null, 2);
+    } catch {
+      /* use raw text */
+    }
+
+    const lines = jsonFormatted.split("\n").length;
+    const truncated = jsonFormatted.length > 50000 ? jsonFormatted.slice(0, 50000) + "\n...[truncated]" : jsonFormatted;
+    const extractedText = `\n\n[Attached JSON File: "${name}" (${lines} lines)]\n\`\`\`json\n${truncated}\n\`\`\``;
+
+    return {
+      dataUrl: "",
+      mimeType: "application/json",
+      name,
+      sizeBytes,
+      lineCount: lines,
+      fileType: "json",
+      extractedText,
+    };
+  }
+
+  // 3. Code or plain text handling
+  if (isCode || file.type.startsWith("text/")) {
+    const rawText = await file.text();
+    const lines = rawText.split("\n").length;
+    const lang = CODE_EXTS[ext] || "text";
+    const truncated = rawText.length > 50000 ? rawText.slice(0, 50000) + "\n...[truncated]" : rawText;
+    const extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${truncated}\n\`\`\``;
+
+    return {
+      dataUrl: "",
+      mimeType: file.type || "text/plain",
+      name,
+      sizeBytes,
+      lineCount: lines,
+      fileType: "code",
+      extractedText,
+    };
+  }
+
+  // 4. PDF or binary documents
+  const dataUrl: string = await new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(fr.result as string);
+    fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+
+  return {
+    dataUrl,
+    mimeType: file.type || (isPdf ? "application/pdf" : "application/octet-stream"),
+    name,
+    sizeBytes,
+    fileType: isPdf ? "pdf" : "document",
+    extractedText: isPdf ? `[Attached PDF Document: "${name}" (${(sizeBytes / 1024).toFixed(1)} KB)]` : undefined,
+  };
+}

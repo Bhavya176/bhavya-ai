@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { PanelLeft, Settings2, Columns2, Share2, FileDown, Keyboard } from "lucide-react";
+import { PanelLeft, Settings2, Columns2, Share2, FileDown, Keyboard, AudioLines } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -18,6 +18,7 @@ import { VoiceMode } from "./VoiceMode";
 import { AgentPicker } from "./AgentPicker";
 import { ChatHero } from "./ChatHero";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
+import { ArtifactsCanvas } from "./ArtifactsCanvas";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
@@ -729,6 +730,8 @@ export function ChatApp() {
         )}
       </main>
 
+      <ArtifactsCanvas />
+
       <ConversationSettingsDialog
         conversation={active}
         open={convSettingsOpen}
@@ -751,11 +754,11 @@ export function ChatApp() {
         onOpenChange={setShortcutsHelpOpen}
       />
       <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
-      {voiceOpen && active && (
+      {voiceOpen && (
         <VoiceMode
           modelId={modelId}
-          conversationId={active.id}
-          history={messages}
+          conversationId={active?.id ?? "voice-session"}
+          history={messages ?? []}
           onExit={() => setVoiceOpen(false)}
         />
       )}

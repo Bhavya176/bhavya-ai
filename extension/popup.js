@@ -151,15 +151,27 @@ form.addEventListener("submit", async (e) => {
   let acc = "";
 
   const selectedModel = modelSel.value;
-  let provider = "google";
-  if (selectedModel.includes("llama") || selectedModel.includes("deepseek")) {
+  let provider = "gemini";
+  if (selectedModel.includes("llama") || selectedModel.includes("groq") || selectedModel.includes("allam")) {
     provider = "groq";
+  } else if (selectedModel.includes("deepseek") || selectedModel.includes("openrouter") || selectedModel.includes(":free")) {
+    provider = "openrouter";
+  } else if (selectedModel.includes("nemotron") || selectedModel.includes("nvidia")) {
+    provider = "nvidia";
+  } else if (selectedModel.includes("ollama")) {
+    provider = "ollama";
   }
+
+  // Retrieve optional stored user API key or session token
+  const stored = await chrome.storage.local.get(["apiKey", "authToken"]);
+  const reqHeaders = { "Content-Type": "application/json" };
+  if (stored.apiKey) reqHeaders["x-user-api-key"] = stored.apiKey;
+  if (stored.authToken) reqHeaders["Authorization"] = `Bearer ${stored.authToken}`;
 
   try {
     const res = await fetch(`${appBaseUrl}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: reqHeaders,
       body: JSON.stringify({
         provider,
         modelId: selectedModel,

@@ -27,6 +27,25 @@ function isSafeUrl(url: string | undefined): boolean {
   return true;
 }
 
+function extractRawText(node: React.ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractRawText).join("");
+  }
+  if (typeof node === "object" && "props" in node) {
+    const el = node as { props?: { children?: React.ReactNode } };
+    if (el.props && el.props.children !== undefined) {
+      return extractRawText(el.props.children);
+    }
+  }
+  return "";
+}
+
 function MarkdownInner({ content, streaming }: MarkdownProps) {
   return (
     <div className={`prose-chat ${streaming ? "streaming-cursor" : ""}`}>
@@ -42,6 +61,34 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
               return <span className="text-muted-foreground underline decoration-dotted">{children}</span>;
             }
             const isExternal = href?.startsWith("http://") || href?.startsWith("https://");
+            const childStr = String(children).trim();
+            const isNumericCitation = /^\[?\d+\]?$/.test(childStr);
+
+            if (isNumericCitation) {
+              const num = childStr.replace(/[^\d]/g, "");
+              const scrollToCitation = (e: React.MouseEvent) => {
+                const el = document.getElementById(`citation-${num}`);
+                if (el) {
+                  e.preventDefault();
+                  el.scrollIntoView({ behavior: "smooth", block: "center" });
+                  el.classList.add("ring-2", "ring-primary");
+                  setTimeout(() => el.classList.remove("ring-2", "ring-primary"), 2000);
+                }
+              };
+              return (
+                <a
+                  href={href}
+                  onClick={scrollToCitation}
+                  target={isExternal ? "_blank" : undefined}
+                  rel={isExternal ? "noopener noreferrer" : undefined}
+                  className="mx-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded bg-primary/15 px-1 font-mono text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors cursor-pointer align-super"
+                  {...props}
+                >
+                  {num || childStr}
+                </a>
+              );
+            }
+
             return (
               <a
                 href={href}
@@ -61,7 +108,7 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
           },
           code: ({ className, children, ...props }) => {
             const match = /language-(\w+)/.exec(className || "");
-            const codeString = String(children).replace(/\n$/, "");
+            const codeString = extractRawText(children).replace(/\n$/, "");
             const isInline = !match && !codeString.includes("\n");
 
             if (isInline) {

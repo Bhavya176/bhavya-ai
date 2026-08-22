@@ -368,22 +368,6 @@ export const MODELS: ModelDef[] = [
     badge: "Gemini",
   },
   {
-    id: "gemini/gemini-2.5-flash",
-    label: "Gemini 2.5 Flash",
-    provider: "gemini",
-    modelId: "gemini-2.5-flash",
-    description: "Reliable multimodal workhorse (5 RPM / 20 RPD)",
-    badge: "Gemini",
-  },
-  {
-    id: "gemini/gemini-2.5-flash-lite",
-    label: "Gemini 2.5 Flash Lite",
-    provider: "gemini",
-    modelId: "gemini-2.5-flash-lite",
-    description: "Lightweight efficient model (10 RPM / 20 RPD)",
-    badge: "Gemini",
-  },
-  {
     id: "gemini/gemma-4-26b",
     label: "Gemma 4 26B",
     provider: "gemini",
@@ -491,7 +475,7 @@ export const MODELS: ModelDef[] = [
   }
 ];
 
-export const DEFAULT_MODEL_ID = "ollama/gemma4";
+export const DEFAULT_MODEL_ID = "gemini/gemini-3.5-flash";
 
 export function getModel(id: string): ModelDef {
   const found = MODELS.find((m) => m.id === id);

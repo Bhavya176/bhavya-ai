@@ -2,6 +2,7 @@ import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import type { Provider } from "./models";
 import { TOOL_DEFS, executeTool } from "./tools";
 import { supabase } from "@/integrations/supabase/client";
+import { optimizeChatContext } from "./contextOptimizer";
 
 export interface StreamChatParams {
   provider: Provider;
@@ -102,22 +103,33 @@ async function streamRound(
     if (token) headers["Authorization"] = `Bearer ${token}`;
   } catch { /* ignore */ }
 
-  let resp: Response;
-  try {
-    resp = await fetch("/api/chat", { method: "POST", headers, signal, body: JSON.stringify(body) });
-  } catch (err) {
-    if ((err as Error).name === "AbortError")
-      return { ok: false, error: "Cancelled", toolCalls: [] };
-    return { ok: false, error: "Network error reaching server", toolCalls: [] };
+  let resp: Response | null = null;
+  const MAX_RETRIES = 2;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      resp = await fetch("/api/chat", { method: "POST", headers, signal, body: JSON.stringify(body) });
+      if (resp.ok || (resp.status !== 503 && resp.status !== 429) || attempt === MAX_RETRIES) {
+        break;
+      }
+      // Wait before retrying on 503 (High demand) or 429 (Rate limit)
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+    } catch (err) {
+      if ((err as Error).name === "AbortError")
+        return { ok: false, error: "Cancelled", toolCalls: [] };
+      if (attempt === MAX_RETRIES) {
+        return { ok: false, error: "Network error reaching server", toolCalls: [] };
+      }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
   }
 
-  if (!resp.ok || !resp.body) {
-    let errMsg = `Request failed (${resp.status})`;
+  if (!resp || !resp.ok || !resp.body) {
+    let errMsg = `Request failed (${resp?.status ?? 500})`;
     try {
-      const j = await resp.json();
+      const j = await resp?.json();
       if (j?.error) errMsg = j.error;
     } catch { /* ignore */ }
-    return { ok: false, error: errMsg, status: resp.status, toolCalls: [] };
+    return { ok: false, error: errMsg, status: resp?.status, toolCalls: [] };
   }
 
   const reader = resp.body.getReader();
@@ -143,6 +155,13 @@ async function streamRound(
 
       try {
         const parsed = JSON.parse(jsonStr);
+
+        // Intercept error object inside SSE payload
+        if (parsed?.error) {
+          const errMsg = parsed.error.message || parsed.error.status || "Model temporarily unavailable";
+          throw new Error(errMsg);
+        }
+
         const choice = parsed.choices?.[0] ?? parsed.choice ?? parsed;
 
         const content: string | undefined =
@@ -195,13 +214,34 @@ async function streamRound(
         if (choice?.finish_reason) finishReason = choice.finish_reason;
         extractImages(choice, onImage);
         return true;
-      } catch {
+      } catch (e) {
+        if (e instanceof Error && !e.message.startsWith("Unexpected") && !e.message.startsWith("JSON.parse")) {
+          throw e;
+        }
         return false; // partial JSON
       }
     }
 
-    // Fallback: if upstream isn't SSE-framed, treat non-empty lines as raw text.
+    // Fallback: if upstream isn't SSE-framed, inspect if it's a raw JSON error chunk
     if (trimmed.length > 0) {
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          const errObj = Array.isArray(parsed) ? parsed[0]?.error : parsed?.error;
+          if (errObj) {
+            const errMsg =
+              errObj.message ||
+              errObj.status ||
+              (typeof errObj === "string" ? errObj : "This model is currently experiencing high demand. Please try again.");
+            throw new Error(errMsg);
+          }
+        } catch (e) {
+          if (e instanceof Error && !e.message.startsWith("Unexpected") && !e.message.startsWith("JSON.parse")) {
+            throw e;
+          }
+          // Not a recognized JSON error object, treat as raw text
+        }
+      }
       onDelta(trimmed);
       return true;
     }
@@ -239,7 +279,8 @@ async function streamRound(
   } catch (err) {
     if ((err as Error).name === "AbortError")
       return { ok: false, error: "Cancelled", toolCalls: toolAcc };
-    return { ok: false, error: "Stream interrupted", toolCalls: toolAcc };
+    const msg = (err as Error).message || "Stream interrupted";
+    return { ok: false, error: msg, toolCalls: toolAcc };
   }
 
   return { ok: true, finishReason, toolCalls: toolAcc };
@@ -336,6 +377,9 @@ export async function streamChat(
     | { role: "tool"; tool_call_id: string; name: string; content: string }
   > = [];
 
+  // Apply smart sliding context window optimization to preserve free token limits on long chats
+  const optimizedMessages = optimizeChatContext(messages);
+
   const MAX_ROUNDS = 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
@@ -343,7 +387,7 @@ export async function streamChat(
     const body: Record<string, unknown> = {
       provider, modelId, systemPrompt, temperature, maxTokens,
       searchContext: round === 0 ? searchContext : undefined,
-      messages: buildMessagesForRound(messages, inProgress),
+      messages: buildMessagesForRound(optimizedMessages, inProgress),
     };
     if (enableTools) body.tools = TOOL_DEFS;
 

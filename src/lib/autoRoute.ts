@@ -47,7 +47,6 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       "gemini/gemini-3.7-flash",
       "gemini/gemini-3.6-flash",
       "gemini/gemini-3.5-flash",
-      "gemini/gemini-2.5-flash",
       "openrouter/llama-3.2-11b-vision",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal" };
@@ -88,13 +87,12 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       "gemini/gemini-3.5-flash-lite",
       "gemini/gemini-3.1-flash-lite",
       "groq/llama-3.1-8b",
-      "gemini/gemini-2.5-flash-lite",
       "openrouter/llama-3.1-8b",
     ]);
     if (m) return { modelId: m.id, reason: "short question → fast" };
   }
 
   // 6) Default
-  const m = pick(models, ["openrouter/deepseek-v3", "gemini/gemini-3.7-flash", "groq/llama-3.3-70b", "gemini/gemini-2.5-flash"]);
+  const m = pick(models, ["openrouter/deepseek-v3", "gemini/gemini-3.7-flash", "groq/llama-3.3-70b"]);
   return { modelId: (m ?? models[0]).id, reason: "balanced default" };
 }

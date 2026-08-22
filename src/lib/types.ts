@@ -22,6 +22,13 @@ export interface MessageImage {
   name?: string;
 }
 
+export interface TablePreviewData {
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  totalCols: number;
+}
+
 export interface MessageFile {
   /** data URL (base64) for PDFs and other documents */
   dataUrl: string;
@@ -29,6 +36,10 @@ export interface MessageFile {
   name?: string;
   /** Extracted text content for text-based files (txt, md, code, json, etc.) */
   extractedText?: string;
+  sizeBytes?: number;
+  lineCount?: number;
+  fileType?: "csv" | "excel" | "code" | "pdf" | "json" | "document" | "other";
+  tableData?: TablePreviewData;
 }
 
 export interface MessageVersion {

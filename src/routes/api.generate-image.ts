@@ -17,9 +17,9 @@ async function verifyAuth(request: Request): Promise<string | null> {
     const sb = createClient(url, key, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data, error } = await sb.auth.getClaims(token);
-    if (error || !data?.claims?.sub) return null;
-    return data.claims.sub as string;
+    const { data, error } = await sb.auth.getUser(token);
+    if (error || !data?.user?.id) return null;
+    return data.user.id;
   } catch {
     return null;
   }
