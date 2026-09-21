@@ -109,6 +109,51 @@ export const TOOL_DEFS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "github_repo",
+      description:
+        "Inspect a PUBLIC GitHub repository. ALWAYS call this first whenever the user gives a github.com link or an owner/repo and asks anything about that project. action='overview' returns metadata, stars, languages, README and the file tree. action='tree' returns the full file list. Use the file list to decide which files to read with github_file.",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: {
+            type: "string",
+            description: "A github.com URL or 'owner/repo', e.g. 'https://github.com/vercel/next.js' or 'vercel/next.js'.",
+          },
+          action: {
+            type: "string",
+            enum: ["overview", "tree"],
+            description: "'overview' (default) for metadata + README + partial tree, 'tree' for the full file list.",
+          },
+        },
+        required: ["repo"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_file",
+      description:
+        "Read the contents of one file from a public GitHub repository, using a path returned by github_repo. Use this to inspect source code, config, or docs before answering questions about architecture, setup steps or how a feature works.",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "A github.com URL or 'owner/repo'." },
+          path: { type: "string", description: "Repo-relative file path, e.g. 'src/index.ts'." },
+          maxChars: {
+            type: "integer",
+            description: "Max chars to return (500–30000). Default 12000.",
+            minimum: 500,
+            maximum: 30000,
+          },
+        },
+        required: ["repo", "path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "get_current_time",
       description:
         "Get the current accurate real-world date, time, day of the week, and timezone. Use when the user asks what day or time it is.",
