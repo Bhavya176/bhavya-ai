@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Terminal,
   Calculator,
+  Github,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +59,14 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     description: "LaTeX step-by-step Bayes' Theorem",
     prompt: "Explain Bayes' Theorem with its mathematical formula in KaTeX notation and a real-world machine learning example.",
     category: "analyze",
+  },
+  {
+    icon: Github,
+    title: "Chat with a GitHub Repo",
+    description: "Understand any public repo's architecture",
+    prompt:
+      "Analyse this GitHub repository and explain its architecture, tech stack, folder structure and how to run it locally: https://github.com/",
+    category: "code",
   },
   {
     icon: Sparkles,
