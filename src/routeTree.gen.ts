@@ -17,6 +17,7 @@ import { Route as UsageRouteImport } from './routes/usage'
 import { Route as ApiChatRouteImport } from './routes/api.chat'
 import { Route as ApiFetchUrlRouteImport } from './routes/api.fetch-url'
 import { Route as ApiGenerateImageRouteImport } from './routes/api.generate-image'
+import { Route as ApiGithubRepoRouteImport } from './routes/api.github-repo'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiSearchRouteImport } from './routes/api.search'
 import { Route as ShareShareIdRouteImport } from './routes/share.$shareId'
@@ -62,6 +63,11 @@ const ApiGenerateImageRoute = ApiGenerateImageRouteImport.update({
   path: '/api/generate-image',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGithubRepoRoute = ApiGithubRepoRouteImport.update({
+  id: '/api/github-repo',
+  path: '/api/github-repo',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
+  '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
@@ -107,6 +114,7 @@ export interface FileRoutesByTo {
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
+  '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
@@ -122,6 +130,7 @@ export interface FileRoutesById {
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
+  '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
@@ -138,6 +147,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/fetch-url'
     | '/api/generate-image'
+    | '/api/github-repo'
     | '/api/health'
     | '/api/search'
     | '/share/$shareId'
@@ -152,6 +162,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/fetch-url'
     | '/api/generate-image'
+    | '/api/github-repo'
     | '/api/health'
     | '/api/search'
     | '/share/$shareId'
@@ -166,6 +177,7 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/fetch-url'
     | '/api/generate-image'
+    | '/api/github-repo'
     | '/api/health'
     | '/api/search'
     | '/share/$shareId'
@@ -181,6 +193,7 @@ export interface RootRouteChildren {
   ApiChatRoute: typeof ApiChatRoute
   ApiFetchUrlRoute: typeof ApiFetchUrlRoute
   ApiGenerateImageRoute: typeof ApiGenerateImageRoute
+  ApiGithubRepoRoute: typeof ApiGithubRepoRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiSearchRoute: typeof ApiSearchRoute
   ShareShareIdRoute: typeof ShareShareIdRoute
@@ -245,6 +258,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiGenerateImageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/github-repo': {
+      id: '/api/github-repo'
+      path: '/api/github-repo'
+      fullPath: '/api/github-repo'
+      preLoaderRoute: typeof ApiGithubRepoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -285,6 +305,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiChatRoute: ApiChatRoute,
   ApiFetchUrlRoute: ApiFetchUrlRoute,
   ApiGenerateImageRoute: ApiGenerateImageRoute,
+  ApiGithubRepoRoute: ApiGithubRepoRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiSearchRoute: ApiSearchRoute,
   ShareShareIdRoute: ShareShareIdRoute,

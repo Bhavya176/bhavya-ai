@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Check, Copy, Play, Eye, Code, Terminal, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
-import { useArtifactsStore } from "@/lib/artifactsStore";
+import { useArtifactsStore, detectArtifactType } from "@/lib/artifactsStore";
 import { MermaidRenderer } from "./MermaidRenderer";
 
 interface CodeBlockProps {
@@ -100,6 +100,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     openArtifact({
       title: `${displayLang} Snippet`,
       language: lang,
+      type: detectArtifactType(lang, code),
       content: code,
     });
   };

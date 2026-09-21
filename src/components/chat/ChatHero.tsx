@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Code,
   Sparkles,
@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Terminal,
   Calculator,
+  Github,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -60,6 +61,14 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     category: "analyze",
   },
   {
+    icon: Github,
+    title: "Chat with a GitHub Repo",
+    description: "Understand any public repo's architecture",
+    prompt:
+      "Analyse this GitHub repository and explain its architecture, tech stack, folder structure and how to run it locally: https://github.com/",
+    category: "code",
+  },
+  {
     icon: Sparkles,
     title: "Creative AI Features",
     description: "High-retention UX concepts & flows",
@@ -78,7 +87,14 @@ function getGreeting(): { greeting: string; icon: string } {
 
 export function ChatHero({ modelLabel, onSelectPrompt }: ChatHeroProps) {
   const [activeTab, setActiveTab] = useState<"all" | "code" | "write" | "analyze" | "create">("all");
-  const { greeting, icon } = getGreeting();
+  // Time-based greeting must be client-only to avoid SSR hydration mismatch.
+  const [{ greeting, icon }, setGreetingState] = useState<{ greeting: string; icon: string }>({
+    greeting: "Welcome",
+    icon: "✨",
+  });
+  useEffect(() => {
+    setGreetingState(getGreeting());
+  }, []);
 
   const filtered =
     activeTab === "all"
