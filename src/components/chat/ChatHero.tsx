@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Code,
   Sparkles,
@@ -78,7 +78,14 @@ function getGreeting(): { greeting: string; icon: string } {
 
 export function ChatHero({ modelLabel, onSelectPrompt }: ChatHeroProps) {
   const [activeTab, setActiveTab] = useState<"all" | "code" | "write" | "analyze" | "create">("all");
-  const { greeting, icon } = getGreeting();
+  // Time-based greeting must be client-only to avoid SSR hydration mismatch.
+  const [{ greeting, icon }, setGreetingState] = useState<{ greeting: string; icon: string }>({
+    greeting: "Welcome",
+    icon: "✨",
+  });
+  useEffect(() => {
+    setGreetingState(getGreeting());
+  }, []);
 
   const filtered =
     activeTab === "all"
