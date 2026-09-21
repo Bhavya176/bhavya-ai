@@ -349,6 +349,49 @@ export async function executeTool(
     }
   }
 
+  if (name === "github_repo" || name === "github_file") {
+    const repo = String(args.repo || "").trim();
+    if (!repo) return { ok: false, output: "Missing 'repo'." };
+    const isFile = name === "github_file";
+    const path = String(args.path || "").trim();
+    if (isFile && !path) return { ok: false, output: "Missing 'path'." };
+    const action = isFile ? "file" : String(args.action || "overview");
+    try {
+      const resp = await fetch("/api/github-repo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal,
+        body: JSON.stringify({
+          repo,
+          action,
+          path: isFile ? path : undefined,
+          maxChars: Number(args.maxChars) || undefined,
+        }),
+      });
+      if (signal?.aborted) return { ok: false, output: "Cancelled." };
+      const j = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!resp.ok) {
+        return { ok: false, output: `GitHub lookup failed: ${(j.error as string) || resp.status}` };
+      }
+      const label = (j.repo as string) || repo;
+      return {
+        ok: true,
+        output: JSON.stringify(j, null, 2),
+        display: isFile
+          ? `🐙 read ${label}/${path}`
+          : action === "tree"
+            ? `🐙 ${label} · ${j.fileCount ?? 0} files`
+            : `🐙 analyzed ${label}`,
+      };
+    } catch (e) {
+      if ((e as Error).name === "AbortError" || signal?.aborted) {
+        return { ok: false, output: "Cancelled." };
+      }
+      return { ok: false, output: `Error: ${(e as Error).message}` };
+    }
+  }
+
+
   if (name === "get_current_time") {
     const tz = String(args.timezone || "").trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
     try {
