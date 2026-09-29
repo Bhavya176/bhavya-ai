@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database, Bug, Stethoscope } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -11,6 +11,7 @@ import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
 import { parseFileAttachment } from "@/lib/fileParser";
+import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
 import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ export function ChatInput({
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [traceDismissed, setTraceDismissed] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
@@ -140,6 +142,16 @@ export function ChatInput({
     setSlashOpen(slashQuery !== null);
   }, [slashQuery]);
 
+  // Smart stack-trace detection for the one-click post-mortem debugger.
+  const detectedError = useMemo(
+    () => (isImageMode ? null : detectStackTrace(value)),
+    [value, isImageMode],
+  );
+  useEffect(() => {
+    if (!detectedError) setTraceDismissed(false);
+  }, [detectedError]);
+  const showTraceBanner = !!detectedError && !traceDismissed;
+
   const submit = () => {
     const v = value.trim();
     if ((!v && images.length === 0 && files.length === 0) || isStreaming || disabled) return;
@@ -151,6 +163,25 @@ export function ChatInput({
     setValue("");
     setImages([]);
     setFiles([]);
+    requestAnimationFrame(() => {
+      if (taRef.current) taRef.current.style.height = "auto";
+    });
+  };
+
+  // One-click debugger: sends the trace wrapped in a structured post-mortem request.
+  const runPostMortem = () => {
+    if (!detectedError || isStreaming || disabled) return;
+    const raw = value;
+    onSend(buildPostMortemPrompt(raw, detectedError), {
+      files: files.length ? files : undefined,
+      webSearch, tools, auto,
+      mode: "debug",
+    });
+    onModeChange("debug");
+    setValue("");
+    setImages([]);
+    setFiles([]);
+    setTraceDismissed(true);
     requestAnimationFrame(() => {
       if (taRef.current) taRef.current.style.height = "auto";
     });
@@ -226,6 +257,44 @@ export function ChatInput({
           }}
           onClose={() => setSlashOpen(false)}
         />
+      )}
+
+      {showTraceBanner && detectedError && (
+        <div className="mb-2 flex items-center gap-2 rounded-2xl border border-destructive/35 bg-destructive/8 px-3 py-2 text-xs animate-message-in">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-destructive/15 text-destructive">
+            <Bug className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-foreground">
+              {detectedError.errorType
+                ? `${detectedError.label} · ${detectedError.errorType}`
+                : `${detectedError.label} error detected`}
+            </div>
+            <div className="truncate text-[11px] text-muted-foreground">
+              {detectedError.location
+                ? `Looks like a crash at ${detectedError.location}`
+                : "Looks like a stack trace — get a full post-mortem"}
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={runPostMortem}
+            disabled={isStreaming || disabled}
+            className="h-7 shrink-0 gap-1.5 rounded-full px-3 text-[11px] font-medium"
+          >
+            <Stethoscope className="h-3.5 w-3.5" />
+            Post-Mortem
+          </Button>
+          <button
+            type="button"
+            onClick={() => setTraceDismissed(true)}
+            className="shrink-0 rounded-full p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+            title="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       )}
 
       {isImageMode && (

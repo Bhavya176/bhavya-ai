@@ -8,6 +8,7 @@ import {
   Terminal,
   Calculator,
   Github,
+  Bug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +67,14 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     description: "Understand any public repo's architecture",
     prompt:
       "Analyse this GitHub repository and explain its architecture, tech stack, folder structure and how to run it locally: https://github.com/",
+    category: "code",
+  },
+  {
+    icon: Bug,
+    title: "1-Click Error Post-Mortem",
+    description: "Paste a stack trace, get root cause + fix",
+    prompt:
+      "Run a Smart Error Post-Mortem on this stack trace — give me the root cause, the exact failing line, a copy-ready fix and how to prevent it:\n\n```log\n\n```",
     category: "code",
   },
   {
