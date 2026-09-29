@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database, Bug, Stethoscope } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -141,6 +141,16 @@ export function ChatInput({
   useEffect(() => {
     setSlashOpen(slashQuery !== null);
   }, [slashQuery]);
+
+  // Smart stack-trace detection for the one-click post-mortem debugger.
+  const detectedError = useMemo(
+    () => (isImageMode ? null : detectStackTrace(value)),
+    [value, isImageMode],
+  );
+  useEffect(() => {
+    if (!detectedError) setTraceDismissed(false);
+  }, [detectedError]);
+  const showTraceBanner = !!detectedError && !traceDismissed;
 
   const submit = () => {
     const v = value.trim();
