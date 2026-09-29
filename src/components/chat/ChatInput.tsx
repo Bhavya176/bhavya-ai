@@ -11,6 +11,7 @@ import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
 import { parseFileAttachment } from "@/lib/fileParser";
+import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
 import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
@@ -68,6 +69,7 @@ export function ChatInput({
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [traceDismissed, setTraceDismissed] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
@@ -151,6 +153,25 @@ export function ChatInput({
     setValue("");
     setImages([]);
     setFiles([]);
+    requestAnimationFrame(() => {
+      if (taRef.current) taRef.current.style.height = "auto";
+    });
+  };
+
+  // One-click debugger: sends the trace wrapped in a structured post-mortem request.
+  const runPostMortem = () => {
+    if (!detectedError || isStreaming || disabled) return;
+    const raw = value;
+    onSend(buildPostMortemPrompt(raw, detectedError), {
+      files: files.length ? files : undefined,
+      webSearch, tools, auto,
+      mode: "debug",
+    });
+    onModeChange("debug");
+    setValue("");
+    setImages([]);
+    setFiles([]);
+    setTraceDismissed(true);
     requestAnimationFrame(() => {
       if (taRef.current) taRef.current.style.height = "auto";
     });
