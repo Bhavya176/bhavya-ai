@@ -259,6 +259,44 @@ export function ChatInput({
         />
       )}
 
+      {showTraceBanner && detectedError && (
+        <div className="mb-2 flex items-center gap-2 rounded-2xl border border-destructive/35 bg-destructive/8 px-3 py-2 text-xs animate-message-in">
+          <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-destructive/15 text-destructive">
+            <Bug className="h-3.5 w-3.5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-foreground">
+              {detectedError.errorType
+                ? `${detectedError.label} · ${detectedError.errorType}`
+                : `${detectedError.label} error detected`}
+            </div>
+            <div className="truncate text-[11px] text-muted-foreground">
+              {detectedError.location
+                ? `Looks like a crash at ${detectedError.location}`
+                : "Looks like a stack trace — get a full post-mortem"}
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={runPostMortem}
+            disabled={isStreaming || disabled}
+            className="h-7 shrink-0 gap-1.5 rounded-full px-3 text-[11px] font-medium"
+          >
+            <Stethoscope className="h-3.5 w-3.5" />
+            Post-Mortem
+          </Button>
+          <button
+            type="button"
+            onClick={() => setTraceDismissed(true)}
+            className="shrink-0 rounded-full p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+            title="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {isImageMode && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground">
           {isEditMode ? <Wand2 className="h-3.5 w-3.5 text-primary" /> : <ImageIcon className="h-3.5 w-3.5 text-primary" />}

@@ -69,6 +69,14 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     category: "code",
   },
   {
+    icon: Bug,
+    title: "1-Click Error Post-Mortem",
+    description: "Paste a stack trace, get root cause + fix",
+    prompt:
+      "Run a Smart Error Post-Mortem on this stack trace — give me the root cause, the exact failing line, a copy-ready fix and how to prevent it:\n\n```log\n\n```",
+    category: "code",
+  },
+  {
     icon: Sparkles,
     title: "Creative AI Features",
     description: "High-retention UX concepts & flows",
