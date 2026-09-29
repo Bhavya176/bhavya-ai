@@ -8,6 +8,7 @@ import {
   Terminal,
   Calculator,
   Github,
+  Bug,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
