@@ -230,14 +230,6 @@ export const MODELS: ModelDef[] = [
 
   // ---- NVIDIA NIM free endpoints ----
   {
-    id: "nvidia/deepseek-v4.1-flash",
-    label: "Deepseek v4.1 Flash",
-    provider: "nvidia",
-    modelId: "deepseek-ai/deepseek-v4.1-flash",
-    description: "Large long-context reasoning model",
-    badge: "NVIDIA",
-  },
-  {
     id: "nvidia/nemotron-3-ultra-550b",
     label: "Nemotron 3 Ultra 550B",
     provider: "nvidia",
