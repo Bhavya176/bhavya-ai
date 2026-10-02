@@ -11,6 +11,7 @@ import {
   Columns2,
   BookMarked,
   Trophy,
+  Info,
   BarChart3,
   Chrome,
   Search,
