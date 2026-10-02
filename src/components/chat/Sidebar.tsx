@@ -266,7 +266,7 @@ export function Sidebar({ onClose }: SidebarProps) {
                 className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
                 activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground font-medium" }}
               >
-                <Trophy className="h-3.5 w-3.5 text-primary" />
+                <Info className="h-3.5 w-3.5 text-primary" />
                 <span className="truncate">About</span>
               </Link>
               <button
