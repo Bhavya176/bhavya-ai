@@ -66,21 +66,31 @@ export function useAllModels(): ModelDef[] {
   useEffect(() => {
     if (!loadedAt) load();
   }, [load, loadedAt]);
-  let models = MODELS;
+  // Smart merge: curated static models always stay; live models are appended
+  // after the last static model of the same provider (deduped by id/modelId).
+  let models = [...MODELS];
   for (const [provider, live] of [
     ["openrouter", openrouter],
     ["groq", groq],
     ["nvidia", nvidia],
   ] as const) {
     if (!live || live.length === 0) continue;
-    const first = models.findIndex((m) => m.provider === provider);
-    if (first < 0) {
-      models = [...models, ...live];
-      continue;
-    }
-    const before = models.slice(0, first).filter((m) => m.provider !== provider);
-    const after = models.slice(first).filter((m) => m.provider !== provider);
-    models = [...before, ...live, ...after];
+    const ids = new Set(models.map((m) => m.id));
+    const modelIds = new Set(
+      models.filter((m) => m.provider === provider).map((m) => m.modelId.toLowerCase()),
+    );
+    const extras = live.filter(
+      (m) => !ids.has(m.id) && !modelIds.has(m.modelId.toLowerCase()),
+    );
+    if (extras.length === 0) continue;
+    let last = -1;
+    models.forEach((m, i) => {
+      if (m.provider === provider) last = i;
+    });
+    models =
+      last < 0
+        ? [...models, ...extras]
+        : [...models.slice(0, last + 1), ...extras, ...models.slice(last + 1)];
   }
   return models;
 }
