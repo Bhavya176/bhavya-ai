@@ -11,6 +11,7 @@ import {
   Columns2,
   BookMarked,
   Trophy,
+  Info,
   BarChart3,
   Chrome,
   Search,
@@ -260,6 +261,14 @@ export function Sidebar({ onClose }: SidebarProps) {
               >
                 <BarChart3 className="h-3.5 w-3.5 text-sky-500" />
                 <span className="truncate">Usage</span>
+              </Link>
+              <Link
+                to="/about"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                activeProps={{ className: "bg-sidebar-accent text-sidebar-foreground font-medium" }}
+              >
+                <Info className="h-3.5 w-3.5 text-primary" />
+                <span className="truncate">About</span>
               </Link>
               <button
                 onClick={() => setPromptsOpen(true)}
