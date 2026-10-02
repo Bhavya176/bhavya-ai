@@ -270,6 +270,22 @@ export const MODELS: ModelDef[] = [
     badge: "NVIDIA",
   },
   {
+    id: "nvidia/deepseek-r1",
+    label: "DeepSeek R1 (NIM)",
+    provider: "nvidia",
+    modelId: "deepseek-ai/deepseek-r1",
+    description: "Open reasoning model",
+    badge: "NVIDIA",
+  },
+  {
+    id: "nvidia/deepseek-v3",
+    label: "DeepSeek V3 (NIM)",
+    provider: "nvidia",
+    modelId: "deepseek-ai/deepseek-v3",
+    description: "Strong general chat model",
+    badge: "NVIDIA",
+  },
+  {
     id: "nvidia/glm-5-3",
     label: "GLM 5.3",
     provider: "nvidia",
