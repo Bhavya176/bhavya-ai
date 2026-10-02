@@ -27,6 +27,22 @@ interface PromptCard {
 
 const PROMPT_SUGGESTIONS: PromptCard[] = [
   {
+    icon: Github,
+    title: "Chat with a GitHub Repo",
+    description: "Understand any public repo's architecture",
+    prompt:
+      "Analyse this GitHub repository and explain its architecture, tech stack, folder structure and how to run it locally: https://github.com/",
+    category: "code",
+  },
+  {
+    icon: Bug,
+    title: "1-Click Error Post-Mortem",
+    description: "Paste a stack trace, get root cause + fix",
+    prompt:
+      "Run a Smart Error Post-Mortem on this stack trace — give me the root cause, the exact failing line, a copy-ready fix and how to prevent it:\n\n```log\n\n```",
+    category: "code",
+  },
+  {
     icon: Terminal,
     title: "React Component",
     description: "Modern Tailwind UI card with hover states",
@@ -60,22 +76,6 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     description: "LaTeX step-by-step Bayes' Theorem",
     prompt: "Explain Bayes' Theorem with its mathematical formula in KaTeX notation and a real-world machine learning example.",
     category: "analyze",
-  },
-  {
-    icon: Github,
-    title: "Chat with a GitHub Repo",
-    description: "Understand any public repo's architecture",
-    prompt:
-      "Analyse this GitHub repository and explain its architecture, tech stack, folder structure and how to run it locally: https://github.com/",
-    category: "code",
-  },
-  {
-    icon: Bug,
-    title: "1-Click Error Post-Mortem",
-    description: "Paste a stack trace, get root cause + fix",
-    prompt:
-      "Run a Smart Error Post-Mortem on this stack trace — give me the root cause, the exact failing line, a copy-ready fix and how to prevent it:\n\n```log\n\n```",
-    category: "code",
   },
   {
     icon: Sparkles,
