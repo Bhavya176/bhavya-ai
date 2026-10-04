@@ -193,8 +193,9 @@ async function pushAllLocal(
   conversations: Conversation[],
   apiKeys: Partial<Record<Provider, string>>,
 ): Promise<void> {
-  if (conversations.length > 0) {
-    const convRows = conversations.map((c) => ({
+  const eligibleConvs = conversations.filter((c) => !c.isTemporary);
+  if (eligibleConvs.length > 0) {
+    const convRows = eligibleConvs.map((c) => ({
       id: c.id,
       user_id: userId,
       title: c.title,
@@ -207,7 +208,7 @@ async function pushAllLocal(
     }));
     await supabase.from("conversations").upsert(convRows, { onConflict: "id" });
 
-    const msgRows = conversations.flatMap((c) =>
+    const msgRows = eligibleConvs.flatMap((c) =>
       c.messages.map((m) => ({
         id: m.id,
         conversation_id: c.id,
@@ -275,6 +276,13 @@ export function useCloudSync() {
     let cancelled = false;
     (async () => {
       try {
+        const isLocalOnly = useSettingsStore.getState().chatStorageLocation === "local";
+        if (isLocalOnly) {
+          // If user prefers Local-only storage, skip pulling cloud conversations
+          initializedRef.current = true;
+          return;
+        }
+
         const { conversations: cloudConvs, apiKeys: cloudKeys } = await pullCloud(curr);
         if (cancelled) return;
 
@@ -327,12 +335,17 @@ export function useCloudSync() {
     const timers = debounceTimers.current;
     const unsub = useChatStore.subscribe((state) => {
       const uid = userIdRef.current;
-      if (!uid || !initializedRef.current) {
+      const isLocalOnly = useSettingsStore.getState().chatStorageLocation === "local";
+      if (!uid || !initializedRef.current || isLocalOnly) {
         prev = state;
         return;
       }
-      const prevConvIds = new Set(prev.conversations.map((c) => c.id));
-      const currConvIds = new Set(state.conversations.map((c) => c.id));
+      const prevConvIds = new Set(
+        prev.conversations.filter((c) => !c.isTemporary).map((c) => c.id),
+      );
+      const currConvIds = new Set(
+        state.conversations.filter((c) => !c.isTemporary).map((c) => c.id),
+      );
 
       // Deletions
       for (const id of prevConvIds) {
@@ -347,6 +360,7 @@ export function useCloudSync() {
 
       // Upsert changed/new conversations
       for (const c of state.conversations) {
+        if (c.isTemporary) continue;
         const prevC = prev.conversations.find((x) => x.id === c.id);
         if (
           !prevC ||
@@ -509,4 +523,16 @@ export function useCloudSync() {
 export function CloudSyncBridge() {
   useCloudSync();
   return null;
+}
+
+export async function syncAllToCloud(userId: string): Promise<boolean> {
+  try {
+    const localConvs = useChatStore.getState().conversations.filter((c) => !c.isTemporary);
+    const localKeys = useSettingsStore.getState().apiKeys;
+    await pushAllLocal(userId, localConvs, localKeys);
+    return true;
+  } catch (err) {
+    console.error("[cloudSync] Manual sync failed:", err);
+    return false;
+  }
 }

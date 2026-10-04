@@ -1,50 +1,85 @@
-import { useState } from "react";
-import { Check, ChevronDown, Sparkles, KeyRound, RefreshCw, EyeOff, Search, X } from "lucide-react";
+import { useState, useMemo, useCallback } from "react";
+import {
+  Check,
+  ChevronDown,
+  Sparkles,
+  KeyRound,
+  EyeOff,
+  Search,
+  X,
+  SlidersHorizontal,
+  ExternalLink,
+} from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { getModel, PROVIDER_KEY_HELP, type ModelDef } from "@/lib/models";
+import { getModel, PROVIDER_KEY_HELP, type ModelDef, type Provider } from "@/lib/models";
 import { useAllModels } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
-import { useModelHealth, isModelOk, type ModelHealth } from "@/lib/useModelHealth";
+import { cn } from "@/lib/utils";
 
 interface ModelSelectorProps {
   value: string;
   onChange: (id: string) => void;
 }
 
-type Status = "online" | "offline" | "unknown";
-
-function statusFor(_health: ModelHealth | null, _modelId: string, _isLovable: boolean): Status {
-  return "unknown";
+interface CategoryConfig {
+  id: Provider;
+  label: string;
+  icon: string;
+  badgeStyle: string;
+  description: string;
+  tag: string;
 }
 
-function StatusDot({ status }: { status: Status }) {
-  const cls =
-    status === "online"
-      ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]"
-      : status === "offline"
-        ? "bg-red-500"
-        : "bg-muted-foreground/40";
-  const label =
-    status === "online" ? "Online" : status === "offline" ? "Offline" : "Status unknown";
-  return (
-    <span
-      className={`inline-block h-2 w-2 shrink-0 rounded-full ${cls}`}
-      title={label}
-      aria-label={label}
-    />
-  );
-}
+const CATEGORIES: CategoryConfig[] = [
+  {
+    id: "ollama",
+    label: "Ollama",
+    icon: "🦙",
+    badgeStyle: "bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/30",
+    description: "Run open models locally or on a private server (100% offline & free)",
+    tag: "Local & Private",
+  },
+  {
+    id: "gemini",
+    label: "Gemini",
+    icon: "✦",
+    badgeStyle: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30",
+    description: "Google frontier models with massive 1M+ token multimodal context",
+    tag: "Google AI Studio",
+  },
+  {
+    id: "groq",
+    label: "Groq",
+    icon: "⚡",
+    badgeStyle: "bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/30",
+    description: "Ultra-fast LPU inference (up to 800+ tokens/sec on Llama 3.3)",
+    tag: "Ultra Fast",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    icon: "🌐",
+    badgeStyle: "bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/30",
+    description: "Unified gateway with verified free models & top frontier LLMs",
+    tag: "Multi-Model Gateway",
+  },
+  {
+    id: "nvidia",
+    label: "NVIDIA",
+    icon: "🟢",
+    badgeStyle: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
+    description: "High-performance enterprise accelerated models via NVIDIA NIM",
+    tag: "Enterprise NIM",
+  },
+];
 
 export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const isMobile = useIsMobile();
@@ -53,28 +88,70 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const hiddenModels = useSettingsStore((s) => s.hiddenModels);
   const toggleHidden = useSettingsStore((s) => s.toggleHiddenModel);
-  const { health, refresh, refreshing } = useModelHealth();
-  const visible = all.filter((m) => !hiddenModels.includes(m.id));
+
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  const q = query.trim().toLowerCase();
-  const matches = (m: ModelDef) =>
-    !q ||
-    m.label.toLowerCase().includes(q) ||
-    m.modelId.toLowerCase().includes(q) ||
-    (m.description || "").toLowerCase().includes(q) ||
-    (m.badge || "").toLowerCase().includes(q);
-  const filtered = visible.filter(matches);
+  // Default active category to the current model's provider, or Ollama if none
+  const [activeCategory, setActiveCategory] = useState<Provider>(() => {
+    return current?.provider ?? "ollama";
+  });
 
-  const grouped = {
-    lovable: [] as ModelDef[],
-    gemini: filtered.filter((m) => m.provider === "gemini"),
-    openrouter: filtered.filter((m) => m.provider === "openrouter"),
-    groq: filtered.filter((m) => m.provider === "groq"),
-    nvidia: filtered.filter((m) => m.provider === "nvidia"),
-    ollama: filtered.filter((m) => m.provider === "ollama"),
-  };
+  const visible = useMemo(
+    () => all.filter((m) => !hiddenModels.includes(m.id)),
+    [all, hiddenModels],
+  );
+
+  const activeCategoryConfig = CATEGORIES.find((c) => c.id === activeCategory) ?? CATEGORIES[0];
+
+  const q = query.trim().toLowerCase();
+  const matches = useCallback(
+    (m: ModelDef) => {
+      if (!q) return true;
+      return (
+        m.label.toLowerCase().includes(q) ||
+        m.modelId.toLowerCase().includes(q) ||
+        m.provider.toLowerCase().includes(q) ||
+        (m.description || "").toLowerCase().includes(q) ||
+        (m.badge || "").toLowerCase().includes(q)
+      );
+    },
+    [q],
+  );
+
+  // Models for currently selected category
+  const categoryModels = useMemo(() => {
+    return visible.filter((m) => m.provider === activeCategory && matches(m));
+  }, [visible, activeCategory, matches]);
+
+  // Model counts per category for the tabs
+  const categoryCounts = useMemo(() => {
+    const counts: Record<Provider, number> = {
+      ollama: 0,
+      gemini: 0,
+      groq: 0,
+      openrouter: 0,
+      nvidia: 0,
+    };
+    for (const m of visible) {
+      if (counts[m.provider] !== undefined) {
+        counts[m.provider]++;
+      }
+    }
+    return counts;
+  }, [visible]);
+
+  // If user searched for something, find matches in other categories to provide quick jump chips
+  const otherCategoryMatches = useMemo(() => {
+    if (!q) return [];
+    return CATEGORIES.filter((c) => c.id !== activeCategory)
+      .map((c) => ({
+        category: c,
+        count: visible.filter((m) => m.provider === c.id && matches(m)).length,
+      }))
+      .filter((x) => x.count > 0);
+  }, [q, activeCategory, visible, matches]);
 
   const needsKey = (id: string) => {
     const m = all.find((model) => model.id === id) ?? getModel(id);
@@ -82,12 +159,11 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     return help.needsUserKey && !apiKeys[m.provider];
   };
 
-  const onlineCount = 0;
-  const lastChecked = health?.checkedAt
-    ? new Date(health.checkedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : null;
-
-  const currentStatus = statusFor(health, current.id, false);
+  const handlePick = (id: string) => {
+    onChange(id);
+    setDropdownOpen(false);
+    setDrawerOpen(false);
+  };
 
   const Trigger = (
     <Button
@@ -101,326 +177,294 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
     </Button>
   );
 
-  const handlePick = (id: string) => {
-    onChange(id);
-    setDrawerOpen(false);
-  };
+  const renderContent = () => (
+    <>
+      {/* 1. TOP CATEGORY TABS (Ollama, Gemini, Groq, OpenRouter, NVIDIA) */}
+      <div
+        className="grid grid-cols-5 p-1.5 gap-1 bg-muted/40 border-b border-border/70 select-none"
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        {CATEGORIES.map((cat) => {
+          const isSelected = activeCategory === cat.id;
+          const count = categoryCounts[cat.id] || 0;
+          const hasKey = !!apiKeys[cat.id];
 
-  const sections = [
-    {
-      label: "Lovable AI · no setup",
-      models: grouped.lovable,
-      isLovable: true,
-      extra: (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            refresh();
-          }}
-          className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] normal-case hover:bg-accent"
-          title={lastChecked ? `Last checked ${lastChecked}` : "Check model status"}
-        >
-          <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-          {refreshing ? "checking" : "recheck"}
-        </button>
-      ),
-      meta: (
-        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] normal-case text-foreground/70">
-          {onlineCount}/{grouped.lovable.length} online
-        </span>
-      ),
-    },
-    { label: "Google Gemini · your key", models: grouped.gemini, isLovable: false },
-    { label: "OpenRouter · your key", models: grouped.openrouter, isLovable: false },
-    { label: "Groq · your key", models: grouped.groq, isLovable: false },
-    { label: "NVIDIA NIM · your key", models: grouped.nvidia, isLovable: false },
-    { label: "Ollama · optional key", models: grouped.ollama, isLovable: false },
-  ];
+          return (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setActiveCategory(cat.id);
+              }}
+              className={cn(
+                "relative flex flex-col items-center justify-center py-2 px-1 rounded-xl transition-all select-none text-center cursor-pointer",
+                isSelected
+                  ? "bg-background text-foreground shadow-sm ring-1 ring-border/80 font-semibold"
+                  : "hover:bg-background/60 text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <div className="flex items-center gap-1">
+                <span className="text-base">{cat.icon}</span>
+                {hasKey && (
+                  <span
+                    className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_5px_rgba(16,185,129,0.8)]"
+                    title="API key configured"
+                  />
+                )}
+              </div>
+              <span className="text-[11px] font-medium mt-0.5 truncate max-w-full">
+                {cat.label}
+              </span>
+              <span
+                className={cn(
+                  "text-[9px] px-1.5 py-0.2 rounded-full mt-0.5 tabular-nums",
+                  isSelected
+                    ? "bg-primary/10 text-primary font-bold"
+                    : "text-muted-foreground/70 bg-muted/60",
+                )}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 2. SEARCH BAR */}
+      <div className="p-2.5 pb-2 border-b border-border/50" onKeyDown={(e) => e.stopPropagation()}>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={`Search ${activeCategoryConfig.label} models (e.g. llama, deepseek, 70b)…`}
+            className="h-8 pl-8 pr-7 text-xs bg-muted/40 border-border/70 rounded-lg focus-visible:ring-1"
+          />
+          {query && (
+            <button
+              onClick={() => setQuery("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
+              title="Clear search"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 3. CATEGORY HEADER BANNER */}
+      <div className="px-3 pt-2 pb-1.5 flex items-center justify-between border-b border-border/40 bg-muted/20">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-lg shrink-0">{activeCategoryConfig.icon}</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-foreground">
+                {activeCategoryConfig.label} Models
+              </span>
+              <span
+                className={cn(
+                  "rounded px-1.5 py-0.2 text-[9px] font-medium border uppercase tracking-wider",
+                  activeCategoryConfig.badgeStyle,
+                )}
+              >
+                {activeCategoryConfig.tag}
+              </span>
+            </div>
+            <p className="text-[10px] text-muted-foreground truncate">
+              {activeCategoryConfig.description}
+            </p>
+          </div>
+        </div>
+
+        <div className="shrink-0 text-right">
+          {apiKeys[activeCategory] ? (
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Connected
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
+              {activeCategory === "ollama" ? "Local / BYOK" : "BYOK"}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Cross-Category Search Jump Banner (if query found matches in other categories) */}
+      {otherCategoryMatches.length > 0 && (
+        <div className="px-3 py-1.5 bg-primary/5 border-b border-primary/20 flex items-center gap-2 text-xs flex-wrap">
+          <span className="text-[11px] text-muted-foreground">Also found in:</span>
+          {otherCategoryMatches.map(({ category, count }) => (
+            <button
+              key={category.id}
+              onClick={() => setActiveCategory(category.id)}
+              className="inline-flex items-center gap-1 rounded bg-background px-2 py-0.5 text-[10px] font-medium border border-border/70 hover:border-primary text-foreground hover:text-primary transition-colors"
+            >
+              <span>{category.icon}</span>
+              <span>{category.label}</span>
+              <span className="text-muted-foreground font-bold">({count})</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 4. CATEGORY MODELS LIST */}
+      <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1 overscroll-contain">
+        {categoryModels.length === 0 ? (
+          <div className="py-12 text-center text-xs text-muted-foreground space-y-2">
+            <SlidersHorizontal className="h-6 w-6 mx-auto opacity-40" />
+            <p>
+              No {activeCategoryConfig.label} models found matching &quot;{query}&quot;.
+            </p>
+            {query && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => setQuery("")}
+              >
+                Clear filter
+              </Button>
+            )}
+          </div>
+        ) : (
+          categoryModels.map((m) => (
+            <ModelCard
+              key={m.id}
+              model={m}
+              active={m.id === value}
+              locked={needsKey(m.id)}
+              onSelect={() => handlePick(m.id)}
+              onHide={() => toggleHidden(m.id)}
+            />
+          ))
+        )}
+
+        {/* Hidden Models toggle */}
+        {hiddenModels.length > 0 && (
+          <div className="pt-2 border-t border-border/40">
+            <button
+              type="button"
+              onClick={() => hiddenModels.forEach((id) => toggleHidden(id))}
+              className="w-full rounded-lg px-3 py-1.5 text-center text-xs text-muted-foreground hover:bg-accent"
+            >
+              Show {hiddenModels.length} hidden model{hiddenModels.length === 1 ? "" : "s"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 5. BOTTOM STATUS FOOTER */}
+      <div className="px-3 py-2 border-t border-border/60 bg-muted/30 flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex items-center gap-1.5 truncate">
+          <span className="text-[11px] text-muted-foreground">Current:</span>
+          <span className="font-semibold text-foreground truncate max-w-[220px]">
+            {current.label}
+          </span>
+          <span className="text-[10px] text-muted-foreground">({current.provider})</span>
+        </div>
+        <div className="text-[11px] shrink-0 font-medium text-foreground">
+          {categoryModels.length} of {categoryCounts[activeCategory]} models
+        </div>
+      </div>
+    </>
+  );
 
   if (isMobile) {
     return (
       <Drawer open={drawerOpen} onOpenChange={setDrawerOpen}>
         <DrawerTrigger asChild>{Trigger}</DrawerTrigger>
-        <DrawerContent className="max-h-[85vh]">
-          <div className="px-3 pt-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search models…"
-                className="h-9 pl-7 pr-7"
-              />
-              {query && (
-                <button
-                  onClick={() => setQuery("")}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="overflow-y-auto px-2 pb-6 pt-2">
-            {filtered.length === 0 && (
-              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
-                No matching models.
-              </p>
-            )}
-            {sections.map((s, i) =>
-              s.models.length === 0 ? null : (
-                <div key={s.label} className={i === 0 ? "" : "mt-2 border-t border-border pt-2"}>
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs uppercase tracking-wide text-muted-foreground">
-                    <span className="flex items-center gap-1.5">
-                      {s.label}
-                      {s.meta}
-                    </span>
-                    {s.extra}
-                  </div>
-                  {s.models.map((m) => {
-                    const status = statusFor(health, m.id, s.isLovable);
-                    return (
-                      <button
-                        key={m.id}
-                        disabled={status === "offline"}
-                        onClick={() => handlePick(m.id)}
-                        className={`flex w-full items-start gap-2 rounded-lg px-3 py-3 text-left hover:bg-accent ${status === "offline" ? "opacity-50" : ""}`}
-                      >
-                        <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-                          {m.id === value ? (
-                            <Check className="h-4 w-4 text-primary" />
-                          ) : (
-                            status !== "unknown" && <StatusDot status={status} />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 text-sm font-medium">
-                            {m.label}
-                            {status === "offline" && (
-                              <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-normal text-red-600 dark:text-red-400">
-                                offline
-                              </span>
-                            )}
-                            {!s.isLovable && needsKey(m.id) && (
-                              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                                <KeyRound className="h-2.5 w-2.5" />
-                                key
-                              </span>
-                            )}
-                          </div>
-                          {m.description && (
-                            <div className="line-clamp-2 break-words text-xs text-muted-foreground">
-                              {m.description}
-                            </div>
-                          )}
-                        </div>
-                        {!s.isLovable && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              toggleHidden(m.id);
-                            }}
-                            className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted"
-                            title="Hide from selector"
-                          >
-                            <EyeOff className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              ),
-            )}
-            {hiddenModels.length > 0 && (
-              <button
-                onClick={() => hiddenModels.forEach((id) => toggleHidden(id))}
-                className="mt-2 w-full rounded-lg px-3 py-2 text-center text-xs text-muted-foreground hover:bg-accent"
-              >
-                Show {hiddenModels.length} hidden model{hiddenModels.length === 1 ? "" : "s"}
-              </button>
-            )}
-          </div>
+        <DrawerContent className="max-h-[85vh] h-[540px] flex flex-col p-0 overflow-hidden">
+          {renderContent()}
         </DrawerContent>
       </Drawer>
     );
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
       <DropdownMenuTrigger asChild>{Trigger}</DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
         sideOffset={6}
         collisionPadding={12}
-        className="w-[min(22rem,calc(100vw-1.5rem))] max-h-[min(70vh,32rem)] overflow-y-auto overscroll-contain"
+        className="w-[min(34rem,calc(100vw-1.5rem))] h-[520px] max-h-[85vh] overflow-hidden flex flex-col p-0 shadow-2xl border border-border/80 bg-popover/95 backdrop-blur-md rounded-2xl"
       >
-        <div className="px-2 pb-1 pt-1" onKeyDown={(e) => e.stopPropagation()}>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search models…"
-              className="h-8 pl-7 pr-7 text-sm"
-            />
-            {query && (
-              <button
-                onClick={() => setQuery("")}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        </div>
-        {filtered.length === 0 && (
-          <p className="px-3 py-4 text-center text-xs text-muted-foreground">No matching models.</p>
-        )}
-        {grouped.lovable.length > 0 && (
-          <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              Lovable AI · no setup
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] normal-case text-foreground/70">
-                {onlineCount}/{grouped.lovable.length} online
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                refresh();
-              }}
-              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[10px] normal-case hover:bg-accent"
-              title={lastChecked ? `Last checked ${lastChecked}` : "Check model status"}
-            >
-              <RefreshCw className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`} />
-              {refreshing ? "checking" : "recheck"}
-            </button>
-          </DropdownMenuLabel>
-        )}
-        {grouped.lovable.map((m) => {
-          const status = statusFor(health, m.id, true);
-          return (
-            <ModelRow
-              key={m.id}
-              model={m}
-              active={m.id === value}
-              locked={false}
-              status={status}
-              disabled={status === "offline"}
-              onSelect={() => status !== "offline" && onChange(m.id)}
-            />
-          );
-        })}
-        {(["gemini", "openrouter", "groq", "nvidia", "ollama"] as const).map((prov) => {
-          const list = grouped[prov];
-          if (list.length === 0) return null;
-          const labelMap = {
-            gemini: "Google Gemini · your key",
-            openrouter: "OpenRouter · your key",
-            groq: "Groq · your key",
-            nvidia: "NVIDIA NIM · your key",
-            ollama: "Ollama · optional key",
-          };
-          return (
-            <div key={prov}>
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-xs uppercase tracking-wide text-muted-foreground">
-                {labelMap[prov]}
-              </DropdownMenuLabel>
-              {list.map((m) => (
-                <ModelRow
-                  key={m.id}
-                  model={m}
-                  active={m.id === value}
-                  locked={needsKey(m.id)}
-                  status="unknown"
-                  onSelect={() => onChange(m.id)}
-                  onHide={() => toggleHidden(m.id)}
-                />
-              ))}
-            </div>
-          );
-        })}
-        {hiddenModels.length > 0 && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={(e) => {
-                e.preventDefault();
-                hiddenModels.forEach((id) => toggleHidden(id));
-              }}
-              className="text-xs text-muted-foreground"
-            >
-              Show {hiddenModels.length} hidden model{hiddenModels.length === 1 ? "" : "s"}
-            </DropdownMenuItem>
-          </>
-        )}
+        {renderContent()}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-function ModelRow({
+function ModelCard({
   model,
   active,
   locked,
-  status,
-  disabled,
   onSelect,
   onHide,
 }: {
   model: ModelDef;
   active: boolean;
   locked: boolean;
-  status: Status;
-  disabled?: boolean;
   onSelect: () => void;
   onHide?: () => void;
 }) {
   return (
-    <DropdownMenuItem
+    <div
       onClick={onSelect}
-      disabled={disabled}
-      className={`group flex items-start gap-2 py-2 ${disabled ? "opacity-60" : ""}`}
+      className={cn(
+        "group relative flex items-start gap-3 rounded-xl px-3 py-2.5 cursor-pointer transition-all border select-none",
+        active
+          ? "bg-primary/10 border-primary/40 shadow-xs ring-1 ring-primary/20"
+          : "hover:bg-accent/80 border-transparent hover:border-border/60 bg-card/40",
+      )}
     >
+      {/* Radio / Checkmark Icon */}
       <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
         {active ? (
-          <Check className="h-3.5 w-3.5 text-primary" />
+          <div className="flex h-4 w-4 items-center justify-center rounded-full bg-primary text-primary-foreground font-bold shadow-xs">
+            <Check className="h-2.5 w-2.5 stroke-[3]" />
+          </div>
         ) : (
-          status !== "unknown" && <StatusDot status={status} />
+          <div className="h-3.5 w-3.5 rounded-full border border-border/80 group-hover:border-primary/50 transition-colors" />
         )}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="flex items-center gap-1.5 text-sm font-medium">
-          {model.label}
-          {status === "offline" && (
-            <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-[10px] font-normal text-red-600 dark:text-red-400">
-              offline
+
+      {/* Model Info */}
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-xs font-semibold text-foreground tracking-tight">
+            {model.label}
+          </span>
+          {model.badge && (
+            <span className="rounded bg-primary/10 text-primary border border-primary/20 px-1.5 py-0.2 text-[9px] font-semibold">
+              {model.badge}
             </span>
           )}
           {locked && (
             <span
-              className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground"
+              className="inline-flex items-center gap-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.2 text-[9px] font-medium"
               title="Add your API key in Settings"
             >
-              <KeyRound className="h-2.5 w-2.5" />
-              key
+              <KeyRound className="h-2.5 w-2.5" /> Key required
             </span>
           )}
-        </span>
+        </div>
+
         {model.description && (
-          <span className="line-clamp-2 break-words text-xs text-muted-foreground">
+          <p className="line-clamp-2 text-[11px] text-muted-foreground leading-relaxed">
             {model.description}
-          </span>
+          </p>
         )}
+
+        <div className="pt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground/60 font-mono">
+          <span>{model.modelId}</span>
+        </div>
       </div>
+
+      {/* Hide button on hover */}
       {onHide && (
         <button
           type="button"
@@ -429,12 +473,12 @@ function ModelRow({
             e.stopPropagation();
             onHide();
           }}
-          className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground group-hover:flex"
-          title="Hide from selector (e.g. quota exhausted)"
+          className="mt-0.5 hidden h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground group-hover:flex"
+          title="Hide model from selector"
         >
           <EyeOff className="h-3 w-3" />
         </button>
       )}
-    </DropdownMenuItem>
+    </div>
   );
 }

@@ -17,6 +17,7 @@ import {
   Settings,
   Sparkles,
   MessageSquare,
+  Ghost,
 } from "lucide-react";
 import { useChatStore } from "@/lib/chatStore";
 import { useAllModels } from "@/lib/dynamicModels";
@@ -28,7 +29,14 @@ interface Props {
 export function CommandPalette({ onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { conversations, activeId, setActive, createConversation, setModel } = useChatStore();
+  const {
+    conversations,
+    activeId,
+    setActive,
+    createConversation,
+    createTemporaryConversation,
+    setModel,
+  } = useChatStore();
   const models = useAllModels();
 
   useEffect(() => {
@@ -72,6 +80,17 @@ export function CommandPalette({ onOpenSettings }: Props) {
           >
             <MessageSquarePlus className="mr-2 h-4 w-4" />
             New chat
+          </CommandItem>
+          <CommandItem
+            onSelect={() =>
+              run(() => {
+                createTemporaryConversation();
+                void navigate({ to: "/" });
+              })
+            }
+          >
+            <Ghost className="mr-2 h-4 w-4 text-amber-500" />
+            Start temporary chat (Ghost mode)
           </CommandItem>
           <CommandItem onSelect={() => run(() => navigate({ to: "/compare" }))}>
             <Columns2 className="mr-2 h-4 w-4" />

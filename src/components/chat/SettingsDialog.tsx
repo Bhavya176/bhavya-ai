@@ -1,6 +1,3 @@
-// Global settings dialog: Plan & BYOK tier comparison, API keys, and global defaults.
-// Keys are stored client-side in IndexedDB and forwarded per-request via secure headers.
-
 import { useState } from "react";
 import {
   Eye,
@@ -12,6 +9,11 @@ import {
   ShieldCheck,
   KeyRound,
   Lock,
+  Cloud,
+  HardDrive,
+  Database,
+  RefreshCw,
+  Ghost,
 } from "lucide-react";
 import {
   Dialog,
@@ -30,11 +32,14 @@ import { toast } from "sonner";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
 import { ThemePicker } from "./ThemePicker";
+import { useAuth } from "@/lib/auth";
+import { useChatStore } from "@/lib/chatStore";
+import { syncAllToCloud } from "@/lib/cloudSync";
 
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  defaultTab?: "keys" | "defaults" | "appearance";
+  defaultTab?: "keys" | "defaults" | "appearance" | "storage";
 }
 
 const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "ollama"];
@@ -74,15 +79,18 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
 
         <Tabs
           value={activeTab}
-          onValueChange={(v) => setActiveTab(v as "keys" | "defaults" | "appearance")}
+          onValueChange={(v) => setActiveTab(v as "keys" | "defaults" | "appearance" | "storage")}
           className="mt-2"
         >
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="keys" className="text-xs">
-              API Keys (BYOK)
+              API Keys
             </TabsTrigger>
             <TabsTrigger value="defaults" className="text-xs">
               Defaults
+            </TabsTrigger>
+            <TabsTrigger value="storage" className="text-xs">
+              Storage
             </TabsTrigger>
             <TabsTrigger value="appearance" className="text-xs">
               Appearance
@@ -197,6 +205,11 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
           {/* TAB 2: Chat Defaults */}
           <TabsContent value="defaults" className="mt-4 space-y-5">
             <DefaultsPanel />
+          </TabsContent>
+
+          {/* TAB 3: Storage & Sync (Cloud vs Local) */}
+          <TabsContent value="storage" className="mt-4 space-y-4">
+            <StoragePanel />
           </TabsContent>
 
           {/* TAB 4: Appearance */}
@@ -355,5 +368,232 @@ function DefaultsPanel() {
         <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
       </div>
     </>
+  );
+}
+
+function StoragePanel() {
+  const { chatStorageLocation, setChatStorageLocation } = useSettingsStore();
+  const { user } = useAuth();
+  const conversations = useChatStore((s) => s.conversations);
+  const [syncing, setSyncing] = useState(false);
+
+  const totalMessages = conversations.reduce((acc, c) => acc + (c.messages?.length || 0), 0);
+
+  const handleSyncNow = async () => {
+    if (!user) {
+      toast.error("Please sign in first to sync chats with cloud");
+      return;
+    }
+    setSyncing(true);
+    const ok = await syncAllToCloud(user.id);
+    setSyncing(false);
+    if (ok) {
+      toast.success("All local chats successfully synced to Supabase cloud!");
+    } else {
+      toast.error("Failed to sync some chats to cloud. Check console for details.");
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <h4 className="text-sm font-semibold flex items-center gap-2">
+          <Database className="h-4 w-4 text-primary" />
+          Chat History Storage Location
+        </h4>
+        <p className="text-xs text-muted-foreground">
+          Choose whether your chat conversations and messages should be backed up to the cloud or
+          stored exclusively on this device.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3">
+        {/* Option 1: Cloud Storage (Supabase) */}
+        <div
+          onClick={() => {
+            setChatStorageLocation("cloud");
+            toast.success("Chat storage set to Cloud Sync (Supabase)");
+          }}
+          className={`cursor-pointer rounded-xl border p-4 transition-all ${
+            chatStorageLocation === "cloud"
+              ? "border-primary bg-primary/5 shadow-sm ring-1 ring-primary/30"
+              : "border-border hover:border-primary/40 bg-card"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  chatStorageLocation === "cloud"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                <Cloud className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-semibold text-foreground">
+                    Cloud Sync (Supabase)
+                  </span>
+                  {chatStorageLocation === "cloud" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                      <Check className="h-3 w-3" /> Active
+                    </span>
+                  )}
+                  {user ? (
+                    <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                      Signed In ({user.email})
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-medium text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
+                      Guest (Local fallback until signed in)
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Automatically syncs chats, messages, and titles with your secure Supabase account.
+                  Access your chat history on any computer, mobile device, or browser seamlessly.
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 pt-1">
+              <div
+                className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                  chatStorageLocation === "cloud"
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-muted-foreground/40"
+                }`}
+              >
+                {chatStorageLocation === "cloud" && (
+                  <div className="h-1.5 w-1.5 rounded-full bg-white" />
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Sync Now button when Cloud is selected */}
+          {chatStorageLocation === "cloud" && user && (
+            <div className="mt-3 pt-3 border-t border-border/50 flex items-center justify-between gap-3">
+              <p className="text-[11px] text-muted-foreground">
+                Want to force-upload all local offline chats to cloud right now?
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 text-xs gap-1.5 shrink-0"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSyncNow();
+                }}
+                disabled={syncing}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Syncing..." : "Sync All to Cloud"}
+              </Button>
+            </div>
+          )}
+        </div>
+
+        {/* Option 2: Local Storage Only (IndexedDB) */}
+        <div
+          onClick={() => {
+            setChatStorageLocation("local");
+            toast.success("Chat storage set to Local Only (IndexedDB)");
+          }}
+          className={`cursor-pointer rounded-xl border p-4 transition-all ${
+            chatStorageLocation === "local"
+              ? "border-emerald-500 bg-emerald-500/5 shadow-sm ring-1 ring-emerald-500/30"
+              : "border-border hover:border-emerald-500/40 bg-card"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                  chatStorageLocation === "local"
+                    ? "bg-emerald-500 text-white"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm font-semibold text-foreground">
+                    Local Device Storage Only (IndexedDB)
+                  </span>
+                  {chatStorageLocation === "local" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      <Check className="h-3 w-3" /> Active
+                    </span>
+                  )}
+                  <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                    100% Offline & Private
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Chats and uploaded attachments are saved strictly inside your browser&apos;s
+                  IndexedDB offline storage. Zero conversation data or messages are sent to Supabase
+                  or any remote database.
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 pt-1">
+              <div
+                className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                  chatStorageLocation === "local"
+                    ? "border-emerald-500 bg-emerald-500 text-white"
+                    : "border-muted-foreground/40"
+                }`}
+              >
+                {chatStorageLocation === "local" && (
+                  <div className="h-1.5 w-1.5 rounded-full bg-white" />
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Temporary Chat Info Card */}
+      <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5 space-y-1.5">
+        <div className="flex items-center gap-2">
+          <Ghost className="h-4 w-4 text-amber-500" />
+          <h5 className="text-xs font-semibold text-foreground">
+            Looking for one-off private chats? Try Temporary Chat
+          </h5>
+        </div>
+        <p className="text-[11px] text-muted-foreground leading-relaxed">
+          Click the ghost icon in the sidebar or top bar to launch a <strong>Temporary Chat</strong>
+          . Temporary conversations are never saved to IndexedDB or Supabase, leaving zero trace
+          once closed. Token usage is still accurately logged for your usage metrics and quota.
+        </p>
+      </div>
+
+      {/* Storage Diagnostics Info Box */}
+      <div className="rounded-lg border border-border/70 bg-muted/40 p-3 space-y-2">
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Storage Engine</span>
+          <span className="font-mono font-medium text-foreground">
+            IndexedDB (bhavya_ai_storage)
+          </span>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Saved Conversations</span>
+          <span className="font-semibold text-foreground">{conversations.length}</span>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Total Messages Stored</span>
+          <span className="font-semibold text-foreground">{totalMessages}</span>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span className="text-muted-foreground">Storage Quota</span>
+          <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+            Local browser cache (&gt;500 MB)
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }

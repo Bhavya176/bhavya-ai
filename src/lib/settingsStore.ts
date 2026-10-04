@@ -7,12 +7,15 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { Provider } from "./models";
 
+export type StorageLocation = "cloud" | "local";
+
 export interface AppSettings {
   apiKeys: Partial<Record<Provider, string>>;
   defaultSystemPrompt: string;
   defaultTemperature: number;
   defaultMaxTokens: number; // 0 = unlimited
   hiddenModels: string[]; // model ids the user has hidden (quota exhausted, etc.)
+  chatStorageLocation: StorageLocation;
 }
 
 interface SettingsState extends AppSettings {
@@ -22,6 +25,7 @@ interface SettingsState extends AppSettings {
   setDefaultTemperature: (v: number) => void;
   setDefaultMaxTokens: (v: number) => void;
   toggleHiddenModel: (id: string) => void;
+  setChatStorageLocation: (location: StorageLocation) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -32,6 +36,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultTemperature: 0.7,
       defaultMaxTokens: 0,
       hiddenModels: [],
+      chatStorageLocation: "cloud",
 
       setApiKey: (provider, key) =>
         set((s) => ({ apiKeys: { ...s.apiKeys, [provider]: key.trim() } })),
@@ -50,6 +55,7 @@ export const useSettingsStore = create<SettingsState>()(
             ? s.hiddenModels.filter((m) => m !== id)
             : [...s.hiddenModels, id],
         })),
+      setChatStorageLocation: (chatStorageLocation) => set({ chatStorageLocation }),
     }),
     {
       name: "bhavya-ai-settings-v1",

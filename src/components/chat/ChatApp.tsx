@@ -9,6 +9,7 @@ import {
   FileDown,
   Keyboard,
   AudioLines,
+  Ghost,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -58,6 +59,8 @@ export function ChatApp() {
     conversations,
     activeId,
     createConversation,
+    createTemporaryConversation,
+    deleteConversation,
     setActive,
     addMessage,
     updateMessage,
@@ -350,7 +353,7 @@ export function ChatApp() {
       void logUsage({
         modelId: m.id,
         provider: m.provider,
-        conversationId,
+        conversationId: conv?.isTemporary ? undefined : conversationId,
         history,
         output: finalMsg?.content ?? "",
       });
@@ -706,6 +709,36 @@ export function ChatApp() {
               />
             )}
             {active && <ModelSelector value={modelId} onChange={(id) => setModel(active.id, id)} />}
+            {active?.isTemporary ? (
+              <div className="flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 animate-in fade-in shrink-0">
+                <Ghost className="h-3.5 w-3.5 animate-pulse text-amber-500" />
+                <span className="hidden sm:inline">Temporary</span>
+                <button
+                  onClick={() => {
+                    deleteConversation(active.id);
+                    toast.info("Temporary chat closed");
+                  }}
+                  title="Close temporary chat (History won't be saved)"
+                  className="ml-0.5 rounded-full p-0.5 hover:bg-amber-500/20 hover:text-amber-700 dark:hover:text-amber-300"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground shrink-0"
+                onClick={() => {
+                  createTemporaryConversation(modelId);
+                  toast.success("Temporary chat started (Zero history/storage saved)");
+                }}
+                title="Start a Temporary Chat (Not saved locally or to cloud, token usage is logged)"
+              >
+                <Ghost className="h-3.5 w-3.5 text-amber-500" />
+                <span className="hidden sm:inline">Temporary</span>
+              </Button>
+            )}
           </div>
 
           <Button
@@ -792,6 +825,38 @@ export function ChatApp() {
                   onScroll={handleScroll}
                   className="absolute inset-0 overflow-y-auto"
                 >
+                  {active?.isTemporary && (
+                    <div className="mx-auto pt-3 px-4 max-w-2xl">
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300 shadow-xs">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-600 dark:text-amber-400">
+                            <Ghost className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <p className="font-semibold text-foreground">
+                              Temporary Chat is Active
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              This chat won&apos;t appear in history and is never saved locally or
+                              in the cloud. Token usage is logged.
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs border-amber-500/40 hover:bg-amber-500/20 text-foreground shrink-0"
+                          onClick={() => {
+                            deleteConversation(active.id);
+                            toast.info("Temporary chat closed");
+                          }}
+                        >
+                          End Chat
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
                   {isEmpty ? (
                     <ChatHero modelLabel={model.label} onSelectPrompt={handleSelectPrompt} />
                   ) : (

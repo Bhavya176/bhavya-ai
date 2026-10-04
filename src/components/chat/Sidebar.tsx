@@ -28,6 +28,7 @@ import {
   FolderEdit,
   Sparkles,
   KeyRound,
+  Ghost,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,6 +100,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     activeId,
     setActive,
     createConversation,
+    createTemporaryConversation,
     deleteConversation,
     renameConversation,
     togglePin,
@@ -112,7 +114,9 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"keys" | "defaults" | "appearance">("keys");
+  const [settingsTab, setSettingsTab] = useState<"keys" | "defaults" | "appearance" | "storage">(
+    "keys",
+  );
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
@@ -167,12 +171,14 @@ export function Sidebar({ onClose }: SidebarProps) {
       })
     : conversations;
 
+  const temporaryChat = conversations.find((c) => c.isTemporary);
+
   const pinned = filtered
-    .filter((c) => c.pinnedAt)
+    .filter((c) => !c.isTemporary && c.pinnedAt)
     .sort((a, b) => (b.pinnedAt || 0) - (a.pinnedAt || 0));
 
   const unpinnedNonFoldered = filtered
-    .filter((c) => !c.pinnedAt && !c.folderId)
+    .filter((c) => !c.isTemporary && !c.pinnedAt && !c.folderId)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 
   // Group unpinned & non-foldered conversations by date
@@ -216,11 +222,11 @@ export function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
-      {/* New Chat Button */}
-      <div className="px-3 pt-1">
+      {/* New Chat & Temporary Chat Buttons */}
+      <div className="px-3 pt-1 flex items-center gap-1.5">
         <Button
           data-tour="new-chat"
-          className="h-9 w-full justify-between bg-sidebar-primary text-sidebar-primary-foreground shadow-xs hover:bg-sidebar-primary/90 rounded-xl px-3 font-medium text-xs"
+          className="h-9 flex-1 justify-between bg-sidebar-primary text-sidebar-primary-foreground shadow-xs hover:bg-sidebar-primary/90 rounded-xl px-3 font-medium text-xs"
           onClick={() => createConversation()}
         >
           <span className="flex items-center gap-2">
@@ -230,6 +236,24 @@ export function Sidebar({ onClose }: SidebarProps) {
           <kbd className="text-[10px] font-mono opacity-60 bg-background/20 px-1.5 py-0.5 rounded">
             ⌘O
           </kbd>
+        </Button>
+
+        <Button
+          variant="outline"
+          size="icon"
+          className={cn(
+            "h-9 w-9 shrink-0 rounded-xl border-sidebar-border hover:bg-sidebar-accent",
+            temporaryChat &&
+              activeId === temporaryChat.id &&
+              "border-amber-500/50 bg-amber-500/10 text-amber-500",
+          )}
+          onClick={() => {
+            createTemporaryConversation();
+            toast.success("Temporary chat started (Zero history/storage saved)");
+          }}
+          title="Start Temporary Chat (No local or cloud history saved, tokens logged)"
+        >
+          <Ghost className="h-4 w-4 text-amber-500" />
         </Button>
       </div>
 
@@ -343,6 +367,39 @@ export function Sidebar({ onClose }: SidebarProps) {
 
       {/* Main Scrollable Conversation & Folder Area */}
       <div className="mt-2 flex-1 overflow-y-auto px-2 space-y-4 pb-2">
+        {/* Active Temporary Session Highlight */}
+        {temporaryChat && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+            <div className="flex items-center justify-between gap-1 pb-1">
+              <span className="flex items-center gap-1.5 font-semibold text-amber-600 dark:text-amber-400 text-[11px] uppercase tracking-wider">
+                <Ghost className="h-3.5 w-3.5 animate-pulse text-amber-500" />
+                <span>Temporary Session</span>
+              </span>
+              <button
+                onClick={() => {
+                  deleteConversation(temporaryChat.id);
+                  toast.info("Temporary chat closed");
+                }}
+                className="text-muted-foreground hover:text-amber-600 dark:hover:text-amber-400 p-0.5 rounded transition-colors"
+                title="Discard temporary chat"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div
+              onClick={() => setActive(temporaryChat.id)}
+              className={cn(
+                "cursor-pointer rounded-lg px-2.5 py-1.5 transition-colors truncate font-medium text-xs",
+                activeId === temporaryChat.id
+                  ? "bg-amber-500/25 text-foreground font-semibold"
+                  : "hover:bg-amber-500/15 text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {temporaryChat.title || "Temporary Chat"}
+            </div>
+          </div>
+        )}
+
         {/* Folders / Projects Section */}
         <div>
           <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
@@ -378,7 +435,7 @@ export function Sidebar({ onClose }: SidebarProps) {
           ) : (
             <div className="space-y-1">
               {folders.map((folder) => {
-                const fConvs = filtered.filter((c) => c.folderId === folder.id);
+                const fConvs = filtered.filter((c) => !c.isTemporary && c.folderId === folder.id);
                 const isExpanded = expandedFolders[folder.id] ?? false;
                 const hasActiveChat = fConvs.some((c) => c.id === activeId);
 

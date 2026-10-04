@@ -99,6 +99,8 @@ export interface Conversation {
   agentId?: string | null;
   createdAt: number;
   updatedAt: number;
+  /** When true, this is a temporary/incognito chat: neither stored in IndexedDB nor Supabase. */
+  isTemporary?: boolean;
 }
 
 export interface SavedPrompt {

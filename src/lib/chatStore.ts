@@ -9,7 +9,8 @@ interface ChatState {
   activeId: string | null;
   folders: Folder[];
   // actions
-  createConversation: (modelId?: string) => string;
+  createConversation: (modelId?: string, isTemporary?: boolean) => string;
+  createTemporaryConversation: (modelId?: string) => string;
   deleteConversation: (id: string) => void;
   renameConversation: (id: string, title: string) => void;
   togglePin: (id: string) => void;
@@ -54,22 +55,33 @@ export const useChatStore = create<ChatState>()(
       activeId: null,
       folders: [],
 
-      createConversation: (modelId) => {
+      createConversation: (modelId, isTemporary = false) => {
         const id = uid();
         const now = Date.now();
         const conv: Conversation = {
           id,
-          title: "New chat",
+          title: isTemporary ? "Temporary Chat" : "New chat",
           messages: [],
           modelId: modelId ?? DEFAULT_MODEL_ID,
           createdAt: now,
           updatedAt: now,
+          isTemporary: isTemporary || undefined,
         };
-        set((s) => ({
-          conversations: [conv, ...s.conversations],
-          activeId: id,
-        }));
+        set((s) => {
+          // If there was an empty temporary chat that was active, clean it up
+          const prev = s.conversations.filter(
+            (c) => !(c.isTemporary && c.messages.length === 0 && c.id !== id),
+          );
+          return {
+            conversations: [conv, ...prev],
+            activeId: id,
+          };
+        });
         return id;
+      },
+
+      createTemporaryConversation: (modelId) => {
+        return get().createConversation(modelId, true);
       },
 
       deleteConversation: (id) => {
@@ -98,17 +110,36 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
-      setActive: (id) => set({ activeId: id }),
+      setActive: (id) => {
+        set((s) => {
+          const current = s.conversations.find((c) => c.id === s.activeId);
+          let convs = s.conversations;
+          // If switching away from a temporary chat, discard it
+          if (current?.isTemporary && current.id !== id) {
+            convs = convs.filter((c) => c.id !== current.id);
+          }
+          return {
+            conversations: convs,
+            activeId: id,
+          };
+        });
+      },
 
       addMessage: (conversationId, msg) => {
         set((s) => ({
           conversations: s.conversations.map((c) => {
             if (c.id !== conversationId) return c;
             const messages = [...c.messages, msg];
+            const defaultTitle = c.isTemporary ? "Temporary Chat" : "New chat";
+            const needsTitle = c.title === defaultTitle || !c.title;
             return {
               ...c,
               messages,
-              title: c.title === "New chat" || !c.title ? deriveTitle(messages) : c.title,
+              title: needsTitle
+                ? c.isTemporary
+                  ? `Temporary: ${deriveTitle(messages)}`
+                  : deriveTitle(messages)
+                : c.title,
               updatedAt: Date.now(),
             };
           }),
@@ -303,6 +334,13 @@ export const useChatStore = create<ChatState>()(
     {
       name: "chatgpt-clone-store-v1",
       storage: createJSONStorage(() => indexedDbStorage),
+      partialize: (state) => ({
+        ...state,
+        conversations: state.conversations.filter((c) => !c.isTemporary),
+        activeId: state.conversations.find((c) => c.id === state.activeId)?.isTemporary
+          ? (state.conversations.find((c) => !c.isTemporary)?.id ?? null)
+          : state.activeId,
+      }),
     },
   ),
 );
