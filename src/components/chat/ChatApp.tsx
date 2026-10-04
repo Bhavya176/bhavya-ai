@@ -907,7 +907,13 @@ export function ChatApp() {
                 onModeChange={setMode}
                 auto={auto}
                 onAutoChange={setAuto}
-                onVoiceMode={() => setVoiceOpen(true)}
+                onVoiceMode={() => {
+                  if (!active) {
+                    const id = createConversation(modelId);
+                    setActive(id);
+                  }
+                  setVoiceOpen(true);
+                }}
                 insertedText={draftPrompt}
                 onClearInsertedText={() => setDraftPrompt("")}
               />
@@ -970,6 +976,9 @@ export function ChatApp() {
             conversationId={active?.id ?? "voice-session"}
             history={messages ?? []}
             onExit={() => setVoiceOpen(false)}
+            onModelChange={(newModelId) => {
+              if (active) setModel(active.id, newModelId);
+            }}
           />
         </Suspense>
       )}

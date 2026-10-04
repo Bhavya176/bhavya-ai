@@ -6,20 +6,44 @@ import { create } from "zustand";
 import { supabase } from "@/integrations/supabase/client";
 import { MODELS, type ModelDef } from "./models";
 
+interface ModelRecord {
+  model_id: string;
+  provider: string;
+  label: string;
+  description?: string | null;
+  badge?: string | null;
+  enabled?: boolean;
+}
+
 interface DynamicState {
   openrouter: ModelDef[] | null;
   groq: ModelDef[] | null;
   nvidia: ModelDef[] | null;
   loading: boolean;
+  refreshing: boolean;
   loadedAt: number | null;
   load: () => Promise<void>;
+  refresh: () => Promise<{ ok: boolean; count?: number; error?: string }>;
 }
+
+const toModel = (r: ModelRecord): ModelDef | null => {
+  if (r.provider !== "openrouter" && r.provider !== "groq" && r.provider !== "nvidia") return null;
+  return {
+    id: r.model_id,
+    label: r.label,
+    provider: r.provider,
+    modelId: r.model_id.replace(new RegExp(`^${r.provider}/`), ""),
+    description: r.description ?? undefined,
+    badge: r.badge ?? "Free",
+  };
+};
 
 export const useDynamicModels = create<DynamicState>((set, get) => ({
   openrouter: null,
   groq: null,
   nvidia: null,
   loading: false,
+  refreshing: false,
   loadedAt: null,
   load: async () => {
     if (get().loading) return;
@@ -35,18 +59,6 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
         set({ openrouter: null, groq: null, nvidia: null, loading: false, loadedAt: Date.now() });
         return;
       }
-      const toModel = (r: (typeof data)[number]): ModelDef | null => {
-        if (r.provider !== "openrouter" && r.provider !== "groq" && r.provider !== "nvidia")
-          return null;
-        return {
-          id: r.model_id,
-          label: r.label,
-          provider: r.provider,
-          modelId: r.model_id.replace(new RegExp(`^${r.provider}/`), ""),
-          description: r.description ?? undefined,
-          badge: r.badge ?? "Free",
-        };
-      };
       const mapped = data.map(toModel).filter((m): m is ModelDef => !!m);
       set({
         openrouter: mapped.filter((m) => m.provider === "openrouter"),
@@ -57,6 +69,38 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
       });
     } catch {
       set({ loading: false, loadedAt: Date.now() });
+    }
+  },
+  refresh: async () => {
+    if (get().refreshing) return { ok: false, error: "Already refreshing" };
+    set({ refreshing: true });
+    try {
+      const res = await fetch("/api/public/hooks/refresh-models", { credentials: "omit" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      if (Array.isArray(data.models) && data.models.length > 0) {
+        const rawModels = data.models as ModelRecord[];
+        const mapped: ModelDef[] = rawModels
+          .filter((r) => r.enabled !== false)
+          .map(toModel)
+          .filter((m): m is ModelDef => !!m);
+        set({
+          openrouter: mapped.filter((m) => m.provider === "openrouter"),
+          groq: mapped.filter((m) => m.provider === "groq"),
+          nvidia: mapped.filter((m) => m.provider === "nvidia"),
+          loadedAt: Date.now(),
+        });
+        return { ok: true, count: mapped.length };
+      }
+      await get().load();
+      return { ok: true, count: 0 };
+    } catch (err) {
+      await get().load();
+      return { ok: false, error: err instanceof Error ? err.message : "Failed to refresh models" };
+    } finally {
+      set({ refreshing: false });
     }
   },
 }));

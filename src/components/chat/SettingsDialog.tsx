@@ -31,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { useDynamicModels } from "@/lib/dynamicModels";
 import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
 import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
@@ -322,6 +323,23 @@ function DefaultsPanel() {
     setAutoModelFallback,
   } = useSettingsStore();
 
+  const { openrouter, groq, refreshing, refresh, loadedAt } = useDynamicModels();
+
+  const handleRefreshModels = async () => {
+    const res = await refresh();
+    if (res.ok) {
+      toast.success(
+        res.count
+          ? `Discovered and loaded ${res.count} active free models!`
+          : "Models refreshed successfully!",
+      );
+    } else {
+      toast.error(res.error || "Failed to refresh live models");
+    }
+  };
+
+  const totalLive = (openrouter?.length || 0) + (groq?.length || 0);
+
   return (
     <>
       <div className="space-y-2">
@@ -369,6 +387,51 @@ function DefaultsPanel() {
           onValueChange={(v) => setDefaultMaxTokens(v[0])}
         />
         <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
+      </div>
+
+      {/* Live Free Models Auto-Discovery & Refresh */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-3 mt-2">
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="h-4 w-4 text-primary" />
+              <Label className="text-sm font-semibold text-foreground">
+                Live Free Models Registry
+              </Label>
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary border border-primary/20">
+                Official API Sync
+              </span>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Dynamically discovers 100% free models from OpenRouter & Groq official APIs. Dead or
+              expired models are automatically pruned.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleRefreshModels}
+            disabled={refreshing}
+            className="shrink-0 gap-1.5 text-xs h-8"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            {refreshing ? "Syncing…" : "Refresh Models"}
+          </Button>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-muted-foreground border-t border-border/40 pt-2">
+          <span>
+            {totalLive > 0
+              ? `${totalLive} live free models registered (${openrouter?.length || 0} OpenRouter, ${groq?.length || 0} Groq)`
+              : "Standard curated model list active"}
+          </span>
+          {loadedAt && (
+            <span>
+              Last checked:{" "}
+              {new Date(loadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Automatic Model Health Check & Fallback */}

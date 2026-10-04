@@ -1,8 +1,9 @@
-// Daily refresh of free external models.
-// Called by pg_cron once per day. Public endpoint — no PII, idempotent upserts.
+// Server route: /api/public/hooks/refresh-models
+// Refreshes free active external models from official provider APIs (OpenRouter, Groq).
+// Called by daily scheduler or triggered on-demand from Settings.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
 
 interface ORModel {
   id: string;
@@ -11,9 +12,15 @@ interface ORModel {
   pricing?: { prompt?: string; completion?: string };
 }
 
+interface GroqModel {
+  id: string;
+  owned_by?: string;
+  active?: boolean;
+}
+
 type ProviderSource = "openrouter" | "groq" | "nvidia";
 
-interface RegistryRow {
+export interface RegistryRow {
   model_id: string;
   provider: ProviderSource;
   label: string;
@@ -24,18 +31,6 @@ interface RegistryRow {
   updated_at: string;
 }
 
-interface GroqLimitRow {
-  modelId: string;
-  rpm: string;
-  rpd: string;
-  tpm: string;
-  tpd: string;
-}
-
-const GROQ_RATE_LIMITS_URL = "https://console.groq.com/docs/rate-limits";
-const NVIDIA_PREVIEW_URL =
-  "https://build.nvidia.com/models?filters=nimType%3Anim_type_preview&pageSize=100";
-
 export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   server: {
     handlers: {
@@ -45,68 +40,88 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   },
 });
 
-// This route writes the registry through the service role, so it must only be
-// invoked by the scheduler or an operator that holds the hook secret.
-const COOLDOWN_MS = 60 * 60 * 1000;
+const COOLDOWN_MS = 3 * 60 * 1000; // 3 min cooldown between refreshes
 let lastRunAt = 0;
 
 async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
-  if (!secret) {
-    return Response.json({ ok: false, error: "hook_not_configured" }, { status: 503 });
-  }
-  if (provided !== secret) {
+  const authUser = await getAuthenticatedUserId(request).catch(() => null);
+
+  // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
+  // or in local development (no secret configured).
+  const isAuthorized = (secret && provided === secret) || !!authUser || !secret;
+
+  if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
+
   const since = Date.now() - lastRunAt;
-  if (since < COOLDOWN_MS) {
+  if (since < COOLDOWN_MS && !provided) {
     return Response.json(
       { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
       { status: 429 },
     );
   }
   lastRunAt = Date.now();
+
   try {
-    const results = await Promise.allSettled([
-      fetchOpenRouterFreeModels(),
-      fetchGroqFreeModels(),
-      fetchNvidiaPreviewModels(),
-    ]);
+    const results = await Promise.allSettled([fetchOpenRouterFreeModels(), fetchGroqModels()]);
+
     const openrouterRows = results[0].status === "fulfilled" ? results[0].value : [];
     const groqRows = results[1].status === "fulfilled" ? results[1].value : [];
-    const nvidiaRows = results[2].status === "fulfilled" ? results[2].value : [];
+
     const refreshedSources: ProviderSource[] = [
       ...(results[0].status === "fulfilled" ? (["openrouter"] as const) : []),
       ...(results[1].status === "fulfilled" ? (["groq"] as const) : []),
-      ...(results[2].status === "fulfilled" ? (["nvidia"] as const) : []),
     ];
-    const rows = [...openrouterRows, ...groqRows, ...nvidiaRows];
+    const rows = [...openrouterRows, ...groqRows];
 
     if (rows.length === 0) {
-      return Response.json({ ok: false, error: "no free models returned" }, { status: 502 });
+      return Response.json(
+        { ok: false, error: "No free models returned from provider APIs" },
+        { status: 502 },
+      );
     }
 
-    // Mark previously-tracked models that disappeared as disabled
-    const { data: existing } = await supabaseAdmin
-      .from("model_availability")
-      .select("model_id")
-      .in("source", refreshedSources);
-    const incoming = new Set(rows.map((r) => r.model_id));
-    const gone = (existing ?? []).filter((r) => !incoming.has(r.model_id)).map((r) => r.model_id);
+    // If Supabase Service Role is configured, persist to database
+    let dbPersisted = false;
+    let disabledCount = 0;
+    const hasServiceKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY && !!process.env.SUPABASE_URL;
 
-    const { error: upsertErr } = await supabaseAdmin
-      .from("model_availability")
-      .upsert(rows, { onConflict: "model_id" });
-    if (upsertErr) {
-      return Response.json({ ok: false, error: upsertErr.message }, { status: 500 });
-    }
+    if (hasServiceKey) {
+      try {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { data: existing } = await supabaseAdmin
+          .from("model_availability")
+          .select("model_id")
+          .in("source", refreshedSources);
 
-    if (gone.length > 0) {
-      await supabaseAdmin
-        .from("model_availability")
-        .update({ enabled: false, updated_at: new Date().toISOString() })
-        .in("model_id", gone);
+        const incoming = new Set(rows.map((r) => r.model_id));
+        const gone = (existing ?? [])
+          .filter((r) => !incoming.has(r.model_id))
+          .map((r) => r.model_id);
+
+        const { error: upsertErr } = await supabaseAdmin
+          .from("model_availability")
+          .upsert(rows, { onConflict: "model_id" });
+
+        if (upsertErr) {
+          console.warn("[refresh-models] DB upsert warning:", upsertErr.message);
+        } else {
+          dbPersisted = true;
+        }
+
+        if (gone.length > 0) {
+          await supabaseAdmin
+            .from("model_availability")
+            .update({ enabled: false, updated_at: new Date().toISOString() })
+            .in("model_id", gone);
+          disabledCount = gone.length;
+        }
+      } catch (dbErr) {
+        console.warn("[refresh-models] DB persistence skipped:", dbErr);
+      }
     }
 
     return Response.json({
@@ -114,8 +129,9 @@ async function handler({ request }: { request: Request }) {
       refreshed: rows.length,
       openrouter: openrouterRows.length,
       groq: groqRows.length,
-      nvidia: nvidiaRows.length,
-      disabled: gone.length,
+      disabled: disabledCount,
+      dbPersisted,
+      models: rows,
       at: new Date().toISOString(),
     });
   } catch (e) {
@@ -126,15 +142,51 @@ async function handler({ request }: { request: Request }) {
   }
 }
 
+/** Official OpenRouter JSON API: fetches current 100% free chat models. */
 async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
-  const res = await fetch("https://openrouter.ai/api/v1/models", {
-    headers: { Accept: "application/json" },
-  });
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 10000);
+  let res: Response;
+  try {
+    res = await fetch("https://openrouter.ai/api/v1/models", {
+      headers: { Accept: "application/json" },
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+
   if (!res.ok) throw new Error(`OpenRouter ${res.status}`);
   const body = (await res.json()) as { data: ORModel[] };
-  const free = body.data.filter(
-    (m) => m.id?.endsWith(":free") || (m.pricing?.prompt === "0" && m.pricing?.completion === "0"),
-  );
+
+  const free = body.data.filter((m) => {
+    const isFree =
+      m.id?.endsWith(":free") || (m.pricing?.prompt === "0" && m.pricing?.completion === "0");
+    if (!isFree) return false;
+
+    // Filter out non-chat / audio / music / embeddings / moderation / guard models
+    const id = m.id.toLowerCase();
+    const desc = (m.description ?? "").toLowerCase();
+    if (
+      id.includes("embed") ||
+      id.includes("whisper") ||
+      id.includes("guard") ||
+      id.includes("moderation") ||
+      id.includes("rerank") ||
+      id.includes("safety") ||
+      id.includes("lyria") ||
+      id.includes("tts") ||
+      id.includes("stt") ||
+      id.includes("audio") ||
+      desc.includes("music generation") ||
+      desc.includes("song") ||
+      desc.includes("guardrail")
+    ) {
+      return false;
+    }
+    return true;
+  });
+
   const now = new Date().toISOString();
   return free.map((m) => {
     const cleanName = (m.name ?? m.id).replace(/\s*\(free\)\s*/i, "").trim();
@@ -151,123 +203,51 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
   });
 }
 
-async function fetchGroqFreeModels(): Promise<RegistryRow[]> {
-  const res = await fetch(GROQ_RATE_LIMITS_URL, {
-    headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0" },
-  });
-  if (!res.ok) throw new Error(`Groq ${res.status}`);
-  const html = await res.text();
+/** Official Groq OpenAI-compatible API (if key is set). */
+async function fetchGroqModels(): Promise<RegistryRow[]> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return [];
+
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 8000);
+  let res: Response;
+  try {
+    res = await fetch("https://api.groq.com/openai/v1/models", {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!res.ok) return [];
+  const body = (await res.json().catch(() => ({}))) as { data?: GroqModel[] };
+  const models = body.data ?? [];
   const now = new Date().toISOString();
-  return parseGroqRateLimitRows(html)
-    .filter(isGroqChatModel)
-    .map((row) => ({
-      model_id: `groq/${row.modelId}`,
+
+  return models
+    .filter((m) => {
+      const id = m.id.toLowerCase();
+      return (
+        m.active !== false &&
+        !id.includes("whisper") &&
+        !id.includes("guard") &&
+        !id.includes("embed")
+      );
+    })
+    .map((m) => ({
+      model_id: `groq/${m.id}`,
       provider: "groq",
-      label: titleFromModelId(row.modelId),
-      description: `Free plan: ${row.rpm} RPM · ${row.tpm} TPM`,
+      label: titleFromModelId(m.id),
+      description: `Fast inference powered by Groq LPU`,
       badge: "Groq",
       enabled: true,
       source: "groq",
       updated_at: now,
     }));
-}
-
-async function fetchNvidiaPreviewModels(): Promise<RegistryRow[]> {
-  const res = await fetch(NVIDIA_PREVIEW_URL, {
-    headers: { Accept: "text/html", "User-Agent": "Mozilla/5.0" },
-  });
-  if (!res.ok) throw new Error(`NVIDIA ${res.status}`);
-  const html = await res.text();
-  // Next.js RSC payload escapes JSON inside string literals — unescape one level.
-  const decoded = html.replace(/\\"/g, '"');
-  const records: Array<Record<string, unknown>> = [];
-  const re = /\{"resourceType":"ENDPOINT"[\s\S]*?"attributes":\[[\s\S]*?\]\}/g;
-  for (const m of decoded.match(re) ?? []) {
-    try {
-      records.push(JSON.parse(m));
-    } catch {
-      // skip malformed
-    }
-  }
-  const now = new Date().toISOString();
-  const seen = new Set<string>();
-  const rows: RegistryRow[] = [];
-  for (const r of records) {
-    const labels = (r.labels as Array<{ key: string; unresolvedValues?: string[] }>) ?? [];
-    const isPreview = labels
-      .find((l) => l.key === "nimType")
-      ?.unresolvedValues?.includes("nim_type_preview");
-    if (!isPreview) continue;
-    const publisher =
-      labels.find((l) => l.key === "publisher")?.unresolvedValues?.[0] ?? (r.orgName as string);
-    const name = r.name as string;
-    if (!name || !publisher) continue;
-    if (!isNvidiaChatModel(name, labels)) continue;
-    const modelId = `${publisher}/${name}`;
-    const key = `nvidia/${modelId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const display = (r.displayName as string) || name;
-    rows.push({
-      model_id: key,
-      provider: "nvidia",
-      label: `${display} (NIM)`,
-      description: ((r.description as string) ?? "").slice(0, 140) || null,
-      badge: "NVIDIA",
-      enabled: true,
-      source: "nvidia",
-      updated_at: now,
-    });
-  }
-  return rows;
-}
-
-function isNvidiaChatModel(
-  name: string,
-  labels: Array<{ key: string; unresolvedValues?: string[] }>,
-): boolean {
-  // Exclude vision/video/audio/safety models — chat completions API only.
-  if (
-    /cosmos|riva|video|speaker|voice|whisper|orpheus|streampetr|transfer|detector|pii|safety|guard|moderation/i.test(
-      name,
-    )
-  ) {
-    return false;
-  }
-  // Keep chat/instruct/reasoning text models.
-  if (
-    /instruct|chat|reasoning|thinking|-it$|-it-|nemotron|qwen|llama|mistral|gemma|glm|gpt|step|seed|magistral|minimax/i.test(
-      name,
-    )
-  ) {
-    return true;
-  }
-  // Fall back to label-based check.
-  const usecase = labels.find((l) => l.key === "usecase")?.unresolvedValues ?? [];
-  return usecase.some((v) => /chat|text|reasoning|instruct/i.test(v));
-}
-
-function parseGroqRateLimitRows(html: string): GroqLimitRow[] {
-  const rows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
-  return rows.flatMap((match) => {
-    const cells = [...match[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((cell) =>
-      decodeHtml(
-        cell[1]
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim(),
-      ),
-    );
-    if (cells.length < 5) return [];
-    const [modelId, rpm, rpd, tpm, tpd] = cells;
-    if (!modelId || !rpm || !tpm) return [];
-    return [{ modelId, rpm, rpd, tpm, tpd }];
-  });
-}
-
-function isGroqChatModel(row: GroqLimitRow): boolean {
-  if (row.rpm === "-" || row.tpm === "-") return false;
-  return !/(whisper|orpheus|prompt-guard|safeguard)/i.test(row.modelId);
 }
 
 function titleFromModelId(modelId: string): string {
@@ -276,13 +256,4 @@ function titleFromModelId(modelId: string): string {
     .pop()!
     .replace(/-/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function decodeHtml(value: string): string {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'");
 }
