@@ -1,18 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 /**
- * AmbientBackground — Balanced, eye-friendly & slightly brighter ambient background.
+ * AmbientBackground — High-performance, memory-efficient ambient background.
  * Spans seamlessly across Header, Chat Canvas, and Footer.
- * Features:
- *  - Organic Aurora glow with balanced luminescence (warm apricot, golden amber, soft lavender).
- *  - Micro stardust particles & faint constellation threads with a subtle warm gleam.
- *  - Elegant cyber grid overlay with smooth vignette for clear reading.
- *  - Responsive & pauses when tab is hidden.
+ * Performance highlights:
+ *  - Zero React re-renders on mousemove (direct DOM ref transform).
+ *  - Pure radial gradients instead of heavy blur filters (0% GPU compositor blur overhead).
+ *  - Direct 2D particle rendering without offscreen shadowBlur raster buffers.
+ *  - Auto-pauses animation when tab is inactive.
  */
 export function AmbientBackground() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [mousePos, setMousePos] = useState({ x: -1000, y: -1000, active: false });
+  const spotlightRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -52,22 +52,22 @@ export function AmbientBackground() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = rect.width;
       height = rect.height;
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      ctx.scale(dpr, dpr);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const count = width < 768 ? 18 : 32;
+      const count = width < 768 ? 14 : 24;
       particles = [];
       for (let i = 0; i < count; i++) {
         particles.push({
           x: Math.random() * width,
           y: Math.random() * height,
-          vx: (Math.random() - 0.5) * 0.32,
-          vy: (Math.random() - 0.5) * 0.32,
-          radius: Math.random() * 0.8 + 1.0,
-          baseAlpha: Math.random() * 0.35 + 0.32,
+          vx: (Math.random() - 0.5) * 0.08,
+          vy: (Math.random() - 0.5) * 0.08,
+          radius: Math.random() * 0.7 + 1.0,
+          baseAlpha: Math.random() * 0.3 + 0.28,
           phase: Math.random() * Math.PI * 2,
-          phaseSpeed: Math.random() * 0.022 + 0.012,
+          phaseSpeed: Math.random() * 0.007 + 0.004,
         });
       }
     };
@@ -85,17 +85,23 @@ export function AmbientBackground() {
       const rect = canvas.getBoundingClientRect();
       targetMouseX = e.clientX - rect.left;
       targetMouseY = e.clientY - rect.top;
-      setMousePos({ x: targetMouseX, y: targetMouseY, active: true });
+
+      if (spotlightRef.current) {
+        spotlightRef.current.style.transform = `translate3d(${targetMouseX}px, ${targetMouseY}px, 0) translate(-50%, -50%)`;
+        spotlightRef.current.style.opacity = "1";
+      }
     };
 
     const handleMouseLeave = () => {
       targetMouseX = -1000;
       targetMouseY = -1000;
-      setMousePos((p) => ({ ...p, active: false }));
+      if (spotlightRef.current) {
+        spotlightRef.current.style.opacity = "0";
+      }
     };
 
-    window.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseleave", handleMouseLeave);
+    window.addEventListener("mousemove", handleMouseMove, { passive: true });
+    document.addEventListener("mouseleave", handleMouseLeave, { passive: true });
 
     let lastTime = performance.now();
 
@@ -121,7 +127,7 @@ export function AmbientBackground() {
           const dist = Math.sqrt(dx * dx + dy * dy);
 
           if (dist < connectionDist) {
-            const lineAlpha = (1 - dist / connectionDist) * 0.15;
+            const lineAlpha = (1 - dist / connectionDist) * 0.14;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(p2.x, p2.y);
@@ -139,7 +145,7 @@ export function AmbientBackground() {
           const mdy = p1.y - currentMouseY;
           const mdist = Math.sqrt(mdx * mdx + mdy * mdy);
           if (mdist < mouseDist) {
-            const mAlpha = (1 - mdist / mouseDist) * 0.22;
+            const mAlpha = (1 - mdist / mouseDist) * 0.2;
             ctx.beginPath();
             ctx.moveTo(p1.x, p1.y);
             ctx.lineTo(currentMouseX, currentMouseY);
@@ -149,14 +155,14 @@ export function AmbientBackground() {
             ctx.lineWidth = 0.8;
             ctx.stroke();
 
-            const force = (1 - mdist / mouseDist) * 11 * dt;
-            p1.x += (mdx / mdist) * force * 16;
-            p1.y += (mdy / mdist) * force * 16;
+            const force = (1 - mdist / mouseDist) * 3 * dt;
+            p1.x += (mdx / mdist) * force * 6;
+            p1.y += (mdy / mdist) * force * 6;
           }
         }
       }
 
-      // 2. Draw particle nodes
+      // 2. Draw particle nodes (layered circles instead of expensive shadowBlur)
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         p.x += p.vx;
@@ -178,18 +184,24 @@ export function AmbientBackground() {
         }
 
         p.phase += p.phaseSpeed;
-        const pulse = Math.sin(p.phase) * 0.18;
+        const pulse = Math.sin(p.phase) * 0.16;
         const currentAlpha = Math.min(Math.max(p.baseAlpha + pulse, 0.15), 0.75);
 
+        // Soft outer glow halo
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius * 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = isDark
+          ? `rgba(251, 146, 60, ${currentAlpha * 0.22})`
+          : `rgba(180, 115, 60, ${currentAlpha * 0.18})`;
+        ctx.fill();
+
+        // Crisp inner core
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
         ctx.fillStyle = isDark
           ? `rgba(251, 146, 60, ${currentAlpha})`
-          : `rgba(180, 115, 60, ${currentAlpha * 0.68})`;
-        ctx.shadowBlur = isDark ? 5 : 3;
-        ctx.shadowColor = isDark ? "rgba(251, 146, 60, 0.5)" : "rgba(180, 115, 60, 0.35)";
+          : `rgba(180, 115, 60, ${currentAlpha * 0.72})`;
         ctx.fill();
-        ctx.shadowBlur = 0;
       }
 
       if (!document.hidden) {
@@ -233,27 +245,45 @@ export function AmbientBackground() {
         }}
       />
 
-      {/* Balanced Aurora Plasma Blobs (Calibrated for a slight luminous boost) */}
+      {/* High-Performance Aurora Plasma Orbs (Smooth radial gradients, zero GPU blur filter) */}
       {/* Orb 1: Soft Warm Apricot Glow */}
-      <div className="absolute top-[4%] left-[16%] h-[420px] w-[500px] -translate-x-1/2 rounded-full bg-gradient-to-tr from-primary/18 via-amber-400/12 to-transparent dark:from-primary/24 dark:via-amber-500/15 blur-[90px] animate-aurora-1" />
+      <div
+        className="absolute top-[4%] left-[16%] h-[460px] w-[540px] -translate-x-1/2 rounded-full animate-aurora-1"
+        style={{
+          background:
+            "radial-gradient(ellipse at center, color-mix(in oklab, var(--color-primary) 18%, transparent) 0%, color-mix(in oklab, #f59e0b 10%, transparent) 40%, transparent 72%)",
+        }}
+      />
 
-      {/* Orb 2: Soft Subtle Sky/Lavender Whisper */}
-      <div className="absolute top-[24%] right-[10%] h-[450px] w-[450px] translate-x-1/4 rounded-full bg-gradient-to-bl from-indigo-400/12 via-purple-300/8 to-transparent dark:from-purple-500/18 dark:via-indigo-500/12 blur-[95px] animate-aurora-2" />
+      {/* Orb 2: Soft Subtle Lavender/Sky Whisper */}
+      <div
+        className="absolute top-[24%] right-[10%] h-[480px] w-[480px] translate-x-1/4 rounded-full animate-aurora-2"
+        style={{
+          background:
+            "radial-gradient(ellipse at center, color-mix(in oklab, #818cf8 14%, transparent) 0%, color-mix(in oklab, #c084fc 8%, transparent) 45%, transparent 70%)",
+        }}
+      />
 
       {/* Orb 3: Soft Golden Honey Glow */}
-      <div className="absolute bottom-[10%] left-[25%] h-[350px] w-[460px] rounded-full bg-gradient-to-r from-amber-300/12 via-primary/8 to-transparent dark:from-amber-400/15 dark:via-primary/10 blur-[85px] animate-aurora-3" />
-
-      {/* Subtle Cursor Spotlight */}
       <div
-        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity duration-300 ease-out"
+        className="absolute bottom-[10%] left-[25%] h-[380px] w-[500px] rounded-full animate-aurora-3"
         style={{
-          left: mousePos.x,
-          top: mousePos.y,
+          background:
+            "radial-gradient(ellipse at center, color-mix(in oklab, #fbbf24 13%, transparent) 0%, color-mix(in oklab, var(--color-primary) 8%, transparent) 45%, transparent 72%)",
+        }}
+      />
+
+      {/* Direct DOM Cursor Spotlight (Zero React renders) */}
+      <div
+        ref={spotlightRef}
+        className="pointer-events-none absolute left-0 top-0 rounded-full transition-opacity duration-300 ease-out"
+        style={{
           width: 480,
           height: 480,
           background:
             "radial-gradient(circle, color-mix(in oklab, var(--color-primary) 10%, transparent) 0%, transparent 70%)",
-          opacity: mousePos.active ? 1 : 0,
+          opacity: 0,
+          willChange: "transform, opacity",
         }}
       />
 

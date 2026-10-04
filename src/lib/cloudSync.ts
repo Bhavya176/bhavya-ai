@@ -135,6 +135,59 @@ async function pullCloud(userId: string): Promise<{
   };
 }
 
+let remoteHasRichColumns: boolean | null = null;
+
+function toBaseMessageRow(row: Record<string, unknown>) {
+  return {
+    id: row.id,
+    conversation_id: row.conversation_id,
+    user_id: row.user_id,
+    role: row.role,
+    content: row.content,
+    model_id: row.model_id,
+    model_label: row.model_label,
+    created_at: row.created_at,
+    images: row.images,
+    citations: row.citations,
+  };
+}
+
+async function safeUpsertMessages(rows: Array<Record<string, unknown>>) {
+  if (rows.length === 0) return;
+
+  if (remoteHasRichColumns === false) {
+    const baseRows = rows.map(toBaseMessageRow);
+    const { error } = await supabase
+      .from("messages")
+      .upsert(baseRows as never, { onConflict: "id" });
+    if (error) console.warn("[cloudSync] base message sync error:", error.message);
+    return;
+  }
+
+  const res = await supabase.from("messages").upsert(rows as never, { onConflict: "id" });
+  if (res.error) {
+    const isColumnError =
+      res.error.code === "PGRST204" ||
+      res.error.message?.includes("column") ||
+      res.error.message?.includes("schema cache");
+
+    if (isColumnError) {
+      remoteHasRichColumns = false;
+      const baseRows = rows.map(toBaseMessageRow);
+      const fallback = await supabase
+        .from("messages")
+        .upsert(baseRows as never, { onConflict: "id" });
+      if (fallback.error) {
+        console.warn("[cloudSync] fallback base message sync error:", fallback.error.message);
+      }
+      return;
+    }
+    console.warn("[cloudSync] message sync error:", res.error.message);
+  } else {
+    remoteHasRichColumns = true;
+  }
+}
+
 async function pushAllLocal(
   userId: string,
   conversations: Conversation[],
@@ -174,7 +227,7 @@ async function pushAllLocal(
       })),
     );
     if (msgRows.length > 0) {
-      await supabase.from("messages").upsert(msgRows as never, { onConflict: "id" });
+      await safeUpsertMessages(msgRows);
     }
   }
 
@@ -271,6 +324,7 @@ export function useCloudSync() {
   // Mirror chatStore changes to Supabase.
   useEffect(() => {
     let prev = useChatStore.getState();
+    const timers = debounceTimers.current;
     const unsub = useChatStore.subscribe((state) => {
       const uid = userIdRef.current;
       if (!uid || !initializedRef.current) {
@@ -303,23 +357,33 @@ export function useCloudSync() {
           prevC.maxTokens !== c.maxTokens ||
           prevC.updatedAt !== c.updatedAt
         ) {
-          supabase
-            .from("conversations")
-            .upsert(
-              {
-                id: c.id,
-                user_id: uid,
-                title: c.title,
-                model_id: c.modelId,
-                system_prompt: c.systemPrompt ?? null,
-                temperature: c.temperature ?? null,
-                max_tokens: c.maxTokens ?? null,
-                created_at: new Date(c.createdAt).toISOString(),
-                updated_at: new Date(c.updatedAt).toISOString(),
-              },
-              { onConflict: "id" },
-            )
-            .then(() => {});
+          const convKey = `conv:${c.id}`;
+          const existingConvTimer = debounceTimers.current.get(convKey);
+          if (existingConvTimer) clearTimeout(existingConvTimer);
+          const t = setTimeout(async () => {
+            debounceTimers.current.delete(convKey);
+            const currentConv = useChatStore.getState().conversations.find((x) => x.id === c.id);
+            if (!currentConv) return;
+            try {
+              await supabase.from("conversations").upsert(
+                {
+                  id: currentConv.id,
+                  user_id: uid,
+                  title: currentConv.title,
+                  model_id: currentConv.modelId,
+                  system_prompt: currentConv.systemPrompt ?? null,
+                  temperature: currentConv.temperature ?? null,
+                  max_tokens: currentConv.maxTokens ?? null,
+                  created_at: new Date(currentConv.createdAt).toISOString(),
+                  updated_at: new Date(currentConv.updatedAt).toISOString(),
+                },
+                { onConflict: "id" },
+              );
+            } catch (err) {
+              console.warn("[cloudSync] Conversation upsert failed:", err);
+            }
+          }, 1200);
+          debounceTimers.current.set(convKey, t);
         }
 
         // Message diff: detect added, removed, and content-changed (debounced).
@@ -344,12 +408,12 @@ export function useCloudSync() {
             !!prevM &&
             (prevM.content !== m.content ||
               prevM.reasoning !== m.reasoning ||
-              JSON.stringify(prevM.images) !== JSON.stringify(m.images) ||
-              JSON.stringify(prevM.files) !== JSON.stringify(m.files) ||
-              JSON.stringify(prevM.generatedImages) !== JSON.stringify(m.generatedImages) ||
-              JSON.stringify(prevM.toolInvocations) !== JSON.stringify(m.toolInvocations) ||
-              JSON.stringify(prevM.variants) !== JSON.stringify(m.variants) ||
-              JSON.stringify(prevM.citations) !== JSON.stringify(m.citations));
+              prevM.images !== m.images ||
+              prevM.files !== m.files ||
+              prevM.generatedImages !== m.generatedImages ||
+              prevM.toolInvocations !== m.toolInvocations ||
+              prevM.variants !== m.variants ||
+              prevM.citations !== m.citations);
 
           if (isNew || contentChanged) {
             // Debounce per-message so streaming doesn't hammer the DB.
@@ -358,32 +422,30 @@ export function useCloudSync() {
             if (existing) clearTimeout(existing);
             const t = setTimeout(() => {
               debounceTimers.current.delete(key);
-              supabase
-                .from("messages")
-                .upsert(
-                  {
-                    id: m.id,
-                    conversation_id: c.id,
-                    user_id: uid,
-                    role: m.role,
-                    content: m.content,
-                    model_id: m.modelId ?? null,
-                    model_label: m.modelLabel ?? null,
-                    created_at: new Date(m.createdAt).toISOString(),
-                    images: m.images ?? null,
-                    files: m.files ?? null,
-                    generated_images: m.generatedImages ?? null,
-                    reasoning: m.reasoning ?? null,
-                    tool_invocations: m.toolInvocations ?? null,
-                    variants: m.variants ?? null,
-                    citations: m.citations ?? null,
-                  } as never,
-                  { onConflict: "id" },
-                )
-                .then(({ error }) => {
-                  if (error) console.error("[cloudSync] message sync failed:", error.message);
-                });
-            }, 600);
+              const currentMsg = useChatStore
+                .getState()
+                .conversations.find((x) => x.id === c.id)
+                ?.messages.find((x) => x.id === m.id);
+              if (!currentMsg) return;
+              const row = {
+                id: currentMsg.id,
+                conversation_id: c.id,
+                user_id: uid,
+                role: currentMsg.role,
+                content: currentMsg.content,
+                model_id: currentMsg.modelId ?? null,
+                model_label: currentMsg.modelLabel ?? null,
+                created_at: new Date(currentMsg.createdAt).toISOString(),
+                images: currentMsg.images ?? null,
+                files: currentMsg.files ?? null,
+                generated_images: currentMsg.generatedImages ?? null,
+                reasoning: currentMsg.reasoning ?? null,
+                tool_invocations: currentMsg.toolInvocations ?? null,
+                variants: currentMsg.variants ?? null,
+                citations: currentMsg.citations ?? null,
+              };
+              safeUpsertMessages([row]);
+            }, 800);
             debounceTimers.current.set(key, t);
           }
         }
@@ -391,7 +453,13 @@ export function useCloudSync() {
 
       prev = state;
     });
-    return () => unsub();
+    return () => {
+      unsub();
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
   }, []);
 
   // Mirror settings.apiKeys changes to Supabase.

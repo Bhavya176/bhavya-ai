@@ -1,5 +1,4 @@
-@import "tailwindcss" source(none);
-@source "../src";
+@import "tailwindcss";
 @import "tw-animate-css";
 @import "highlight.js/styles/atom-one-light.css";
 @import "katex/dist/katex.min.css";
@@ -398,10 +397,10 @@
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
   }
   33% {
-    transform: translate3d(60px, -40px, 0) scale(1.2) rotate(10deg);
+    transform: translate3d(30px, -20px, 0) scale(1.12) rotate(6deg);
   }
   66% {
-    transform: translate3d(-45px, 50px, 0) scale(0.92) rotate(-8deg);
+    transform: translate3d(-25px, 25px, 0) scale(0.95) rotate(-4deg);
   }
   100% {
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
@@ -410,53 +409,53 @@
 
 @keyframes aurora-float-2 {
   0% {
-    transform: translate3d(0, 0, 0) scale(1.1) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg);
   }
   33% {
-    transform: translate3d(-55px, 45px, 0) scale(0.88) rotate(-12deg);
+    transform: translate3d(-30px, 25px, 0) scale(0.94) rotate(-6deg);
   }
   66% {
-    transform: translate3d(50px, -35px, 0) scale(1.15) rotate(8deg);
+    transform: translate3d(25px, -20px, 0) scale(1.1) rotate(5deg);
   }
   100% {
-    transform: translate3d(0, 0, 0) scale(1.1) rotate(0deg);
+    transform: translate3d(0, 0, 0) scale(1.05) rotate(0deg);
   }
 }
 
 @keyframes aurora-float-3 {
   0% {
-    transform: translate3d(0, 0, 0) scale(0.95);
+    transform: translate3d(0, 0, 0) scale(0.97);
   }
   50% {
-    transform: translate3d(40px, 35px, 0) scale(1.25);
+    transform: translate3d(25px, 20px, 0) scale(1.14);
   }
   100% {
-    transform: translate3d(0, 0, 0) scale(0.95);
+    transform: translate3d(0, 0, 0) scale(0.97);
   }
 }
 
 .animate-ambient-1 {
-  animation: ambient-drift-1 14s ease-in-out infinite;
+  animation: ambient-drift-1 26s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .animate-ambient-2 {
-  animation: ambient-drift-2 18s ease-in-out infinite;
+  animation: ambient-drift-2 34s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .animate-aurora-1 {
-  animation: aurora-float-1 16s ease-in-out infinite;
+  animation: aurora-float-1 32s ease-in-out infinite;
   will-change: transform;
 }
 
 .animate-aurora-2 {
-  animation: aurora-float-2 20s ease-in-out infinite;
+  animation: aurora-float-2 40s ease-in-out infinite;
   will-change: transform;
 }
 
 .animate-aurora-3 {
-  animation: aurora-float-3 24s ease-in-out infinite;
+  animation: aurora-float-3 48s ease-in-out infinite;
   will-change: transform;
 }
 

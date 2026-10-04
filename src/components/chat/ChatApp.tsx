@@ -29,6 +29,7 @@ import { AmbientBackground } from "./AmbientBackground";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { ArtifactsCanvas } from "./ArtifactsCanvas";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
+import { indexedDbStorage } from "@/lib/indexedDbStorage";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { useAgentsStore } from "@/lib/agentsStore";
@@ -90,6 +91,9 @@ export function ChatApp() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const isAutoScrollActiveRef = useRef(true);
   const handleSendRef = useRef<
     | ((
         content: string,
@@ -159,6 +163,9 @@ export function ChatApp() {
     [conversations, activeId],
   );
 
+  const messages = active?.messages ?? [];
+  const isEmpty = messages.length === 0;
+
   const resolveModel = useResolveModel();
   const modelId = active?.modelId ?? DEFAULT_MODEL_ID;
   const model = resolveModel(modelId);
@@ -169,11 +176,45 @@ export function ChatApp() {
     [agents, active?.agentId],
   );
 
+  // Auto-scroll when new messages appear or streaming state changes
   useEffect(() => {
+    if (!isAutoScrollActiveRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [active?.messages.length, streamingId]);
+
+  // When switching conversations, reset to bottom
+  useEffect(() => {
+    isAutoScrollActiveRef.current = true;
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [activeId]);
+
+  // Continuous auto-scroll as AI response streams and container height grows (ChatGPT/Claude style)
+  useEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    let rafId: number | null = null;
+    const observer = new ResizeObserver(() => {
+      if (!isAutoScrollActiveRef.current) return;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const el = scrollRef.current;
+        if (!el || !isAutoScrollActiveRef.current) return;
+        el.scrollTop = el.scrollHeight;
+      });
+    });
+
+    observer.observe(container);
+
+    return () => {
+      observer.disconnect();
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [activeId, isEmpty]);
 
   const runCompletion = async (
     conversationId: string,
@@ -215,6 +256,15 @@ export function ChatApp() {
       addMessage(conversationId, assistantMsg);
     }
     setStreamingId(assistantId);
+    isAutoScrollActiveRef.current = true;
+    setTimeout(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTo({
+          top: scrollRef.current.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+    }, 20);
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -276,6 +326,7 @@ export function ChatApp() {
 
     setStreamingId(null);
     abortRef.current = null;
+    indexedDbStorage.flush();
 
     if (!result.ok) {
       const errorText = result.error || "Something went wrong";
@@ -352,7 +403,16 @@ export function ChatApp() {
       files: opts.files,
       createdAt: Date.now(),
     };
+    isAutoScrollActiveRef.current = true;
     addMessage(active.id, userMsg);
+    setTimeout(() => {
+      if (scrollRef.current) {
+        scrollRef.current.scrollTo({
+          top: scrollRef.current.scrollHeight,
+          behavior: "smooth",
+        });
+      }
+    }, 20);
     const newHistory = [...active.messages, userMsg];
 
     // Milestones — first message ever, and chat count thresholds
@@ -567,10 +627,14 @@ export function ChatApp() {
     const el = scrollRef.current;
     if (!el) return;
     const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    // If user is within 150px of bottom, consider user "following stream" (auto-scroll active)
+    const isNearBottom = distanceToBottom <= 150;
+    isAutoScrollActiveRef.current = isNearBottom;
     setShowScrollBottom(distanceToBottom > 160);
   };
 
   const scrollToBottom = () => {
+    isAutoScrollActiveRef.current = true;
     if (scrollRef.current) {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
@@ -579,12 +643,11 @@ export function ChatApp() {
     }
   };
 
-  const handleSelectPrompt = (promptText: string) => {
-    handleSend(promptText, {});
-  };
+  const [draftPrompt, setDraftPrompt] = useState("");
 
-  const messages = active?.messages ?? [];
-  const isEmpty = messages.length === 0;
+  const handleSelectPrompt = (promptText: string) => {
+    setDraftPrompt(promptText);
+  };
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
@@ -732,7 +795,10 @@ export function ChatApp() {
                   {isEmpty ? (
                     <ChatHero modelLabel={model.label} onSelectPrompt={handleSelectPrompt} />
                   ) : (
-                    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8">
+                    <div
+                      ref={messagesContainerRef}
+                      className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8"
+                    >
                       {messages.map((m, i) => (
                         <MessageItem
                           key={m.id}
@@ -762,6 +828,7 @@ export function ChatApp() {
                           }
                         />
                       ))}
+                      <div ref={messagesEndRef} className="h-px w-full pointer-events-none" />
                     </div>
                   )}
                 </div>
@@ -785,6 +852,8 @@ export function ChatApp() {
                 auto={auto}
                 onAutoChange={setAuto}
                 onVoiceMode={() => setVoiceOpen(true)}
+                insertedText={draftPrompt}
+                onClearInsertedText={() => setDraftPrompt("")}
               />
             </div>
           </>

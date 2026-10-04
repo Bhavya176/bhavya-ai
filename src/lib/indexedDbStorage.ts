@@ -2,16 +2,32 @@
  * Offline-First IndexedDB Storage Adapter for Zustand
  * Replaces localStorage (5MB quota limit) with IndexedDB (500MB+ quota limit)
  * to support thousands of chats and rich base64 image/file attachments seamlessly.
- * Includes automatic one-time migration from localStorage.
+ *
+ * Performance & Stability:
+ *  - Caches a single IDBDatabase connection (prevents connection leaks & file handle exhaustion).
+ *  - Debounces writes during high-frequency streaming deltas (prevents IPC message flooding & Chrome Error code: 5).
+ *  - Keeps an in-memory cache for instant synchronous-speed reads.
+ *  - Flushes on pagehide/beforeunload so zero data is lost.
  */
 
 const DB_NAME = "bhavya_ai_storage";
 const DB_VERSION = 1;
 const STORE_NAME = "keyval";
 
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+let dbPromise: Promise<IDBDatabase> | null = null;
+const memoryCache = new Map<string, string>();
+const pendingWrites = new Map<string, string>();
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let lastFlushTime = 0;
+const DEBOUNCE_MS = 350;
+const MAX_WAIT_MS = 1200;
+
+function getDatabase(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof window === "undefined" || !window.indexedDB) {
+      dbPromise = null;
       return reject(new Error("IndexedDB is not available"));
     }
 
@@ -24,8 +40,71 @@ function openDatabase(): Promise<IDBDatabase> {
       }
     };
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error);
+    };
+  });
+
+  return dbPromise;
+}
+
+/** Flush any queued writes to IndexedDB in a single transaction. */
+async function flushPendingWrites(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingWrites.size === 0) return;
+
+  const toWrite = new Map(pendingWrites);
+  pendingWrites.clear();
+  lastFlushTime = Date.now();
+
+  try {
+    const db = await getDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      for (const [key, val] of toWrite) {
+        store.put(val, key);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("Transaction aborted"));
+    });
+  } catch (err) {
+    console.warn("[indexedDbStorage] Flush to IndexedDB failed, trying fallback:", err);
+    // Best-effort fallback to localStorage
+    try {
+      for (const [key, val] of toWrite) {
+        localStorage.setItem(key, val);
+      }
+    } catch {
+      /* ignore quota errors */
+    }
+  }
+}
+
+// Ensure pending writes are flushed before the browser unloads or tabs are backgrounded
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    flushPendingWrites();
+  });
+  window.addEventListener("beforeunload", () => {
+    flushPendingWrites();
   });
 }
 
@@ -33,8 +112,16 @@ export const indexedDbStorage = {
   async getItem(name: string): Promise<string | null> {
     if (typeof window === "undefined") return null;
 
+    // Check memory cache first
+    if (memoryCache.has(name)) {
+      return memoryCache.get(name) ?? null;
+    }
+    if (pendingWrites.has(name)) {
+      return pendingWrites.get(name) ?? null;
+    }
+
     try {
-      const db = await openDatabase();
+      const db = await getDatabase();
       const val = await new Promise<string | null>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, "readonly");
         const store = tx.objectStore(STORE_NAME);
@@ -44,16 +131,15 @@ export const indexedDbStorage = {
       });
 
       if (val !== null) {
+        memoryCache.set(name, val);
         return val;
       }
 
       // One-time automatic migration from localStorage if exists
       const localVal = localStorage.getItem(name);
       if (localVal) {
-        // Asynchronously migrate to IndexedDB
-        this.setItem(name, localVal).catch((err) =>
-          console.warn("[indexedDbStorage] Migration write failed:", err),
-        );
+        memoryCache.set(name, localVal);
+        this.setItem(name, localVal);
         return localVal;
       }
 
@@ -61,40 +147,44 @@ export const indexedDbStorage = {
     } catch (err) {
       console.warn("[indexedDbStorage] Fallback to localStorage on read:", err);
       try {
-        return localStorage.getItem(name);
+        const localVal = localStorage.getItem(name);
+        if (localVal) memoryCache.set(name, localVal);
+        return localVal;
       } catch {
         return null;
       }
     }
   },
 
-  async setItem(name: string, value: string): Promise<void> {
+  setItem(name: string, value: string): void {
     if (typeof window === "undefined") return;
 
-    try {
-      const db = await openDatabase();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.put(value, name);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    } catch (err) {
-      console.warn("[indexedDbStorage] Fallback to localStorage on write:", err);
-      try {
-        localStorage.setItem(name, value);
-      } catch (localErr) {
-        console.error("[indexedDbStorage] Both IndexedDB and localStorage failed:", localErr);
-      }
+    // Update in-memory representations immediately
+    memoryCache.set(name, value);
+    pendingWrites.set(name, value);
+
+    const now = Date.now();
+    // If it's been more than MAX_WAIT_MS since last flush, flush immediately
+    if (now - lastFlushTime >= MAX_WAIT_MS) {
+      flushPendingWrites();
+      return;
     }
+
+    // Otherwise debounce to bundle rapid streaming updates together
+    if (flushTimer) clearTimeout(flushTimer);
+    flushTimer = setTimeout(() => {
+      flushPendingWrites();
+    }, DEBOUNCE_MS);
   },
 
   async removeItem(name: string): Promise<void> {
     if (typeof window === "undefined") return;
 
+    memoryCache.delete(name);
+    pendingWrites.delete(name);
+
     try {
-      const db = await openDatabase();
+      const db = await getDatabase();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, "readwrite");
         const store = tx.objectStore(STORE_NAME);
@@ -111,5 +201,10 @@ export const indexedDbStorage = {
     } catch {
       /* ignore */
     }
+  },
+
+  /** Explicitly flush any queued writes (useful when stream completes). */
+  flush(): Promise<void> {
+    return flushPendingWrites();
   },
 };

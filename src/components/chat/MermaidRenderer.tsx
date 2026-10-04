@@ -30,13 +30,21 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
     }
 
     let isMounted = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
     const renderChart = async () => {
-      if (!chart.trim()) return;
+      const trimmed = chart.trim();
+      if (!trimmed) return;
       try {
         setError(null);
         // Clean up previous elements if any
         const renderId = `${id}-${Date.now()}`;
-        const { svg: renderedSvg } = await mermaid.render(renderId, chart.trim());
+        const { svg: renderedSvg } = await mermaid.render(renderId, trimmed);
+
+        // Remove temporary container if left in DOM by mermaid
+        const tempEl = document.getElementById(renderId);
+        if (tempEl) tempEl.remove();
+
         if (isMounted) {
           setSvg(renderedSvg);
           setError(null);
@@ -44,15 +52,16 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
       } catch (err) {
         if (isMounted) {
           // If still streaming partial diagram, suppress fatal error
-          setError((err as Error).message || "Failed to render diagram");
+          setError((err as Error).message || "Rendering diagram...");
         }
       }
     };
 
-    renderChart();
+    timer = setTimeout(renderChart, 350);
 
     return () => {
       isMounted = false;
+      if (timer) clearTimeout(timer);
     };
   }, [chart, id]);
 

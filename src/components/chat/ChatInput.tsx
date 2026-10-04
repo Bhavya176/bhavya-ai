@@ -58,6 +58,8 @@ interface ChatInputProps {
   auto: boolean;
   onAutoChange: (v: boolean) => void;
   onVoiceMode?: () => void;
+  insertedText?: string;
+  onClearInsertedText?: () => void;
 }
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
@@ -118,6 +120,8 @@ export function ChatInput({
   auto,
   onAutoChange,
   onVoiceMode,
+  insertedText,
+  onClearInsertedText,
 }: ChatInputProps) {
   const [value, setValue] = useState("");
   const [images, setImages] = useState<MessageImage[]>([]);
@@ -128,6 +132,23 @@ export function ChatInput({
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [traceDismissed, setTraceDismissed] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
+
+  // When a prompt is selected from starter cards, insert into chat box and focus
+  useEffect(() => {
+    if (insertedText) {
+      setValue(insertedText);
+      onClearInsertedText?.();
+      requestAnimationFrame(() => {
+        if (taRef.current) {
+          taRef.current.focus();
+          taRef.current.style.height = "auto";
+          taRef.current.style.height = `${Math.min(taRef.current.scrollHeight, 220)}px`;
+          const len = insertedText.length;
+          taRef.current.setSelectionRange(len, len);
+        }
+      });
+    }
+  }, [insertedText, onClearInsertedText]);
   const fileRef = useRef<HTMLInputElement>(null);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const prompts = usePromptsStore((s) => s.prompts);

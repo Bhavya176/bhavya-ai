@@ -146,6 +146,51 @@ async function streamRound(
   const toolAcc: AccumulatedToolCall[] = [];
   let inThinkTag = false;
 
+  let pendingDelta = "";
+  let pendingReasoning = "";
+  let batchTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flushBatched = () => {
+    if (batchTimer) {
+      clearTimeout(batchTimer);
+      batchTimer = null;
+    }
+    if (pendingDelta) {
+      const d = pendingDelta;
+      pendingDelta = "";
+      onDelta(d);
+    }
+    if (pendingReasoning && onReasoning) {
+      const r = pendingReasoning;
+      pendingReasoning = "";
+      onReasoning(r);
+    }
+  };
+
+  const scheduleFlush = () => {
+    if (!batchTimer) {
+      batchTimer = setTimeout(flushBatched, 35);
+    }
+  };
+
+  const pushDelta = (chunk: string) => {
+    pendingDelta += chunk;
+    if (pendingDelta.length >= 250) {
+      flushBatched();
+    } else {
+      scheduleFlush();
+    }
+  };
+
+  const pushReasoning = (chunk: string) => {
+    pendingReasoning += chunk;
+    if (pendingReasoning.length >= 250) {
+      flushBatched();
+    } else {
+      scheduleFlush();
+    }
+  };
+
   const handleLine = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return false;
@@ -178,17 +223,17 @@ async function streamRound(
           if (content.includes("<think>")) {
             inThinkTag = true;
             const [before, after] = content.split("<think>");
-            if (before) onDelta(before);
-            if (after && onReasoning) onReasoning(after);
+            if (before) pushDelta(before);
+            if (after && onReasoning) pushReasoning(after);
           } else if (content.includes("</think>")) {
             inThinkTag = false;
             const [thinkPart, resultPart] = content.split("</think>");
-            if (thinkPart && onReasoning) onReasoning(thinkPart);
-            if (resultPart) onDelta(resultPart);
+            if (thinkPart && onReasoning) pushReasoning(thinkPart);
+            if (resultPart) pushDelta(resultPart);
           } else if (inThinkTag) {
-            if (onReasoning) onReasoning(content);
+            if (onReasoning) pushReasoning(content);
           } else {
-            onDelta(content);
+            pushDelta(content);
           }
         }
 
@@ -197,7 +242,7 @@ async function streamRound(
           choice?.delta?.reasoning_content ??
           choice?.message?.reasoning ??
           choice?.message?.reasoning_content;
-        if (reasoning && onReasoning) onReasoning(reasoning);
+        if (reasoning && onReasoning) pushReasoning(reasoning);
 
         const tc = choice?.delta?.tool_calls;
         if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
@@ -256,7 +301,7 @@ async function streamRound(
           // Not a recognized JSON error object, treat as raw text
         }
       }
-      onDelta(trimmed);
+      pushDelta(trimmed);
       return true;
     }
 
@@ -291,10 +336,13 @@ async function streamRound(
       }
     }
   } catch (err) {
+    flushBatched();
     if ((err as Error).name === "AbortError")
       return { ok: false, error: "Cancelled", toolCalls: toolAcc };
     const msg = (err as Error).message || "Stream interrupted";
     return { ok: false, error: msg, toolCalls: toolAcc };
+  } finally {
+    flushBatched();
   }
 
   return { ok: true, finishReason, toolCalls: toolAcc };
@@ -412,7 +460,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       modelId,
       systemPrompt,
       temperature,
-      maxTokens,
+      maxTokens: typeof maxTokens === "number" && maxTokens > 0 ? Math.floor(maxTokens) : undefined,
       searchContext: round === 0 ? searchContext : undefined,
       // Recompute after a length continuation adds the partial assistant turn
       // and its "continue" instruction. Previously this kept sending the

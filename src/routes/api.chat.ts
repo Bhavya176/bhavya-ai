@@ -117,7 +117,7 @@ const chatBodySchema = z.object({
   modelId: z.string().min(1).max(200),
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
-  maxTokens: z.number().finite().int().positive().max(32_000).optional(),
+  maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
   systemPrompt: z.string().max(16_000).optional(),
   searchContext: z.string().max(40_000).optional(),
   tools: z
@@ -411,13 +411,33 @@ export const Route = createFileRoute("/api/chat")({
         const doFetch = (body: Record<string, unknown>) =>
           fetch(targetUrl, {
             method: "POST",
-            headers: obsHeaders,
+            headers: {
+              ...obsHeaders,
+              ...(provider === "nvidia" ? { Accept: "text/event-stream" } : {}),
+            },
             body: JSON.stringify(body),
+            signal: request.signal,
           });
 
         let upstream: Response;
         try {
           upstream = await doFetch(upstreamBody);
+
+          // If OpenRouter returns 404 with a suggested replacement slug (e.g. model moved from free to paid):
+          if (!upstream.ok && upstream.status === 404 && provider === "openrouter") {
+            const peek = await upstream
+              .clone()
+              .text()
+              .catch(() => "");
+            const match = peek.match(/use this slug instead:\s*([-a-zA-Z0-9_./]+)/i);
+            if (match && match[1]) {
+              const suggestedSlug = match[1].trim();
+              console.log(`[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`);
+              const retryBody = { ...upstreamBody, model: suggestedSlug };
+              upstream = await doFetch(retryBody);
+            }
+          }
+
           // Some models (GPT-5 family) require `max_completion_tokens` instead of `max_tokens`.
           if (!upstream.ok && upstream.status === 400 && "max_tokens" in upstreamBody) {
             const peek = await upstream
@@ -431,7 +451,11 @@ export const Route = createFileRoute("/api/chat")({
               upstream = await doFetch(retryBody);
             }
           }
-        } catch (err) {
+        } catch (err: unknown) {
+          const error = err as Error;
+          if (error.name === "AbortError" || request.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
           const durationMs = Date.now() - startTime;
           recordLlmTelemetry({
             provider,
@@ -439,7 +463,7 @@ export const Route = createFileRoute("/api/chat")({
             durationMs,
             statusCode: 502,
             userId,
-            error: (err as Error).message,
+            error: error.message,
           });
           console.error(`[chat] ${cfg.label} fetch failed:`, err);
           return jsonResponse({ error: `Failed to reach ${cfg.label}` }, 502);
@@ -462,6 +486,23 @@ export const Route = createFileRoute("/api/chat")({
             /* ignore */
           }
           console.error(`[chat] ${cfg.label} upstream ${upstream.status}: ${errText}`);
+          if (upstream.status === 404 && provider === "openrouter") {
+            let detail = "";
+            try {
+              const parsed = JSON.parse(errText);
+              detail = parsed?.error?.message || "";
+            } catch {
+              detail = errText;
+            }
+            if (/unavailable for free/i.test(detail)) {
+              return jsonResponse(
+                {
+                  error: `OpenRouter has discontinued this model from its free tier. To use it, add credits on openrouter.ai, or switch to 100% free models: Google Gemini, Groq (Llama 3.3 70B), or OpenRouter Free.`,
+                },
+                404,
+              );
+            }
+          }
           if (upstream.status === 503) {
             return jsonResponse(
               {
@@ -507,7 +548,41 @@ export const Route = createFileRoute("/api/chat")({
         // Ollama now uses the OpenAI-compatible endpoint, so its stream is
         // already standard SSE — no custom parsing needed.
 
-        return new Response(upstream.body, {
+        // Wrap upstream body in a safe ReadableStream so client cancellations/aborts
+        // are handled cleanly without unhandled AbortError exceptions in Node/srvx.
+        const safeStream = new ReadableStream({
+          async start(controller) {
+            const reader = upstream.body!.getReader();
+            try {
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                  controller.close();
+                  break;
+                }
+                controller.enqueue(value);
+              }
+            } catch (err: unknown) {
+              const error = err as Error;
+              if (error?.name !== "AbortError" && !request.signal.aborted) {
+                controller.error(err);
+              } else {
+                try {
+                  controller.close();
+                } catch {
+                  /* ignore */
+                }
+              }
+            } finally {
+              reader.releaseLock();
+            }
+          },
+          cancel(reason) {
+            upstream.body?.cancel(reason).catch(() => {});
+          },
+        });
+
+        return new Response(safeStream, {
           headers: {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
