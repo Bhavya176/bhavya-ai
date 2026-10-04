@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type ArtifactType = "html" | "svg" | "code" | "mermaid" | "markdown";
+export type ArtifactType = "html" | "svg" | "code" | "mermaid" | "markdown" | "react";
 export type DeviceViewport = "desktop" | "tablet" | "mobile";
 
 export interface Artifact {
@@ -29,6 +29,22 @@ export function detectArtifactType(language: string, code: string): ArtifactType
   if (lang === "svg" || code.trim().startsWith("<svg")) return "svg";
   if (lang === "mermaid") return "mermaid";
   if (lang === "md" || lang === "markdown") return "markdown";
+
+  // React / TSX / JSX detection
+  const isReactLang = ["jsx", "tsx", "react"].includes(lang);
+  const hasReactImports = /import\s+.*from\s+['"]react['"]/i.test(code);
+  const hasReactComponent =
+    /(export\s+default\s+function|function\s+[A-Z]\w*|const\s+[A-Z]\w*\s*=\s*\(|return\s*\(\s*<[a-z0-9A-Z])/s.test(
+      code,
+    );
+  if (
+    isReactLang ||
+    hasReactImports ||
+    (["js", "ts", "javascript", "typescript", ""].includes(lang) && hasReactComponent)
+  ) {
+    return "react";
+  }
+
   return "code";
 }
 

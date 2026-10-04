@@ -5,7 +5,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 
-export type Theme = "light" | "dark" | "sepia" | "amoled" | "system";
+export type Theme = "amoled" | "light" | "system";
 
 interface ThemeState {
   theme: Theme;
@@ -15,7 +15,7 @@ interface ThemeState {
 export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
-      theme: "light",
+      theme: "amoled",
       setTheme: (theme) => set({ theme }),
     }),
     {
@@ -31,11 +31,11 @@ function applyClass(theme: Theme) {
   html.classList.remove("dark", "sepia", "amoled");
   let resolved: Theme = theme;
   if (theme === "system") {
-    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "amoled" : "light";
   }
-  if (resolved === "dark") html.classList.add("dark");
-  else if (resolved === "sepia") html.classList.add("sepia");
-  else if (resolved === "amoled") html.classList.add("dark", "amoled");
+  if (resolved === "amoled" || (resolved as string) === "dark") {
+    html.classList.add("dark", "amoled");
+  }
 }
 
 export function ThemeBridge() {

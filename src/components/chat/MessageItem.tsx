@@ -192,7 +192,7 @@ export function MessageItem({
               </details>
             )}
             {message.toolInvocations && message.toolInvocations.length > 0 && (
-              <ToolCallList items={message.toolInvocations} />
+              <ToolCallList items={message.toolInvocations} isStreaming={isStreaming && isLast} />
             )}
             {cleanContent && <Markdown content={cleanContent} streaming={isStreaming && isLast} />}
             {message.generatedImages && message.generatedImages.length > 0 && (

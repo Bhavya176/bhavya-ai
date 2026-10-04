@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect } from "react";
 import {
   X,
   Copy,
@@ -11,6 +11,7 @@ import {
   Tablet,
   Smartphone,
   Sparkles,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,10 +24,13 @@ import { cn } from "@/lib/utils";
 const EXTENSION_MAP: Record<string, string> = {
   html: "html",
   svg: "svg",
+  react: "tsx",
   javascript: "js",
   js: "js",
   typescript: "ts",
   ts: "ts",
+  tsx: "tsx",
+  jsx: "jsx",
   python: "py",
   py: "py",
   markdown: "md",
@@ -35,6 +39,111 @@ const EXTENSION_MAP: Record<string, string> = {
   sql: "sql",
   css: "css",
 };
+
+/**
+ * Builds an interactive, standalone HTML document that mounts and runs
+ * React/TSX/JSX code live with Tailwind CSS, Lucide icons, and error handling.
+ */
+function buildReactSandboxHtml(code: string): string {
+  const escapedCode = JSON.stringify(code);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.4/babel.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@18.3.1",
+      "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime",
+      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+      "lucide-react": "https://esm.sh/lucide-react@0.468.0"
+    }
+  }
+  </script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); border-radius: 4px; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 min-h-screen p-4 sm:p-6 flex flex-col justify-start items-stretch">
+  <div id="root" class="w-full"></div>
+  <div id="error-display" style="display:none; margin-top: 16px; padding: 14px 16px; background: #fef2f2; color: #b91c1c; border: 1px solid #f87171; border-radius: 8px; font-family: monospace; font-size: 12.5px; white-space: pre-wrap; line-height: 1.5;"></div>
+
+  <script type="text/javascript">
+    window.onerror = function(message, source, lineno, colno, error) {
+      var errBox = document.getElementById("error-display");
+      if (errBox) {
+        errBox.style.display = "block";
+        errBox.textContent = "⚠️ Runtime Error:\\n" + (error && error.stack ? error.stack : message);
+      }
+    };
+  </script>
+
+  <script type="text/babel" data-type="module">
+    import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+    import { createRoot } from 'react-dom/client';
+    import * as LucideIcons from 'lucide-react';
+
+    window.React = React;
+    window.useState = useState;
+    window.useEffect = useEffect;
+    window.useRef = useRef;
+    window.useMemo = useMemo;
+    window.useCallback = useCallback;
+    Object.assign(window, LucideIcons);
+
+    const userRawCode = ${escapedCode};
+
+    try {
+      let processed = userRawCode
+        .replace(/import\\s+.*?from\\s+['"]react['"];?/g, '')
+        .replace(/import\\s+.*?from\\s+['"]lucide-react['"];?/g, '');
+
+      let componentName = "App";
+      const defaultExportMatch = processed.match(/export\\s+default\\s+(?:function\\s+(\\w+)|(?:class\\s+)?(\\w+))/);
+      if (defaultExportMatch) {
+        componentName = defaultExportMatch[1] || defaultExportMatch[2] || "App";
+        processed = processed.replace(/export\\s+default\\s+/, '');
+      } else {
+        const funcMatch = processed.match(/(?:function|const|let)\\s+([A-Z]\\w*)/);
+        if (funcMatch) componentName = funcMatch[1];
+      }
+
+      processed = processed.replace(/export\\s+(?:const|let|var|function|class)/g, function(m) {
+        return m.replace('export ', '');
+      });
+
+      const evalCode = processed + "\\n; return typeof " + componentName + " !== 'undefined' ? " + componentName + " : null;";
+      const Comp = new Function("React", "createRoot", "LucideIcons", "useState", "useEffect", "useRef", "useMemo", "useCallback", evalCode)(
+        React, createRoot, LucideIcons, useState, useEffect, useRef, useMemo, useCallback
+      );
+
+      if (Comp) {
+        const root = createRoot(document.getElementById('root'));
+        root.render(React.createElement(Comp));
+      } else {
+        document.getElementById('root').innerHTML = '<div style="padding: 32px 16px; text-align: center; color: #64748b; font-size: 13px;">No React component found. Define a component like <code>export default function App() { return &lt;div&gt;Hello&lt;/div&gt;; }</code></div>';
+      }
+    } catch (err) {
+      const errBox = document.getElementById("error-display");
+      if (errBox) {
+        errBox.style.display = "block";
+        errBox.textContent = "⚠️ Compile/Syntax Error:\\n" + (err.stack || err.message);
+      }
+    }
+  </script>
+</body>
+</html>`;
+}
 
 export function ArtifactsCanvas() {
   const { activeArtifact, isOpen, tab, device, closeArtifact, setTab, setDevice, updateContent } =
@@ -64,57 +173,56 @@ export function ArtifactsCanvas() {
   };
 
   const handleDownload = () => {
-    try {
-      const ext =
-        EXTENSION_MAP[activeArtifact.language.toLowerCase()] || activeArtifact.language || "txt";
-      const filename = `${activeArtifact.title.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}.${ext}`;
-      const blob = new Blob([localCode], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      toast.success(`Downloaded ${filename}`);
-    } catch {
-      toast.error("Download failed");
-    }
-  };
-
-  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const val = e.target.value;
-    setLocalCode(val);
-    updateContent(val);
+    const ext =
+      EXTENSION_MAP[activeArtifact.language.toLowerCase()] ||
+      EXTENSION_MAP[activeArtifact.type] ||
+      "txt";
+    const filename = `${activeArtifact.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.${ext}`;
+    const blob = new Blob([localCode], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Downloaded ${filename}`);
   };
 
   const handleRefresh = () => {
-    setIframeKey((k) => k + 1);
-    toast.info("Preview refreshed");
+    setIframeKey((prev) => prev + 1);
+    toast.info("Sandbox preview reloaded");
+  };
+
+  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const newCode = e.target.value;
+    setLocalCode(newCode);
+    updateContent(newCode);
   };
 
   const isHtml = activeArtifact.type === "html";
   const isSvg = activeArtifact.type === "svg";
+  const isReact = activeArtifact.type === "react";
   const isMermaid = activeArtifact.type === "mermaid";
   const isMarkdown = activeArtifact.type === "markdown";
-  const isPreviewable = isHtml || isSvg || isMermaid || isMarkdown;
+  const isPreviewable = isHtml || isSvg || isReact || isMermaid || isMarkdown;
 
   const deviceWidthClass =
     device === "mobile" ? "max-w-[375px]" : device === "tablet" ? "max-w-[768px]" : "w-full";
 
   return (
-    <aside className="relative flex h-full w-full flex-col border-l border-border bg-card shadow-2xl transition-all md:w-[480px] lg:w-[560px] xl:w-[640px] z-30 shrink-0">
+    <aside className="relative flex h-full w-full flex-col border-l border-border bg-card shadow-2xl transition-all md:w-[500px] lg:w-[600px] xl:w-[700px] z-30 shrink-0">
       {/* Top Header Bar */}
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-border/80 bg-muted/40 px-3.5 backdrop-blur-md">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/15 text-primary">
-            <Sparkles className="h-4 w-4" />
+            {isReact ? <Layers className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           </div>
           <div className="min-w-0">
             <h3 className="truncate text-xs font-semibold text-foreground">
               {activeArtifact.title}
             </h3>
             <span className="rounded bg-muted px-1.5 py-0.2 font-mono text-[10px] text-muted-foreground uppercase">
-              {activeArtifact.language || activeArtifact.type}
+              {isReact ? "React Sandbox" : activeArtifact.language || activeArtifact.type}
             </span>
           </div>
         </div>
@@ -184,8 +292,8 @@ export function ArtifactsCanvas() {
         </div>
       </div>
 
-      {/* Sub-header toolbar: Viewports for HTML previews */}
-      {tab === "preview" && isHtml && (
+      {/* Sub-header toolbar: Viewports for HTML & React previews */}
+      {tab === "preview" && (isHtml || isReact) && (
         <div className="flex h-9 shrink-0 items-center justify-between border-b border-border/60 bg-muted/20 px-3.5 text-xs text-muted-foreground">
           <div className="flex items-center gap-1">
             <button
@@ -248,6 +356,23 @@ export function ArtifactsCanvas() {
       <div className="relative flex-1 min-h-0 overflow-hidden bg-background">
         {tab === "preview" && isPreviewable ? (
           <div className="flex h-full w-full items-center justify-center overflow-auto bg-muted/15 p-2 sm:p-4">
+            {isReact && (
+              <div
+                className={cn(
+                  "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
+                  deviceWidthClass,
+                )}
+              >
+                <iframe
+                  key={iframeKey}
+                  srcDoc={buildReactSandboxHtml(localCode)}
+                  title="React Sandbox Live Preview"
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  className="h-full w-full border-0"
+                />
+              </div>
+            )}
+
             {isHtml && (
               <div
                 className={cn(

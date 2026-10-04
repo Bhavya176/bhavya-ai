@@ -76,6 +76,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
   const isExecutable =
     lang === "js" || lang === "javascript" || lang === "ts" || lang === "typescript";
   const isHtmlPreviewable = lang === "html" || lang === "svg";
+  const isReact = detectArtifactType(lang, code) === "react";
   const displayLang = LANGUAGE_LABELS[lang] || (lang ? lang.toUpperCase() : "Code");
 
   const handleCopy = async () => {
@@ -156,10 +157,10 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
             size="sm"
             onClick={handleOpenCanvas}
             className="h-6 gap-1 px-2 text-[11px] font-medium border-primary/30 bg-primary/10 text-primary hover:bg-primary/20 hover:border-primary/50 cursor-pointer shadow-2xs"
-            title="Open in Canvas Live Preview"
+            title={isReact ? "Open in Live React Sandbox" : "Open in Canvas Live Preview"}
           >
             <Sparkles className="h-2.5 w-2.5 fill-current" />
-            <span>Canvas</span>
+            <span>{isReact ? "React Sandbox" : "Canvas"}</span>
           </Button>
 
           {isExecutable && (

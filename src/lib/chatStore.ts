@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { ChatMessage, Conversation, Folder, MessageVersion } from "./types";
 import { DEFAULT_MODEL_ID } from "./models";
+import { indexedDbStorage } from "./indexedDbStorage";
 
 interface ChatState {
   conversations: Conversation[];
@@ -301,59 +302,7 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: "chatgpt-clone-store-v1",
-      storage: createJSONStorage(() => ({
-        getItem: (name: string) => {
-          try {
-            return localStorage.getItem(name);
-          } catch {
-            return null;
-          }
-        },
-        setItem: (name: string, value: string) => {
-          try {
-            localStorage.setItem(name, value);
-          } catch (err) {
-            console.warn("[chatStore] localStorage quota exceeded or unavailable:", err);
-            try {
-              // Attempt to recover by pruning heavy base64 image data in older conversations
-              const parsed = JSON.parse(value) as {
-                state?: { conversations?: Array<{ messages?: Array<Record<string, unknown>> }> };
-              };
-              if (parsed?.state?.conversations && Array.isArray(parsed.state.conversations)) {
-                const pruned = {
-                  ...parsed,
-                  state: {
-                    ...parsed.state,
-                    conversations: parsed.state.conversations.map((c, idx) => {
-                      if (idx > 3) {
-                        return {
-                          ...c,
-                          messages: (c.messages ?? []).map((m) => ({
-                            ...m,
-                            images: undefined,
-                            generatedImages: undefined,
-                          })),
-                        };
-                      }
-                      return c;
-                    }),
-                  },
-                };
-                localStorage.setItem(name, JSON.stringify(pruned));
-              }
-            } catch {
-              /* ignore fallback */
-            }
-          }
-        },
-        removeItem: (name: string) => {
-          try {
-            localStorage.removeItem(name);
-          } catch {
-            /* ignore */
-          }
-        },
-      })),
+      storage: createJSONStorage(() => indexedDbStorage),
     },
   ),
 );

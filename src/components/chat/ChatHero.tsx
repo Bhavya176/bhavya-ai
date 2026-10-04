@@ -121,12 +121,6 @@ export function ChatHero({ modelLabel, onSelectPrompt }: ChatHeroProps) {
 
   return (
     <div className="relative flex h-full w-full flex-col items-center justify-center px-4 py-2 select-none overflow-hidden max-h-[calc(100vh-180px)]">
-      {/* Subtle ambient animated glow */}
-      <div
-        className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/10 blur-3xl"
-        aria-hidden
-      />
-
       <div className="relative z-10 mx-auto flex w-full max-w-xl flex-col items-center text-center">
         {/* Compact Logo Badge with glowing pulse */}
         <div className="group relative mb-2.5 animate-message-in">

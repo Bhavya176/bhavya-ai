@@ -11,6 +11,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS } from "@/lib/models";
+import {
+  injectObservabilityHeaders,
+  getObservabilityUrl,
+  recordLlmTelemetry,
+} from "@/lib/llmObservability";
 
 /** Verify the Authorization: Bearer <jwt> header against Supabase. Returns
  * the user id on success, null on any failure. */
@@ -387,17 +392,26 @@ export const Route = createFileRoute("/api/chat")({
           upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
         }
 
+        const startTime = Date.now();
+        const baseHeaders: Record<string, string> = {
+          Authorization: `Bearer ${apiKey}`,
+          ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
+          "Content-Type": "application/json",
+          ...(provider === "openrouter"
+            ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
+            : {}),
+        };
+        const obsHeaders = injectObservabilityHeaders(baseHeaders, {
+          provider,
+          modelId,
+          userId,
+        });
+        const targetUrl = getObservabilityUrl(cfg.url, provider);
+
         const doFetch = (body: Record<string, unknown>) =>
-          fetch(cfg.url, {
+          fetch(targetUrl, {
             method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
-              "Content-Type": "application/json",
-              ...(provider === "openrouter"
-                ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
-                : {}),
-            },
+            headers: obsHeaders,
             body: JSON.stringify(body),
           });
 
@@ -418,9 +432,27 @@ export const Route = createFileRoute("/api/chat")({
             }
           }
         } catch (err) {
+          const durationMs = Date.now() - startTime;
+          recordLlmTelemetry({
+            provider,
+            modelId,
+            durationMs,
+            statusCode: 502,
+            userId,
+            error: (err as Error).message,
+          });
           console.error(`[chat] ${cfg.label} fetch failed:`, err);
           return jsonResponse({ error: `Failed to reach ${cfg.label}` }, 502);
         }
+
+        const durationMs = Date.now() - startTime;
+        recordLlmTelemetry({
+          provider,
+          modelId,
+          durationMs,
+          statusCode: upstream.status,
+          userId,
+        });
 
         if (!upstream.ok || !upstream.body) {
           let errText = "";

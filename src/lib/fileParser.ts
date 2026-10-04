@@ -204,14 +204,36 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     fr.readAsDataURL(file);
   });
 
+  if (isPdf) {
+    const { extractTextFromPDF, chunkDocument, formatRAGContext } = await import("./documentRAG");
+    const { text: pdfText, pageCount } = await extractTextFromPDF(file);
+
+    let extractedText = pdfText;
+    if (pdfText.length > 25000) {
+      // Run smart chunking for large PDFs to fit LLM window seamlessly
+      const chunks = chunkDocument(pdfText, name, 1200, 200);
+      extractedText = formatRAGContext(chunks.slice(0, 10), name, pageCount);
+    } else {
+      extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
+    }
+
+    return {
+      dataUrl,
+      mimeType: "application/pdf",
+      name,
+      sizeBytes,
+      lineCount: pageCount,
+      fileType: "pdf",
+      extractedText,
+    };
+  }
+
   return {
     dataUrl,
-    mimeType: file.type || (isPdf ? "application/pdf" : "application/octet-stream"),
+    mimeType: file.type || "application/octet-stream",
     name,
     sizeBytes,
-    fileType: isPdf ? "pdf" : "document",
-    extractedText: isPdf
-      ? `[Attached PDF Document: "${name}" (${(sizeBytes / 1024).toFixed(1)} KB)]`
-      : undefined,
+    fileType: "document",
+    extractedText: undefined,
   };
 }

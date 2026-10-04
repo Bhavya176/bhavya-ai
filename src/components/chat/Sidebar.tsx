@@ -27,6 +27,7 @@ import {
   Plus,
   FolderEdit,
   Sparkles,
+  KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +41,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
 import { useMemoryStore } from "@/lib/memoryStore";
+import { useSettingsStore } from "@/lib/settingsStore";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./SettingsDialog";
 import { PromptsDialog } from "./PromptsDialog";
@@ -110,6 +112,7 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"keys" | "defaults" | "appearance">("keys");
   const [promptsOpen, setPromptsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
@@ -118,6 +121,12 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+
+  const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const byokCount = useMemo(() => {
+    return Object.values(apiKeys).filter((k) => !!k?.trim()).length;
+  }, [apiKeys]);
+  const hasBYOK = byokCount > 0;
 
   const memoryCount = useMemoryStore((s) => s.facts.length);
   const memoryEnabled = useMemoryStore((s) => s.enabled);
@@ -608,8 +617,63 @@ export function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
+      {/* BYOK Workspace Indicator Widget */}
+      <div className="px-2 pt-2 pb-1 border-t border-sidebar-border/60">
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsTab("keys");
+            setSettingsOpen(true);
+          }}
+          className={`group flex w-full items-center justify-between rounded-xl border p-2.5 text-left transition-all ${
+            hasBYOK
+              ? "border-emerald-500/30 bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-transparent hover:border-emerald-500/50 hover:bg-emerald-500/15"
+              : "border-primary/30 bg-primary/5 hover:border-primary/50 hover:bg-primary/10"
+          }`}
+          title={
+            hasBYOK
+              ? "BYOK Active: Unlimited Inference & Zero Markup"
+              : "Connect your API key to chat. Free keys available from Google Gemini & Groq."
+          }
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                hasBYOK
+                  ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  : "bg-primary/20 text-primary"
+              }`}
+            >
+              {hasBYOK ? <Sparkles className="h-4 w-4" /> : <KeyRound className="h-4 w-4" />}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-foreground">
+                  {hasBYOK ? "BYOK Workspace" : "Connect API Key"}
+                </span>
+                <span
+                  className={`rounded-full px-1.5 py-0.2 text-[9px] font-medium ${
+                    hasBYOK
+                      ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                      : "bg-primary/20 text-primary font-semibold"
+                  }`}
+                >
+                  {hasBYOK ? "Active" : "Free Keys"}
+                </span>
+              </div>
+              <p className="truncate text-[10px] text-muted-foreground">
+                {hasBYOK
+                  ? `${byokCount} key${byokCount > 1 ? "s" : ""} connected • Private`
+                  : "Tap to add Gemini or Groq key"}
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        </button>
+      </div>
+
       {/* Footer Navigation & Settings */}
-      <div className="border-t border-sidebar-border px-2 py-2 space-y-0.5">
+      <div className="px-2 py-2 space-y-0.5">
         <Button
           variant="ghost"
           className="h-8 w-full justify-start gap-2 px-2 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
@@ -621,7 +685,10 @@ export function Sidebar({ onClose }: SidebarProps) {
         <Button
           variant="ghost"
           className="h-8 w-full justify-start gap-2 px-2 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => {
+            setSettingsTab("keys");
+            setSettingsOpen(true);
+          }}
         >
           <Settings className="h-3.5 w-3.5" />
           <span>Settings & API keys</span>
@@ -632,7 +699,7 @@ export function Sidebar({ onClose }: SidebarProps) {
       </div>
 
       {/* Dialogs */}
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} defaultTab={settingsTab} />
       <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
       <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
       <FolderDialog

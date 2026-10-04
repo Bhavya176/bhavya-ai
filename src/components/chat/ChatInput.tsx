@@ -383,7 +383,7 @@ export function ChatInput({
 
       <div
         className={cn(
-          "rounded-[1.75rem] border border-border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_6%,transparent),0_10px_30px_-16px_color-mix(in_oklab,var(--foreground)_22%,transparent)] transition-all focus-within:border-ring/60 focus-within:shadow-[0_2px_4px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_16px_40px_-18px_color-mix(in_oklab,var(--foreground)_28%,transparent)]",
+          "rounded-[1.75rem] border border-border/80 bg-card/80 backdrop-blur-xl shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_6%,transparent),0_10px_30px_-16px_color-mix(in_oklab,var(--foreground)_22%,transparent)] transition-all focus-within:border-ring/60 focus-within:shadow-[0_2px_4px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_16px_40px_-18px_color-mix(in_oklab,var(--foreground)_28%,transparent)]",
           isImageMode && "border-primary/40 focus-within:border-primary/60",
         )}
       >

@@ -23,7 +23,7 @@ export interface SharedConversation {
 }
 
 export const getSharedConversation = createServerFn({ method: "GET" })
-  .inputValidator((d: { shareId: string }) => d)
+  .validator((d: { shareId: string }) => d)
   .handler(async ({ data }): Promise<SharedConversation | null> => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const shareId = (data.shareId || "").trim();
@@ -72,7 +72,7 @@ function randomShareId(): string {
 
 export const setConversationShare = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(
+  .validator(
     (d: { conversationId: string; enabled: boolean; title?: string; modelId?: string }) => d,
   )
   .handler(async ({ data, context }) => {
@@ -118,7 +118,7 @@ export const setConversationShare = createServerFn({ method: "POST" })
 
 export const getConversationShareState = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { conversationId: string }) => d)
+  .validator((d: { conversationId: string }) => d)
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
     const { data: row } = await supabase

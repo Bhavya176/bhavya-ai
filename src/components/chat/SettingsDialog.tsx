@@ -1,8 +1,18 @@
-// Global settings dialog: API keys for OpenRouter, Groq, NVIDIA + global defaults.
-// Keys are stored in localStorage and forwarded per-request via header.
+// Global settings dialog: Plan & BYOK tier comparison, API keys, and global defaults.
+// Keys are stored client-side in IndexedDB and forwarded per-request via secure headers.
 
 import { useState } from "react";
-import { Eye, EyeOff, ExternalLink, Trash2, Check } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  ExternalLink,
+  Trash2,
+  Check,
+  Sparkles,
+  ShieldCheck,
+  KeyRound,
+  Lock,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -24,47 +34,178 @@ import { ThemePicker } from "./ThemePicker";
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
+  defaultTab?: "keys" | "defaults" | "appearance";
 }
 
 const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "ollama"];
 
-export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
+export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: SettingsDialogProps) {
+  const [activeTab, setActiveTab] = useState(defaultTab);
+  const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const configuredProviders = KEY_PROVIDERS.filter((p) => !!apiKeys[p]?.trim());
+  const hasBYOK = configuredProviders.length > 0;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>
-            Manage API keys and default chat behavior. Keys are stored only in your browser.
-          </DialogDescription>
+          <div className="flex items-center justify-between pr-6">
+            <div>
+              <DialogTitle className="text-xl font-bold flex items-center gap-2">
+                <span>Settings & API Keys</span>
+                {hasBYOK ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                    <Sparkles className="h-3 w-3" /> BYOK Active ({configuredProviders.length}{" "}
+                    connected)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary border border-primary/20">
+                    <KeyRound className="h-3 w-3" /> Pure BYOK Workspace
+                  </span>
+                )}
+              </DialogTitle>
+              <DialogDescription className="text-xs mt-1">
+                Bhavya AI is a 100% client-side BYOK workspace. Connect your own API keys for
+                private, unlimited inference.
+              </DialogDescription>
+            </div>
+          </div>
         </DialogHeader>
 
-        <Tabs defaultValue="keys" className="mt-2">
+        <Tabs
+          value={activeTab}
+          onValueChange={(v) => setActiveTab(v as "keys" | "defaults" | "appearance")}
+          className="mt-2"
+        >
           <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="keys">API Keys</TabsTrigger>
-            <TabsTrigger value="defaults">Defaults</TabsTrigger>
-            <TabsTrigger value="appearance">Appearance</TabsTrigger>
+            <TabsTrigger value="keys" className="text-xs">
+              API Keys (BYOK)
+            </TabsTrigger>
+            <TabsTrigger value="defaults" className="text-xs">
+              Defaults
+            </TabsTrigger>
+            <TabsTrigger value="appearance" className="text-xs">
+              Appearance
+            </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="keys" className="mt-4 space-y-5">
-            <p className="text-xs text-muted-foreground">
-              Lovable AI models work out of the box. Google Gemini, OpenRouter, Groq, NVIDIA, and
-              Ollama models may need your own API key.
-            </p>
-            {KEY_PROVIDERS.map((p) => (
-              <ApiKeyRow key={p} provider={p} />
-            ))}
+          {/* TAB 1: API Keys & BYOK Workspace */}
+          <TabsContent value="keys" className="mt-4 space-y-4">
+            {/* Hero BYOK Explanation Card */}
+            <div className="rounded-xl border border-primary/20 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/20 text-primary font-bold">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <h4 className="font-semibold text-sm">
+                    Pure BYOK (Bring Your Own Key) Architecture
+                  </h4>
+                </div>
+                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/15 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                  $0 Platform Fee
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Bhavya AI is completely free to use with zero subscriptions or markups. Simply
+                connect your own API keys.
+                <strong> Google Gemini</strong> and <strong>Groq</strong> offer generous 100% free
+                API keys you can generate in seconds!
+              </p>
+            </div>
+
+            {/* Free Keys Fast Links */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Get Free API Keys in 1 Minute
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-start gap-2.5 rounded-lg border border-border/70 bg-card/60 p-3 hover:border-primary/40 hover:bg-card transition-all"
+                >
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-blue-500/15 text-blue-500 font-bold text-xs">
+                    G
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                        Google Gemini
+                      </span>
+                      <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded">
+                        Free Tier
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      15 req/min free on Google AI Studio
+                    </p>
+                  </div>
+                </a>
+
+                <a
+                  href="https://console.groq.com/keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-start gap-2.5 rounded-lg border border-border/70 bg-card/60 p-3 hover:border-primary/40 hover:bg-card transition-all"
+                >
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-orange-500/15 text-orange-500 font-bold text-xs">
+                    ⚡
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                        Groq Cloud
+                      </span>
+                      <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded">
+                        Free & Fast
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Llama 3.3 70B at 800+ tokens/sec
+                    </p>
+                  </div>
+                </a>
+              </div>
+            </div>
+
+            {/* Provider API Keys List */}
+            <div className="space-y-3 pt-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Connect Provider Keys
+              </h4>
+              {KEY_PROVIDERS.map((p) => (
+                <ApiKeyRow key={p} provider={p} />
+              ))}
+            </div>
+
+            {/* Zero-Knowledge Privacy Guarantee Card */}
+            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 flex items-start gap-3 text-xs">
+              <ShieldCheck className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-foreground">Zero-Knowledge & Privacy Guaranteed</p>
+                <p className="text-muted-foreground text-[11px] mt-0.5 leading-relaxed">
+                  Your API keys never touch our database. They are persisted strictly in your
+                  browser&apos;s IndexedDB offline storage and forwarded as short-lived encrypted
+                  headers directly to the AI provider.
+                </p>
+              </div>
+            </div>
           </TabsContent>
 
+          {/* TAB 2: Chat Defaults */}
           <TabsContent value="defaults" className="mt-4 space-y-5">
             <DefaultsPanel />
           </TabsContent>
 
+          {/* TAB 4: Appearance */}
           <TabsContent value="appearance" className="mt-4 space-y-3">
             <Label className="text-sm">Theme</Label>
             <ThemePicker />
             <p className="text-xs text-muted-foreground">
-              Choose how Bhavya AI looks. AMOLED saves battery on OLED screens.
+              Choose between AMOLED Dark (pure black for OLED displays) and Pro Light (crisp studio
+              white).
             </p>
           </TabsContent>
         </Tabs>

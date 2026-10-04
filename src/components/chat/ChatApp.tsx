@@ -25,6 +25,7 @@ import { CompareInline } from "./CompareInline";
 import { VoiceMode } from "./VoiceMode";
 import { AgentPicker } from "./AgentPicker";
 import { ChatHero } from "./ChatHero";
+import { AmbientBackground } from "./AmbientBackground";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { ArtifactsCanvas } from "./ArtifactsCanvas";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
@@ -601,9 +602,12 @@ export function ChatApp() {
         </SheetContent>
       </Sheet>
 
-      <main className="flex h-full min-w-0 flex-1 flex-col">
+      <main className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Full-viewport ambient animated background (spans header, chat, and footer) */}
+        <AmbientBackground />
+
         <header
-          className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/70 bg-background/80 px-2 backdrop-blur-xl md:gap-2 md:px-3"
+          className="relative z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/40 bg-background/25 px-2 backdrop-blur-md md:gap-2 md:px-3"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
         >
           {!sidebarOpen && (
@@ -768,7 +772,7 @@ export function ChatApp() {
               />
             </div>
 
-            <div className="shrink-0">
+            <div className="relative z-10 shrink-0 bg-transparent">
               <ChatInput
                 modelId={modelId}
                 onModelChange={(id) => active && setModel(active.id, id)}
