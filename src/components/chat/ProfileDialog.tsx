@@ -93,11 +93,7 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
             className="group relative h-20 w-20 overflow-hidden rounded-full border border-border bg-muted text-muted-foreground"
           >
             {profile?.avatar_url ? (
-              <img
-                src={profile.avatar_url}
-                alt="avatar"
-                className="h-full w-full object-cover"
-              />
+              <img src={profile.avatar_url} alt="avatar" className="h-full w-full object-cover" />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-xl font-semibold">
                 {initials || "?"}

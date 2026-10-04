@@ -14,21 +14,9 @@ interface ChatState {
   togglePin: (id: string) => void;
   setActive: (id: string) => void;
   addMessage: (conversationId: string, msg: ChatMessage) => void;
-  updateMessage: (
-    conversationId: string,
-    messageId: string,
-    patch: Partial<ChatMessage>,
-  ) => void;
-  appendToMessage: (
-    conversationId: string,
-    messageId: string,
-    chunk: string,
-  ) => void;
-  appendToReasoning: (
-    conversationId: string,
-    messageId: string,
-    chunk: string,
-  ) => void;
+  updateMessage: (conversationId: string, messageId: string, patch: Partial<ChatMessage>) => void;
+  appendToMessage: (conversationId: string, messageId: string, chunk: string) => void;
+  appendToReasoning: (conversationId: string, messageId: string, chunk: string) => void;
   truncateAfter: (conversationId: string, messageId: string) => void;
   setModel: (conversationId: string, modelId: string) => void;
   setSystemPrompt: (conversationId: string, prompt: string) => void;
@@ -88,8 +76,7 @@ export const useChatStore = create<ChatState>()(
           const remaining = s.conversations.filter((c) => c.id !== id);
           return {
             conversations: remaining,
-            activeId:
-              s.activeId === id ? (remaining[0]?.id ?? null) : s.activeId,
+            activeId: s.activeId === id ? (remaining[0]?.id ?? null) : s.activeId,
           };
         });
       },
@@ -120,10 +107,7 @@ export const useChatStore = create<ChatState>()(
             return {
               ...c,
               messages,
-              title:
-                c.title === "New chat" || !c.title
-                  ? deriveTitle(messages)
-                  : c.title,
+              title: c.title === "New chat" || !c.title ? deriveTitle(messages) : c.title,
               updatedAt: Date.now(),
             };
           }),
@@ -137,9 +121,7 @@ export const useChatStore = create<ChatState>()(
               ? c
               : {
                   ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === messageId ? { ...m, ...patch } : m,
-                  ),
+                  messages: c.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m)),
                   updatedAt: Date.now(),
                 },
           ),
@@ -154,9 +136,7 @@ export const useChatStore = create<ChatState>()(
               : {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === messageId
-                      ? { ...m, content: m.content + chunk }
-                      : m,
+                    m.id === messageId ? { ...m, content: m.content + chunk } : m,
                   ),
                   updatedAt: Date.now(),
                 },
@@ -172,9 +152,7 @@ export const useChatStore = create<ChatState>()(
               : {
                   ...c,
                   messages: c.messages.map((m) =>
-                    m.id === messageId
-                      ? { ...m, reasoning: (m.reasoning || "") + chunk }
-                      : m,
+                    m.id === messageId ? { ...m, reasoning: (m.reasoning || "") + chunk } : m,
                   ),
                   updatedAt: Date.now(),
                 },
@@ -248,7 +226,17 @@ export const useChatStore = create<ChatState>()(
               messages: c.messages.map((m) => {
                 if (m.id !== messageId) return m;
                 const variants = m.variants ?? [];
-                return { ...m, variants: [variant, ...variants], variantIndex: 0 };
+                const alreadySaved = variants.some(
+                  (v) =>
+                    v.content === variant.content &&
+                    v.createdAt === variant.createdAt &&
+                    v.modelId === variant.modelId,
+                );
+                return {
+                  ...m,
+                  variants: alreadySaved ? variants : [variant, ...variants],
+                  variantIndex: 0,
+                };
               }),
             };
           }),
@@ -266,16 +254,10 @@ export const useChatStore = create<ChatState>()(
                 const variants = m.variants ?? [];
                 if (variants.length === 0) return m;
                 const cur = m.variantIndex ?? 0;
-                // 0 = current content, 1..n = variants
                 let next = direction === "next" ? cur + 1 : cur - 1;
-                if (next < 0) next = variants.length;
-                if (next > variants.length) next = 0;
-                if (next === 0) {
-                  // Restore the "current" version — nothing stored as variant 0,
-                  // the current fields ARE the latest. We need to keep them.
-                  return { ...m, variantIndex: 0 };
-                }
-                const v = variants[next - 1];
+                if (next < 0) next = variants.length - 1;
+                if (next >= variants.length) next = 0;
+                const v = variants[next];
                 return {
                   ...m,
                   content: v.content,
@@ -334,7 +316,9 @@ export const useChatStore = create<ChatState>()(
             console.warn("[chatStore] localStorage quota exceeded or unavailable:", err);
             try {
               // Attempt to recover by pruning heavy base64 image data in older conversations
-              const parsed = JSON.parse(value) as { state?: { conversations?: Array<{ messages?: Array<Record<string, unknown>> }> } };
+              const parsed = JSON.parse(value) as {
+                state?: { conversations?: Array<{ messages?: Array<Record<string, unknown>> }> };
+              };
               if (parsed?.state?.conversations && Array.isArray(parsed.state.conversations)) {
                 const pruned = {
                   ...parsed,

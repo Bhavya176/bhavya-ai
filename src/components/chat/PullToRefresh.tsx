@@ -89,10 +89,7 @@ export function PullToRefresh({
           }}
         >
           <RefreshCw
-            className={cn(
-              "h-4 w-4 text-primary",
-              refreshing && "animate-spin",
-            )}
+            className={cn("h-4 w-4 text-primary", refreshing && "animate-spin")}
             style={{
               transform: refreshing ? undefined : `rotate(${progress * 270}deg)`,
               transition: active.current ? "none" : "transform 200ms ease",

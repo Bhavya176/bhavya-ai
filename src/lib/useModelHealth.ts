@@ -55,9 +55,7 @@ async function fetchHealth(force = false): Promise<ModelHealth | null> {
 }
 
 export function useModelHealth() {
-  const [health, setHealth] = useState<ModelHealth | null>(
-    () => memoryCache ?? loadFromStorage(),
-  );
+  const [health, setHealth] = useState<ModelHealth | null>(() => memoryCache ?? loadFromStorage());
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {

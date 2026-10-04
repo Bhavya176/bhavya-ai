@@ -40,29 +40,31 @@ export const Route = createFileRoute("/api/public/hooks/refresh-models")({
   server: {
     handlers: {
       POST: handler,
-      GET: handler, // allow manual trigger from browser too
+      GET: handler,
     },
   },
 });
 
-// Cooldown to prevent abuse: anonymous callers can only trigger a refresh
-// once per hour. Authorized callers (X-Hook-Secret matching HOOK_REFRESH_SECRET)
-// bypass the cooldown — use this from pg_cron / scheduled jobs.
+// This route writes the registry through the service role, so it must only be
+// invoked by the scheduler or an operator that holds the hook secret.
 const COOLDOWN_MS = 60 * 60 * 1000;
 let lastRunAt = 0;
 
 async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
-  const authorized = !!secret && provided === secret;
-  if (!authorized) {
-    const since = Date.now() - lastRunAt;
-    if (since < COOLDOWN_MS) {
-      return Response.json(
-        { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
-        { status: 429 },
-      );
-    }
+  if (!secret) {
+    return Response.json({ ok: false, error: "hook_not_configured" }, { status: 503 });
+  }
+  if (provided !== secret) {
+    return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+  }
+  const since = Date.now() - lastRunAt;
+  if (since < COOLDOWN_MS) {
+    return Response.json(
+      { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
+      { status: 429 },
+    );
   }
   lastRunAt = Date.now();
   try {
@@ -131,9 +133,7 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
   if (!res.ok) throw new Error(`OpenRouter ${res.status}`);
   const body = (await res.json()) as { data: ORModel[] };
   const free = body.data.filter(
-    (m) =>
-      m.id?.endsWith(":free") ||
-      (m.pricing?.prompt === "0" && m.pricing?.completion === "0"),
+    (m) => m.id?.endsWith(":free") || (m.pricing?.prompt === "0" && m.pricing?.completion === "0"),
   );
   const now = new Date().toISOString();
   return free.map((m) => {
@@ -158,16 +158,18 @@ async function fetchGroqFreeModels(): Promise<RegistryRow[]> {
   if (!res.ok) throw new Error(`Groq ${res.status}`);
   const html = await res.text();
   const now = new Date().toISOString();
-  return parseGroqRateLimitRows(html).filter(isGroqChatModel).map((row) => ({
-    model_id: `groq/${row.modelId}`,
-    provider: "groq",
-    label: titleFromModelId(row.modelId),
-    description: `Free plan: ${row.rpm} RPM · ${row.tpm} TPM`,
-    badge: "Groq",
-    enabled: true,
-    source: "groq",
-    updated_at: now,
-  }));
+  return parseGroqRateLimitRows(html)
+    .filter(isGroqChatModel)
+    .map((row) => ({
+      model_id: `groq/${row.modelId}`,
+      provider: "groq",
+      label: titleFromModelId(row.modelId),
+      description: `Free plan: ${row.rpm} RPM · ${row.tpm} TPM`,
+      badge: "Groq",
+      enabled: true,
+      source: "groq",
+      updated_at: now,
+    }));
 }
 
 async function fetchNvidiaPreviewModels(): Promise<RegistryRow[]> {
@@ -197,8 +199,7 @@ async function fetchNvidiaPreviewModels(): Promise<RegistryRow[]> {
       ?.unresolvedValues?.includes("nim_type_preview");
     if (!isPreview) continue;
     const publisher =
-      labels.find((l) => l.key === "publisher")?.unresolvedValues?.[0] ??
-      (r.orgName as string);
+      labels.find((l) => l.key === "publisher")?.unresolvedValues?.[0] ?? (r.orgName as string);
     const name = r.name as string;
     if (!name || !publisher) continue;
     if (!isNvidiaChatModel(name, labels)) continue;
@@ -234,7 +235,11 @@ function isNvidiaChatModel(
     return false;
   }
   // Keep chat/instruct/reasoning text models.
-  if (/instruct|chat|reasoning|thinking|-it$|-it-|nemotron|qwen|llama|mistral|gemma|glm|gpt|step|seed|magistral|minimax/i.test(name)) {
+  if (
+    /instruct|chat|reasoning|thinking|-it$|-it-|nemotron|qwen|llama|mistral|gemma|glm|gpt|step|seed|magistral|minimax/i.test(
+      name,
+    )
+  ) {
     return true;
   }
   // Fall back to label-based check.
@@ -246,7 +251,12 @@ function parseGroqRateLimitRows(html: string): GroqLimitRow[] {
   const rows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)];
   return rows.flatMap((match) => {
     const cells = [...match[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map((cell) =>
-      decodeHtml(cell[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()),
+      decodeHtml(
+        cell[1]
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ),
     );
     if (cells.length < 5) return [];
     const [modelId, rpm, rpd, tpm, tpd] = cells;

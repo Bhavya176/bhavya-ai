@@ -4,14 +4,50 @@ import { Check, Sun, Moon, BookOpen, Smartphone, Monitor } from "lucide-react";
 import { useThemeStore, type Theme } from "@/lib/themeStore";
 import { cn } from "@/lib/utils";
 
-interface Opt { id: Theme; label: string; icon: React.ReactNode; desc: string; swatch: string[] }
+interface Opt {
+  id: Theme;
+  label: string;
+  icon: React.ReactNode;
+  desc: string;
+  swatch: string[];
+}
 
 const OPTS: Opt[] = [
-  { id: "light",  label: "Light",  icon: <Sun className="h-3.5 w-3.5" />,        desc: "Warm cream paper",         swatch: ["#faf6ef", "#e8dfcb", "#c45a2c"] },
-  { id: "dark",   label: "Dark",   icon: <Moon className="h-3.5 w-3.5" />,       desc: "Warm dusk",                swatch: ["#26211b", "#3a322a", "#d4844a"] },
-  { id: "sepia",  label: "Sepia",  icon: <BookOpen className="h-3.5 w-3.5" />,   desc: "Easy on the eyes",         swatch: ["#f4ecd8", "#e1d5b8", "#6b4423"] },
-  { id: "amoled", label: "AMOLED", icon: <Smartphone className="h-3.5 w-3.5" />, desc: "Pure black for OLED",       swatch: ["#000000", "#0a0a0a", "#d4844a"] },
-  { id: "system", label: "System", icon: <Monitor className="h-3.5 w-3.5" />,    desc: "Follow OS preference",     swatch: ["#ffffff", "#26211b", "#888888"] },
+  {
+    id: "light",
+    label: "Light",
+    icon: <Sun className="h-3.5 w-3.5" />,
+    desc: "Warm cream paper",
+    swatch: ["#faf6ef", "#e8dfcb", "#c45a2c"],
+  },
+  {
+    id: "dark",
+    label: "Dark",
+    icon: <Moon className="h-3.5 w-3.5" />,
+    desc: "Warm dusk",
+    swatch: ["#26211b", "#3a322a", "#d4844a"],
+  },
+  {
+    id: "sepia",
+    label: "Sepia",
+    icon: <BookOpen className="h-3.5 w-3.5" />,
+    desc: "Easy on the eyes",
+    swatch: ["#f4ecd8", "#e1d5b8", "#6b4423"],
+  },
+  {
+    id: "amoled",
+    label: "AMOLED",
+    icon: <Smartphone className="h-3.5 w-3.5" />,
+    desc: "Pure black for OLED",
+    swatch: ["#000000", "#0a0a0a", "#d4844a"],
+  },
+  {
+    id: "system",
+    label: "System",
+    icon: <Monitor className="h-3.5 w-3.5" />,
+    desc: "Follow OS preference",
+    swatch: ["#ffffff", "#26211b", "#888888"],
+  },
 ];
 
 export function ThemePicker() {

@@ -56,9 +56,7 @@ export const useArtifactsStore = create<ArtifactsState>((set) => ({
 
   updateContent: (content) =>
     set((state) =>
-      state.activeArtifact
-        ? { activeArtifact: { ...state.activeArtifact, content } }
-        : state,
+      state.activeArtifact ? { activeArtifact: { ...state.activeArtifact, content } } : state,
     ),
 
   closeArtifact: () => set({ isOpen: false }),

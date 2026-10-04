@@ -10,6 +10,7 @@ import {
   Github,
   Bug,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface ChatHeroProps {
@@ -18,7 +19,7 @@ interface ChatHeroProps {
 }
 
 interface PromptCard {
-  icon: any;
+  icon: LucideIcon;
   title: string;
   description: string;
   prompt: string;
@@ -46,42 +47,48 @@ const PROMPT_SUGGESTIONS: PromptCard[] = [
     icon: Terminal,
     title: "React Component",
     description: "Modern Tailwind UI card with hover states",
-    prompt: "Create a modern, responsive dashboard stat card component in React using Tailwind CSS with glassmorphism and hover effects.",
+    prompt:
+      "Create a modern, responsive dashboard stat card component in React using Tailwind CSS with glassmorphism and hover effects.",
     category: "code",
   },
   {
     icon: Code,
     title: "Optimize TypeScript",
     description: "Performance best practices & memoization",
-    prompt: "Can you analyze and explain best practices for optimizing React re-renders with useMemo, useCallback, and React.memo?",
+    prompt:
+      "Can you analyze and explain best practices for optimizing React re-renders with useMemo, useCallback, and React.memo?",
     category: "code",
   },
   {
     icon: PenTool,
     title: "Executive Summary",
     description: "Professional technical business memo",
-    prompt: "Draft a compelling executive summary for an AI-powered developer productivity tool targeting enterprise CTOs.",
+    prompt:
+      "Draft a compelling executive summary for an AI-powered developer productivity tool targeting enterprise CTOs.",
     category: "write",
   },
   {
     icon: BrainCircuit,
     title: "System Architecture",
     description: "Distributed Saga pattern + Mermaid diagram",
-    prompt: "Explain how distributed event-driven microservices handle transactional consistency with Saga pattern. Include a Mermaid sequence diagram.",
+    prompt:
+      "Explain how distributed event-driven microservices handle transactional consistency with Saga pattern. Include a Mermaid sequence diagram.",
     category: "analyze",
   },
   {
     icon: Calculator,
     title: "Math & Formulas",
     description: "LaTeX step-by-step Bayes' Theorem",
-    prompt: "Explain Bayes' Theorem with its mathematical formula in KaTeX notation and a real-world machine learning example.",
+    prompt:
+      "Explain Bayes' Theorem with its mathematical formula in KaTeX notation and a real-world machine learning example.",
     category: "analyze",
   },
   {
     icon: Sparkles,
     title: "Creative AI Features",
     description: "High-retention UX concepts & flows",
-    prompt: "Brainstorm 5 innovative AI features for a web application that would wow users and create high retention.",
+    prompt:
+      "Brainstorm 5 innovative AI features for a web application that would wow users and create high retention.",
     category: "create",
   },
 ];
@@ -95,7 +102,9 @@ function getGreeting(): { greeting: string; icon: string } {
 }
 
 export function ChatHero({ modelLabel, onSelectPrompt }: ChatHeroProps) {
-  const [activeTab, setActiveTab] = useState<"all" | "code" | "write" | "analyze" | "create">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "code" | "write" | "analyze" | "create">(
+    "all",
+  );
   // Time-based greeting must be client-only to avoid SSR hydration mismatch.
   const [{ greeting, icon }, setGreetingState] = useState<{ greeting: string; icon: string }>({
     greeting: "Welcome",
@@ -139,26 +148,32 @@ export function ChatHero({ modelLabel, onSelectPrompt }: ChatHeroProps) {
         </h1>
 
         <p className="mt-1 text-xs text-muted-foreground max-w-md line-clamp-1 animate-message-in">
-          Chatting with <span className="font-medium text-foreground">{modelLabel}</span> · Live Search · Run JS · LaTeX
+          Chatting with <span className="font-medium text-foreground">{modelLabel}</span> · Live
+          Search · Run JS · LaTeX
         </p>
 
         {/* Compact Category Tabs */}
         <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1 animate-message-in">
-          {[
-            { id: "all", label: "✨ Starters" },
-            { id: "code", label: "💻 Code" },
-            { id: "write", label: "✍️ Write" },
-            { id: "analyze", label: "🧠 Analyze" },
-            { id: "create", label: "🎨 Create" },
-          ].map((tab) => (
+          {(
+            [
+              { id: "all", label: "✨ Starters" },
+              { id: "code", label: "💻 Code" },
+              { id: "write", label: "✍️ Write" },
+              { id: "analyze", label: "🧠 Analyze" },
+              { id: "create", label: "🎨 Create" },
+            ] satisfies Array<{
+              id: "all" | "code" | "write" | "analyze" | "create";
+              label: string;
+            }>
+          ).map((tab) => (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
+              onClick={() => setActiveTab(tab.id)}
               className={cn(
                 "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-all cursor-pointer",
                 activeTab === tab.id
                   ? "bg-primary text-primary-foreground shadow-xs scale-102"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
               )}
             >
               {tab.label}

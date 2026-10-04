@@ -53,23 +53,14 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-user-bubble: var(--user-bubble);
   --color-user-bubble-foreground: var(--user-bubble-foreground);
-  --font-sans:
-    "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
-    sans-serif;
-  --font-display:
-    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-serif:
-    "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono:
-    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    monospace;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Space Grotesk", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /* Space Grotesk + DM Sans are loaded via <link> tags in src/routes/__root.tsx
    (remote @import here breaks Lightning CSS). */
-
-
-
 
 /* Warm Sand — refined. Sand paper background, taupe ink, walnut accent.
    Default light. Dark variant for low-light reading. */
@@ -112,7 +103,6 @@
   --sidebar-ring: oklch(0.571 0.053 73);
 }
 
-
 .dark {
   /* Warm dark sand — walnut ink at dusk */
   --background: oklch(0.195 0.008 62);
@@ -150,7 +140,6 @@
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: oklch(0.791 0.046 84);
 }
-
 
 /* Sepia — warm paper, ink-brown text, easy on the eyes for long reading. */
 .sepia {
@@ -385,8 +374,14 @@
 
 /* Subtle fade-in for messages */
 @keyframes message-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .animate-message-in {
   animation: message-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -394,8 +389,12 @@
 
 /* Shimmer — "Thinking…" text and skeleton loaders */
 @keyframes shimmer-sweep {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
 }
 .text-shimmer {
   background: linear-gradient(
@@ -432,8 +431,13 @@
 
 /* Animated gradient hero background (GPU only) */
 @keyframes hero-drift {
-  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(2%, -3%, 0) scale(1.08); }
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(2%, -3%, 0) scale(1.08);
+  }
 }
 .hero-gradient {
   position: absolute;
@@ -441,10 +445,16 @@
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(45% 45% at 30% 35%,
-      color-mix(in oklab, var(--color-primary) 22%, transparent) 0%, transparent 70%),
-    radial-gradient(40% 40% at 70% 65%,
-      color-mix(in oklab, var(--color-chart-2) 18%, transparent) 0%, transparent 70%);
+    radial-gradient(
+      45% 45% at 30% 35%,
+      color-mix(in oklab, var(--color-primary) 22%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      40% 40% at 70% 65%,
+      color-mix(in oklab, var(--color-chart-2) 18%, transparent) 0%,
+      transparent 70%
+    );
   filter: blur(40px);
   animation: hero-drift 14s ease-in-out infinite;
   will-change: transform;
@@ -452,7 +462,9 @@
 
 /* Hover lift & micro-interaction utilities */
 .hover-lift {
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease;
 }
 .hover-lift:hover {
   transform: translateY(-2px);
@@ -467,8 +479,13 @@
 }
 
 @keyframes pulse-glow {
-  0%, 100% { box-shadow: 0 0 15px -3px color-mix(in oklab, var(--color-primary) 30%, transparent); }
-  50% { box-shadow: 0 0 25px 2px color-mix(in oklab, var(--color-primary) 60%, transparent); }
+  0%,
+  100% {
+    box-shadow: 0 0 15px -3px color-mix(in oklab, var(--color-primary) 30%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 25px 2px color-mix(in oklab, var(--color-primary) 60%, transparent);
+  }
 }
 
 .animate-glow {
@@ -477,10 +494,18 @@
 
 /* Route cross-fade */
 @keyframes route-fade-in {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
-.route-fade { animation: route-fade-in 0.28s ease-out; }
+.route-fade {
+  animation: route-fade-in 0.28s ease-out;
+}
 
 /* Hide scrollbar utility */
 .no-scrollbar::-webkit-scrollbar {

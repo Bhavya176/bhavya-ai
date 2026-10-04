@@ -62,7 +62,11 @@ const SIGNATURES: Signature[] = [
   {
     language: "go",
     label: "Go",
-    patterns: [/panic: /, /goroutine \d+ \[running\]:/, /runtime error: (index out of range|invalid memory address|nil pointer dereference)/],
+    patterns: [
+      /panic: /,
+      /goroutine \d+ \[running\]:/,
+      /runtime error: (index out of range|invalid memory address|nil pointer dereference)/,
+    ],
     frames: [/^\s*\/.+\.go:\d+ \+0x[0-9a-f]+/m],
     errorType: /panic: ([^\n]{0,80})/,
   },
@@ -82,13 +86,20 @@ const SIGNATURES: Signature[] = [
   {
     language: "php",
     label: "PHP",
-    patterns: [/PHP (Fatal|Parse|Warning|Notice)/i, /Uncaught (Error|Exception|TypeError|ArgumentCountError)/, /Stack trace:\n#0/],
+    patterns: [
+      /PHP (Fatal|Parse|Warning|Notice)/i,
+      /Uncaught (Error|Exception|TypeError|ArgumentCountError)/,
+      /Stack trace:\n#0/,
+    ],
     errorType: /Uncaught (\w+)/,
   },
   {
     language: "ruby",
     label: "Ruby / Rails",
-    patterns: [/\b(NoMethodError|NameError|ActiveRecord::\w+|LoadError|ArgumentError)\b/, /from .+\.rb:\d+:in [`']/],
+    patterns: [
+      /\b(NoMethodError|NameError|ActiveRecord::\w+|LoadError|ArgumentError)\b/,
+      /from .+\.rb:\d+:in [`']/,
+    ],
     errorType: /\b(NoMethodError|NameError|ActiveRecord::\w+|LoadError|ArgumentError)\b/,
   },
   {
@@ -131,7 +142,8 @@ const SIGNATURES: Signature[] = [
       /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EADDRINUSE/,
     ],
     frames: [/^\s*at .+ \(.+:\d+:\d+\)/m, /^\s*at .+:\d+:\d+$/m],
-    errorType: /\b(TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError|AggregateError|Error)\b/,
+    errorType:
+      /\b(TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError|AggregateError|Error)\b/,
   },
 ];
 

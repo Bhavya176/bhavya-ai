@@ -37,10 +37,7 @@ interface AccumulatedToolCall {
 }
 
 /** Pull base64 image data URLs out of an OpenAI-style streaming choice. */
-function extractImages(
-  choice: unknown,
-  onImage?: (img: MessageImage) => void,
-) {
+function extractImages(choice: unknown, onImage?: (img: MessageImage) => void) {
   if (!onImage || !choice || typeof choice !== "object") return;
   const c = choice as { delta?: { images?: unknown }; message?: { images?: unknown } };
   const lists = [c.delta?.images, c.message?.images];
@@ -101,13 +98,20 @@ async function streamRound(
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
     if (token) headers["Authorization"] = `Bearer ${token}`;
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   let resp: Response | null = null;
   const MAX_RETRIES = 2;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      resp = await fetch("/api/chat", { method: "POST", headers, signal, body: JSON.stringify(body) });
+      resp = await fetch("/api/chat", {
+        method: "POST",
+        headers,
+        signal,
+        body: JSON.stringify(body),
+      });
       if (resp.ok || (resp.status !== 503 && resp.status !== 429) || attempt === MAX_RETRIES) {
         break;
       }
@@ -128,7 +132,9 @@ async function streamRound(
     try {
       const j = await resp?.json();
       if (j?.error) errMsg = j.error;
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
     return { ok: false, error: errMsg, status: resp?.status, toolCalls: [] };
   }
 
@@ -158,17 +164,15 @@ async function streamRound(
 
         // Intercept error object inside SSE payload
         if (parsed?.error) {
-          const errMsg = parsed.error.message || parsed.error.status || "Model temporarily unavailable";
+          const errMsg =
+            parsed.error.message || parsed.error.status || "Model temporarily unavailable";
           throw new Error(errMsg);
         }
 
         const choice = parsed.choices?.[0] ?? parsed.choice ?? parsed;
 
         const content: string | undefined =
-          choice?.delta?.content ??
-          choice?.delta?.text ??
-          choice?.message?.content ??
-          choice?.text;
+          choice?.delta?.content ?? choice?.delta?.text ?? choice?.message?.content ?? choice?.text;
 
         if (content) {
           if (content.includes("<think>")) {
@@ -215,7 +219,11 @@ async function streamRound(
         extractImages(choice, onImage);
         return true;
       } catch (e) {
-        if (e instanceof Error && !e.message.startsWith("Unexpected") && !e.message.startsWith("JSON.parse")) {
+        if (
+          e instanceof Error &&
+          !e.message.startsWith("Unexpected") &&
+          !e.message.startsWith("JSON.parse")
+        ) {
           throw e;
         }
         return false; // partial JSON
@@ -232,11 +240,17 @@ async function streamRound(
             const errMsg =
               errObj.message ||
               errObj.status ||
-              (typeof errObj === "string" ? errObj : "This model is currently experiencing high demand. Please try again.");
+              (typeof errObj === "string"
+                ? errObj
+                : "This model is currently experiencing high demand. Please try again.");
             throw new Error(errMsg);
           }
         } catch (e) {
-          if (e instanceof Error && !e.message.startsWith("Unexpected") && !e.message.startsWith("JSON.parse")) {
+          if (
+            e instanceof Error &&
+            !e.message.startsWith("Unexpected") &&
+            !e.message.startsWith("JSON.parse")
+          ) {
             throw e;
           }
           // Not a recognized JSON error object, treat as raw text
@@ -329,12 +343,21 @@ function buildMessagesForRound(
   return out;
 }
 
-export async function streamChat(
-  params: StreamChatParams,
-): Promise<StreamChatResult> {
+export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
   const {
-    provider, modelId, systemPrompt, temperature, maxTokens,
-    apiKey, searchContext, enableTools, signal, onDelta, onImage, onToolEvent, onReasoning,
+    provider,
+    modelId,
+    systemPrompt,
+    temperature,
+    maxTokens,
+    apiKey,
+    searchContext,
+    enableTools,
+    signal,
+    onDelta,
+    onImage,
+    onToolEvent,
+    onReasoning,
   } = params;
   let { messages } = params;
 
@@ -358,7 +381,11 @@ export async function streamChat(
       });
       if (!resp.ok) {
         const j = (await resp.json().catch(() => ({}))) as { error?: string };
-        return { ok: false, error: j.error || `Image generation failed (${resp.status})`, status: resp.status };
+        return {
+          ok: false,
+          error: j.error || `Image generation failed (${resp.status})`,
+          status: resp.status,
+        };
       }
       const j = (await resp.json()) as { b64_json?: string; mimeType?: string };
       if (!j.b64_json) return { ok: false, error: "No image data returned" };
@@ -371,23 +398,26 @@ export async function streamChat(
     }
   }
 
-
   const inProgress: Array<
     | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
     | { role: "tool"; tool_call_id: string; name: string; content: string }
   > = [];
-
-  // Apply smart sliding context window optimization to preserve free token limits on long chats
-  const optimizedMessages = optimizeChatContext(messages);
 
   const MAX_ROUNDS = 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const body: Record<string, unknown> = {
-      provider, modelId, systemPrompt, temperature, maxTokens,
+      provider,
+      modelId,
+      systemPrompt,
+      temperature,
+      maxTokens,
       searchContext: round === 0 ? searchContext : undefined,
-      messages: buildMessagesForRound(optimizedMessages, inProgress),
+      // Recompute after a length continuation adds the partial assistant turn
+      // and its "continue" instruction. Previously this kept sending the
+      // first request's history and repeated the truncated answer.
+      messages: buildMessagesForRound(optimizeChatContext(messages), inProgress),
     };
     if (enableTools) body.tools = TOOL_DEFS;
 
@@ -396,7 +426,10 @@ export async function streamChat(
       body,
       apiKey,
       signal,
-      (chunk) => { assistantTextThisRound += chunk; onDelta(chunk); },
+      (chunk) => {
+        assistantTextThisRound += chunk;
+        onDelta(chunk);
+      },
       onImage,
       onReasoning,
     );
@@ -452,12 +485,19 @@ export async function streamChat(
         for (const img of exec.images) onImage(img);
       }
       onToolEvent?.({
-        id: tc.id, name: tc.name, argsJson: tc.argsJson,
-        ok: exec.ok, display: exec.display, output: exec.output,
+        id: tc.id,
+        name: tc.name,
+        argsJson: tc.argsJson,
+        ok: exec.ok,
+        display: exec.display,
+        output: exec.output,
         status: exec.ok ? "done" : "error",
       });
       inProgress.push({
-        role: "tool", tool_call_id: tc.id, name: tc.name, content: exec.output,
+        role: "tool",
+        tool_call_id: tc.id,
+        name: tc.name,
+        content: exec.output,
       });
     }
   }

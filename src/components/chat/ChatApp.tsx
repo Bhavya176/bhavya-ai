@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Link } from "@tanstack/react-router";
-import { PanelLeft, Settings2, Columns2, Share2, FileDown, Keyboard, AudioLines } from "lucide-react";
+import {
+  PanelLeft,
+  Settings2,
+  Columns2,
+  Share2,
+  FileDown,
+  Keyboard,
+  AudioLines,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -28,14 +36,20 @@ import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { getMode, type ModeId } from "@/lib/modes";
 import { autoRoute } from "@/lib/autoRoute";
 
-
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
 import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
 import { CommandPalette } from "./CommandPalette";
 import { PullToRefresh } from "./PullToRefresh";
-import type { ChatMessage, MessageImage, MessageFile, Conversation, ToolInvocation, MessageVersion } from "@/lib/types";
+import type {
+  ChatMessage,
+  MessageImage,
+  MessageFile,
+  Conversation,
+  ToolInvocation,
+  MessageVersion,
+} from "@/lib/types";
 
 export function ChatApp() {
   const {
@@ -75,7 +89,20 @@ export function ChatApp() {
   const [voiceOpen, setVoiceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const handleSendRef = useRef<((content: string, opts?: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => Promise<void>) | null>(null);
+  const handleSendRef = useRef<
+    | ((
+        content: string,
+        opts?: {
+          images?: MessageImage[];
+          files?: MessageFile[];
+          webSearch?: boolean;
+          tools?: boolean;
+          auto?: boolean;
+          mode?: ModeId;
+        },
+      ) => Promise<void>)
+    | null
+  >(null);
 
   useEffect(() => {
     if (conversations.length === 0) {
@@ -116,7 +143,10 @@ export function ChatApp() {
     setTimeout(() => {
       const a = useChatStore.getState();
       let id = a.activeId;
-      if (!id) { a.createConversation(); id = useChatStore.getState().activeId; }
+      if (!id) {
+        a.createConversation();
+        id = useChatStore.getState().activeId;
+      }
       if (!id) return;
       void handleSendRef.current?.(ask);
     }, 50);
@@ -138,7 +168,6 @@ export function ChatApp() {
     [agents, active?.agentId],
   );
 
-
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -153,17 +182,16 @@ export function ChatApp() {
     enableTools?: boolean,
     overrideModelId?: string,
     activeMode?: ModeId,
+    replaceMessageId?: string,
   ) => {
-    const conv = useChatStore
-      .getState()
-      .conversations.find((c) => c.id === conversationId);
+    const conv = useChatStore.getState().conversations.find((c) => c.id === conversationId);
     if (!conv) return;
 
     // If an agent is active for this conversation, use its model/mode/temp/system prompt
     const agent = agents.find((a) => a.id === conv.agentId) ?? null;
     const effectiveModelId = overrideModelId ?? agent?.modelId ?? conv.modelId;
     const m = resolveModel(effectiveModelId);
-    const assistantId = newMessageId();
+    const assistantId = replaceMessageId ?? newMessageId();
     const assistantMsg: ChatMessage = {
       id: assistantId,
       role: "assistant",
@@ -173,7 +201,18 @@ export function ChatApp() {
       createdAt: Date.now(),
       citations,
     };
-    addMessage(conversationId, assistantMsg);
+    if (replaceMessageId) {
+      // Keep the same message identity when regenerating. This preserves the
+      // saved versions and avoids breaking cloud-sync references.
+      updateMessage(conversationId, assistantId, {
+        ...assistantMsg,
+        reasoning: undefined,
+        generatedImages: undefined,
+        toolInvocations: undefined,
+      });
+    } else {
+      addMessage(conversationId, assistantMsg);
+    }
     setStreamingId(assistantId);
 
     const ctrl = new AbortController();
@@ -192,7 +231,9 @@ export function ChatApp() {
     }
     const finalSystem = parts.join("\n\n") || undefined;
     const finalTemp =
-      conv.temperature ?? agent?.temperature ?? (activeMode || mode ? modeDef.temperature : defaultTemperature);
+      conv.temperature ??
+      agent?.temperature ??
+      (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
     const result = await streamChat({
       provider: m.provider,
@@ -261,6 +302,21 @@ export function ChatApp() {
         history,
         output: finalMsg?.content ?? "",
       });
+
+      if (replaceMessageId && finalMsg) {
+        const finalVersion: MessageVersion = {
+          content: finalMsg.content,
+          reasoning: finalMsg.reasoning,
+          modelId: finalMsg.modelId,
+          modelLabel: finalMsg.modelLabel,
+          generatedImages: finalMsg.generatedImages,
+          createdAt: finalMsg.createdAt,
+        };
+        updateMessage(conversationId, assistantId, {
+          variants: [finalVersion, ...(finalMsg.variants ?? [])],
+          variantIndex: 0,
+        });
+      }
     }
   };
 
@@ -268,7 +324,14 @@ export function ChatApp() {
 
   const handleSend = async (
     content: string,
-    opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId } = {},
+    opts: {
+      images?: MessageImage[];
+      files?: MessageFile[];
+      webSearch?: boolean;
+      tools?: boolean;
+      auto?: boolean;
+      mode?: ModeId;
+    } = {},
   ) => {
     if (!active) return;
 
@@ -361,11 +424,18 @@ export function ChatApp() {
     };
     saveVariant(active.id, oldAssistant.id, variant);
     const newHistory = msgs.slice(0, cutIndex);
-    truncateAfter(active.id, msgs[cutIndex - 1]?.id ?? msgs[0].id);
-    const fresh = useChatStore
-      .getState()
-      .conversations.find((c) => c.id === active.id);
-    await runCompletion(active.id, fresh?.messages ?? newHistory);
+    truncateAfter(active.id, oldAssistant.id);
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
+    await runCompletion(
+      active.id,
+      fresh?.messages.slice(0, -1) ?? newHistory,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      oldAssistant.id,
+    );
   };
 
   /** Retry a given assistant message using a different model. Removes the
@@ -386,17 +456,17 @@ export function ChatApp() {
       createdAt: assistant.createdAt,
     };
     saveVariant(active.id, assistant.id, variant);
-    truncateAfter(active.id, before[before.length - 1].id);
-    const fresh = useChatStore
-      .getState()
-      .conversations.find((c) => c.id === active.id);
+    truncateAfter(active.id, assistant.id);
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
     await runCompletion(
       active.id,
-      fresh?.messages ?? before,
+      fresh?.messages.slice(0, -1) ?? before,
       undefined,
       undefined,
       undefined,
       newModelId,
+      undefined,
+      assistant.id,
     );
   };
 
@@ -425,9 +495,7 @@ export function ChatApp() {
       createdAt: Date.now(),
     };
     addMessage(active.id, edited);
-    const fresh = useChatStore
-      .getState()
-      .conversations.find((c) => c.id === active.id);
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
     await runCompletion(active.id, fresh?.messages ?? [...before, edited]);
   };
 
@@ -538,7 +606,6 @@ export function ChatApp() {
           className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/70 bg-background/80 px-2 backdrop-blur-xl md:gap-2 md:px-3"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
         >
-
           {!sidebarOpen && (
             <Button
               size="icon"
@@ -571,12 +638,7 @@ export function ChatApp() {
                 }}
               />
             )}
-            {active && (
-              <ModelSelector
-                value={modelId}
-                onChange={(id) => setModel(active.id, id)}
-              />
-            )}
+            {active && <ModelSelector value={modelId} onChange={(id) => setModel(active.id, id)} />}
           </div>
 
           <Button
@@ -664,10 +726,7 @@ export function ChatApp() {
                   className="absolute inset-0 overflow-y-auto"
                 >
                   {isEmpty ? (
-                    <ChatHero
-                      modelLabel={model.label}
-                      onSelectPrompt={handleSelectPrompt}
-                    />
+                    <ChatHero modelLabel={model.label} onSelectPrompt={handleSelectPrompt} />
                   ) : (
                     <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6 md:py-8">
                       {messages.map((m, i) => (
@@ -686,9 +745,7 @@ export function ChatApp() {
                               ? (newContent) => handleEditResend(m, newContent)
                               : undefined
                           }
-                          onBranch={
-                            m.role === "assistant" ? () => handleBranch(m) : undefined
-                          }
+                          onBranch={m.role === "assistant" ? () => handleBranch(m) : undefined}
                           onRetryWithModel={
                             m.role === "assistant"
                               ? (newModelId) => handleRetryWithModel(m, newModelId)
@@ -749,10 +806,7 @@ export function ChatApp() {
         onOpenChange={setExportImportOpen}
         conversation={active}
       />
-      <ShortcutsHelpDialog
-        open={shortcutsHelpOpen}
-        onOpenChange={setShortcutsHelpOpen}
-      />
+      <ShortcutsHelpDialog open={shortcutsHelpOpen} onOpenChange={setShortcutsHelpOpen} />
       <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
       {voiceOpen && (
         <VoiceMode
@@ -765,4 +819,3 @@ export function ChatApp() {
     </div>
   );
 }
-

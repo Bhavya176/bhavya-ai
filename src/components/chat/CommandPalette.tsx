@@ -28,8 +28,7 @@ interface Props {
 export function CommandPalette({ onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { conversations, activeId, setActive, createConversation, setModel } =
-    useChatStore();
+  const { conversations, activeId, setActive, createConversation, setModel } = useChatStore();
   const models = useAllModels();
 
   useEffect(() => {
@@ -112,9 +111,7 @@ export function CommandPalette({ onOpenSettings }: Props) {
                   <MessageSquare className="mr-2 h-4 w-4" />
                   <span className="truncate">{c.title || "Untitled"}</span>
                   {c.id === activeId && (
-                    <span className="ml-auto text-[10px] text-muted-foreground">
-                      active
-                    </span>
+                    <span className="ml-auto text-[10px] text-muted-foreground">active</span>
                   )}
                 </CommandItem>
               ))}
@@ -138,9 +135,7 @@ export function CommandPalette({ onOpenSettings }: Props) {
                 >
                   <Sparkles className="mr-2 h-4 w-4" />
                   <span className="truncate">{m.label}</span>
-                  <span className="ml-auto text-[10px] text-muted-foreground">
-                    {m.provider}
-                  </span>
+                  <span className="ml-auto text-[10px] text-muted-foreground">{m.provider}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

@@ -20,12 +20,7 @@ interface FolderDialogProps {
 
 const EMOJI_OPTIONS = ["📁", "🚀", "💻", "💼", "🔬", "🎨", "📝", "📚", "⚡", "🌐", "🧠", "🎯"];
 
-export function FolderDialog({
-  open,
-  onOpenChange,
-  folderToEdit,
-  onSave,
-}: FolderDialogProps) {
+export function FolderDialog({ open, onOpenChange, folderToEdit, onSave }: FolderDialogProps) {
   const [name, setName] = useState("");
   const [emoji, setEmoji] = useState("📁");
 

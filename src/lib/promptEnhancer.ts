@@ -89,7 +89,9 @@ export async function enhancePrompt(
             systemPrompt: META_SYSTEM_PROMPT,
             temperature: 0.6,
             maxTokens: 800,
-            messages: [{ role: "user", content: `Please optimize and expand this prompt:\n\n"${trimmed}"` }],
+            messages: [
+              { role: "user", content: `Please optimize and expand this prompt:\n\n"${trimmed}"` },
+            ],
           }),
         });
 

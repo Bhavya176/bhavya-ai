@@ -77,9 +77,7 @@ export function ConversationSettingsDialog({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label className="text-sm">Temperature</Label>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {temp.toFixed(2)}
-              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">{temp.toFixed(2)}</span>
             </div>
             <Slider
               value={[temp]}
@@ -88,9 +86,7 @@ export function ConversationSettingsDialog({
               step={0.05}
               onValueChange={(v) => setTemp(v[0])}
             />
-            <p className="text-xs text-muted-foreground">
-              Lower = focused. Higher = creative.
-            </p>
+            <p className="text-xs text-muted-foreground">Lower = focused. Higher = creative.</p>
           </div>
 
           <div className="space-y-2">

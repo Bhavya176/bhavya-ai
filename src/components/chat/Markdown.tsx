@@ -58,7 +58,11 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
         components={{
           a: ({ href, children, ...props }) => {
             if (!isSafeUrl(href)) {
-              return <span className="text-muted-foreground underline decoration-dotted">{children}</span>;
+              return (
+                <span className="text-muted-foreground underline decoration-dotted">
+                  {children}
+                </span>
+              );
             }
             const isExternal = href?.startsWith("http://") || href?.startsWith("https://");
             const childStr = String(children).trim();
@@ -98,7 +102,9 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
                 {...props}
               >
                 {children}
-                {isExternal && <ExternalLink className="inline-block h-3 w-3 ml-0.5 opacity-60 shrink-0" />}
+                {isExternal && (
+                  <ExternalLink className="inline-block h-3 w-3 ml-0.5 opacity-60 shrink-0" />
+                )}
               </a>
             );
           },
@@ -148,7 +154,10 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
             </th>
           ),
           td: ({ children, ...props }) => (
-            <td className="border-b border-border/40 px-3.5 py-2 text-sm text-foreground/90 last:border-b-0" {...props}>
+            <td
+              className="border-b border-border/40 px-3.5 py-2 text-sm text-foreground/90 last:border-b-0"
+              {...props}
+            >
               {children}
             </td>
           ),

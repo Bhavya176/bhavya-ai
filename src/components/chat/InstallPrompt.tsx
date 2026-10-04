@@ -20,7 +20,11 @@ export function InstallPrompt() {
 
     // Don't show inside iframe (Lovable preview) or already installed
     const inIframe = (() => {
-      try { return window.self !== window.top; } catch { return true; }
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
     })();
     const standalone =
       window.matchMedia?.("(display-mode: standalone)").matches ||

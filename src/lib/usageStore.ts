@@ -21,12 +21,14 @@ export interface LogUsageInput {
   provider: Provider;
   conversationId?: string;
   history: ChatMessage[]; // messages sent as input (excluding the assistant reply)
-  output: string;         // assistant final text
+  output: string; // assistant final text
 }
 
 export async function logUsage(input: LogUsageInput): Promise<void> {
   try {
-    const { data: { user } } = await supabase.auth.getUser();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
     if (!user) return; // signed-out users skip cloud sync
     const inputTokens = historyTokens(input.history);
     const outputTokens = estimateTokens(input.output);

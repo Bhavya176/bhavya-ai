@@ -5,6 +5,8 @@
 // Used to ground answers when the user toggles "web search" in chat.
 
 import { createFileRoute } from "@tanstack/react-router";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
+import { takeRateLimit } from "@/lib/serverRateLimit";
 
 interface SearchResult {
   title: string;
@@ -32,7 +34,9 @@ function decodeHtmlEntities(s: string): string {
 }
 
 function stripTags(s: string): string {
-  return decodeHtmlEntities(s.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+  return decodeHtmlEntities(s.replace(/<[^>]+>/g, ""))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function decodeDdgRedirect(href: string): string {
@@ -40,7 +44,9 @@ function decodeDdgRedirect(href: string): string {
   try {
     const m = href.match(/[?&]uddg=([^&]+)/);
     if (m) return decodeURIComponent(m[1]);
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
   if (href.startsWith("//")) return "https:" + href;
   return href;
 }
@@ -89,6 +95,18 @@ export const Route = createFileRoute("/api/search")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const userId = await getAuthenticatedUserId(request);
+        if (!userId) return jsonResponse({ error: "Sign in to use web search" }, 401);
+        const rate = takeRateLimit("search", userId, 30, 60_000);
+        if (!rate.allowed) {
+          return new Response(JSON.stringify({ error: "Search rate limit reached" }), {
+            status: 429,
+            headers: {
+              "Content-Type": "application/json",
+              "Retry-After": String(rate.retryAfterSeconds),
+            },
+          });
+        }
         let body: { query?: string; limit?: number };
         try {
           body = await request.json();

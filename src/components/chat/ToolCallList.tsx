@@ -1,5 +1,15 @@
 import { useState } from "react";
-import { Wrench, Globe, Calculator, Code2, Loader2, Check, X, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  Wrench,
+  Globe,
+  Calculator,
+  Code2,
+  Loader2,
+  Check,
+  X,
+  ChevronDown,
+  ChevronRight,
+} from "lucide-react";
 import type { ToolInvocation } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -52,10 +62,7 @@ function ToolCallRow({ inv }: { inv: ToolInvocation }) {
         <span className="ml-auto flex items-center gap-1.5 text-xs">
           {inv.display && (
             <span
-              className={cn(
-                "text-muted-foreground",
-                inv.status === "error" && "text-destructive",
-              )}
+              className={cn("text-muted-foreground", inv.status === "error" && "text-destructive")}
             >
               {inv.display}
             </span>
@@ -63,12 +70,8 @@ function ToolCallRow({ inv }: { inv: ToolInvocation }) {
           {inv.status === "running" && (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
           )}
-          {inv.status === "done" && (
-            <Check className="h-3.5 w-3.5 text-emerald-500" />
-          )}
-          {inv.status === "error" && (
-            <X className="h-3.5 w-3.5 text-destructive" />
-          )}
+          {inv.status === "done" && <Check className="h-3.5 w-3.5 text-emerald-500" />}
+          {inv.status === "error" && <X className="h-3.5 w-3.5 text-destructive" />}
         </span>
       </button>
       {open && (
@@ -76,8 +79,11 @@ function ToolCallRow({ inv }: { inv: ToolInvocation }) {
           <div className="mb-1 font-medium text-muted-foreground">Arguments</div>
           <pre className="mb-2 overflow-x-auto whitespace-pre-wrap break-all rounded bg-background px-2 py-1.5 text-foreground">
             {(() => {
-              try { return JSON.stringify(JSON.parse(inv.argsJson), null, 2); }
-              catch { return inv.argsJson; }
+              try {
+                return JSON.stringify(JSON.parse(inv.argsJson), null, 2);
+              } catch {
+                return inv.argsJson;
+              }
             })()}
           </pre>
           {inv.output !== undefined && (

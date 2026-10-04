@@ -103,7 +103,12 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
         <DropdownMenuContent align="start" className="w-72 max-h-80 overflow-y-auto">
           <DropdownMenuLabel className="text-xs">AI Agents</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => { setActiveAgent(null); onSelect(null); }}>
+          <DropdownMenuItem
+            onClick={() => {
+              setActiveAgent(null);
+              onSelect(null);
+            }}
+          >
             <Sparkles className="mr-2 h-3.5 w-3.5" />
             <span>Default (no agent)</span>
           </DropdownMenuItem>
@@ -111,7 +116,10 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
           {agents.map((a) => (
             <DropdownMenuItem
               key={a.id}
-              onClick={() => { setActiveAgent(a.id); onSelect(a); }}
+              onClick={() => {
+                setActiveAgent(a.id);
+                onSelect(a);
+              }}
               className={cn(a.id === activeAgentId && "bg-primary/10")}
             >
               <span className="mr-2 text-base leading-none">{a.emoji}</span>
@@ -155,7 +163,9 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                     onClick={() => setEmoji(e)}
                     className={cn(
                       "flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-colors",
-                      emoji === e ? "bg-primary/20 ring-2 ring-primary" : "bg-muted hover:bg-muted/80",
+                      emoji === e
+                        ? "bg-primary/20 ring-2 ring-primary"
+                        : "bg-muted hover:bg-muted/80",
                     )}
                   >
                     {e}
@@ -200,7 +210,9 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                     onClick={() => setMode(m.id)}
                     className={cn(
                       "rounded-full px-3 py-1 text-xs transition-colors",
-                      mode === m.id ? "bg-primary text-primary-foreground" : "bg-muted hover:bg-muted/80",
+                      mode === m.id
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted hover:bg-muted/80",
                     )}
                   >
                     {m.label}
@@ -230,14 +242,21 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                 className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
               >
                 <option value="">Use default model</option>
-                {allModels.filter((m) => !m.isImage).slice(0, 30).map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
+                {allModels
+                  .filter((m) => !m.isImage)
+                  .slice(0, 30)
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
             <Button onClick={handleCreate}>Create agent</Button>
           </DialogFooter>
         </DialogContent>

@@ -73,12 +73,7 @@ function randomShareId(): string {
 export const setConversationShare = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
-    (d: {
-      conversationId: string;
-      enabled: boolean;
-      title?: string;
-      modelId?: string;
-    }) => d,
+    (d: { conversationId: string; enabled: boolean; title?: string; modelId?: string }) => d,
   )
   .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
@@ -106,10 +101,7 @@ export const setConversationShare = createServerFn({ method: "POST" })
     }
 
     if (!data.enabled) {
-      await supabase
-        .from("conversations")
-        .update({ share_id: null })
-        .eq("id", data.conversationId);
+      await supabase.from("conversations").update({ share_id: null }).eq("id", data.conversationId);
       return { shareId: null as string | null };
     }
 

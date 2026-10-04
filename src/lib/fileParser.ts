@@ -28,9 +28,14 @@ const CODE_EXTS: Record<string, string> = {
 };
 
 /** Parse raw CSV or TSV string into headers and rows with robust quote handling. */
-export function parseCSVText(rawText: string, delimiter?: string): { headers: string[]; rows: string[][] } {
+export function parseCSVText(
+  rawText: string,
+  delimiter?: string,
+): { headers: string[]; rows: string[][] } {
   const clean = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const delim = delimiter || (clean.indexOf("\t") !== -1 && clean.indexOf("\t") < clean.indexOf("\n") ? "\t" : ",");
+  const delim =
+    delimiter ||
+    (clean.indexOf("\t") !== -1 && clean.indexOf("\t") < clean.indexOf("\n") ? "\t" : ",");
 
   const lines: string[][] = [];
   let currentRow: string[] = [];
@@ -154,7 +159,10 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     }
 
     const lines = jsonFormatted.split("\n").length;
-    const truncated = jsonFormatted.length > 50000 ? jsonFormatted.slice(0, 50000) + "\n...[truncated]" : jsonFormatted;
+    const truncated =
+      jsonFormatted.length > 50000
+        ? jsonFormatted.slice(0, 50000) + "\n...[truncated]"
+        : jsonFormatted;
     const extractedText = `\n\n[Attached JSON File: "${name}" (${lines} lines)]\n\`\`\`json\n${truncated}\n\`\`\``;
 
     return {
@@ -173,7 +181,8 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     const rawText = await file.text();
     const lines = rawText.split("\n").length;
     const lang = CODE_EXTS[ext] || "text";
-    const truncated = rawText.length > 50000 ? rawText.slice(0, 50000) + "\n...[truncated]" : rawText;
+    const truncated =
+      rawText.length > 50000 ? rawText.slice(0, 50000) + "\n...[truncated]" : rawText;
     const extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${truncated}\n\`\`\``;
 
     return {
@@ -201,6 +210,8 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     name,
     sizeBytes,
     fileType: isPdf ? "pdf" : "document",
-    extractedText: isPdf ? `[Attached PDF Document: "${name}" (${(sizeBytes / 1024).toFixed(1)} KB)]` : undefined,
+    extractedText: isPdf
+      ? `[Attached PDF Document: "${name}" (${(sizeBytes / 1024).toFixed(1)} KB)]`
+      : undefined,
   };
 }

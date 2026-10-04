@@ -48,14 +48,12 @@ export const usePromptsStore = create<PromptsState>()(
   persist(
     (set) => ({
       prompts: DEFAULTS,
-      addPrompt: (p) =>
-        set((s) => ({ prompts: [...s.prompts, { ...p, id: uid() }] })),
+      addPrompt: (p) => set((s) => ({ prompts: [...s.prompts, { ...p, id: uid() }] })),
       updatePrompt: (id, patch) =>
         set((s) => ({
           prompts: s.prompts.map((x) => (x.id === id ? { ...x, ...patch } : x)),
         })),
-      deletePrompt: (id) =>
-        set((s) => ({ prompts: s.prompts.filter((x) => x.id !== id) })),
+      deletePrompt: (id) => set((s) => ({ prompts: s.prompts.filter((x) => x.id !== id) })),
     }),
     {
       name: "bhavya-ai-prompts-v1",

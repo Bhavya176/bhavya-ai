@@ -37,8 +37,8 @@ export function MemoryDialog({ open, onOpenChange }: Props) {
             Persistent memory
           </DialogTitle>
           <DialogDescription>
-            Facts the assistant should remember across every chat — like your role,
-            preferences, or tools you use.
+            Facts the assistant should remember across every chat — like your role, preferences, or
+            tools you use.
           </DialogDescription>
         </DialogHeader>
 
@@ -90,7 +90,12 @@ export function MemoryDialog({ open, onOpenChange }: Props) {
 
         {facts.length > 0 && (
           <div className="flex justify-end">
-            <Button variant="ghost" size="sm" onClick={clear} className="text-xs text-muted-foreground">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={clear}
+              className="text-xs text-muted-foreground"
+            >
               Clear all
             </Button>
           </div>

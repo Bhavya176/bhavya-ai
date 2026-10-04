@@ -28,7 +28,12 @@ export const TOOL_DEFS: ToolDefinition[] = [
         type: "object",
         properties: {
           query: { type: "string", description: "The search query." },
-          limit: { type: "integer", description: "Max results (1-8). Default 5.", minimum: 1, maximum: 8 },
+          limit: {
+            type: "integer",
+            description: "Max results (1-8). Default 5.",
+            minimum: 1,
+            maximum: 8,
+          },
         },
         required: ["query"],
       },
@@ -117,12 +122,14 @@ export const TOOL_DEFS: ToolDefinition[] = [
         properties: {
           repo: {
             type: "string",
-            description: "A github.com URL or 'owner/repo', e.g. 'https://github.com/vercel/next.js' or 'vercel/next.js'.",
+            description:
+              "A github.com URL or 'owner/repo', e.g. 'https://github.com/vercel/next.js' or 'vercel/next.js'.",
           },
           action: {
             type: "string",
             enum: ["overview", "tree"],
-            description: "'overview' (default) for metadata + README + partial tree, 'tree' for the full file list.",
+            description:
+              "'overview' (default) for metadata + README + partial tree, 'tree' for the full file list.",
           },
         },
         required: ["repo"],
@@ -162,7 +169,8 @@ export const TOOL_DEFS: ToolDefinition[] = [
         properties: {
           timezone: {
             type: "string",
-            description: "Optional IANA timezone name, e.g. 'Asia/Kolkata', 'America/New_York', 'UTC'. Defaults to user local timezone.",
+            description:
+              "Optional IANA timezone name, e.g. 'Asia/Kolkata', 'America/New_York', 'UTC'. Defaults to user local timezone.",
           },
         },
       },
@@ -227,9 +235,14 @@ export async function executeTool(
     const maxChars = Math.max(500, Math.min(20000, Number(args.maxChars) || 8000));
     if (!url) return { ok: false, output: "Missing 'url'." };
     try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
       const resp = await fetch("/api/fetch-url", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         signal,
         body: JSON.stringify({ url, maxChars }),
       });
@@ -253,7 +266,11 @@ export async function executeTool(
         content: j.text,
       };
       let host = url;
-      try { host = new URL(url).hostname; } catch { /* ignore */ }
+      try {
+        host = new URL(url).hostname;
+      } catch {
+        /* ignore */
+      }
       return {
         ok: true,
         output: JSON.stringify(payload, null, 2),
@@ -298,9 +315,7 @@ export async function executeTool(
     return {
       ok: r.ok,
       output: lines.join("\n") || "(no output)",
-      display: r.ok
-        ? `ran in ${r.durationMs}ms`
-        : `error: ${r.error?.slice(0, 60) ?? "failed"}`,
+      display: r.ok ? `ran in ${r.durationMs}ms` : `error: ${r.error?.slice(0, 60) ?? "failed"}`,
     };
   }
 
@@ -317,7 +332,9 @@ export async function executeTool(
         const { useSettingsStore } = await import("./settingsStore");
         const geminiKey = useSettingsStore.getState().apiKeys.gemini;
         if (geminiKey) headers["x-user-api-key"] = geminiKey;
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       const resp = await fetch("/api/generate-image", {
         method: "POST",
         headers,
@@ -357,9 +374,14 @@ export async function executeTool(
     if (isFile && !path) return { ok: false, output: "Missing 'path'." };
     const action = isFile ? "file" : String(args.action || "overview");
     try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
       const resp = await fetch("/api/github-repo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         signal,
         body: JSON.stringify({
           repo,
@@ -391,17 +413,33 @@ export async function executeTool(
     }
   }
 
-
   if (name === "get_current_time") {
-    const tz = String(args.timezone || "").trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tz =
+      String(args.timezone || "").trim() || Intl.DateTimeFormat().resolvedOptions().timeZone;
     try {
       const now = new Date();
-      const dateStr = now.toLocaleDateString("en-US", { timeZone: tz, weekday: "long", year: "numeric", month: "long", day: "numeric" });
-      const timeStr = now.toLocaleTimeString("en-US", { timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+      const dateStr = now.toLocaleDateString("en-US", {
+        timeZone: tz,
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+      const timeStr = now.toLocaleTimeString("en-US", {
+        timeZone: tz,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZoneName: "short",
+      });
       const iso = now.toISOString();
       return {
         ok: true,
-        output: JSON.stringify({ timezone: tz, localDate: dateStr, localTime: timeStr, isoTimestamp: iso }, null, 2),
+        output: JSON.stringify(
+          { timezone: tz, localDate: dateStr, localTime: timeStr, isoTimestamp: iso },
+          null,
+          2,
+        ),
         display: `🕒 ${dateStr} ${timeStr}`,
       };
     } catch {

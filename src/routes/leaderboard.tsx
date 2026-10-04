@@ -60,8 +60,8 @@ function LeaderboardPage() {
             <Link to="/compare" className="underline underline-offset-2">
               Battle mode
             </Link>
-            . {lb.totalVotes} vote{lb.totalVotes === 1 ? "" : "s"} so far. Data is
-            stored locally on this device.
+            . {lb.totalVotes} vote{lb.totalVotes === 1 ? "" : "s"} so far. Data is stored locally on
+            this device.
           </p>
         </div>
 
@@ -70,8 +70,7 @@ function LeaderboardPage() {
             <Swords className="mx-auto h-8 w-8 text-muted-foreground" />
             <p className="mt-3 text-sm font-medium">No battles yet</p>
             <p className="mt-1 text-xs text-muted-foreground">
-              Head to Compare → Battle mode, vote on a few responses, and ratings
-              will appear here.
+              Head to Compare → Battle mode, vote on a few responses, and ratings will appear here.
             </p>
             <Link to="/compare" className="mt-4 inline-block">
               <Button size="sm" className="gap-1.5">
@@ -98,10 +97,7 @@ function LeaderboardPage() {
                   const m = MODELS.find((x) => x.id === r.modelId) ?? getModel(r.modelId);
                   const winPct = r.battles > 0 ? (r.wins / r.battles) * 100 : 0;
                   return (
-                    <tr
-                      key={r.modelId}
-                      className="border-t border-border hover:bg-muted/30"
-                    >
+                    <tr key={r.modelId} className="border-t border-border hover:bg-muted/30">
                       <td className="px-3 py-3 text-muted-foreground">
                         {i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : i + 1}
                       </td>
@@ -111,18 +107,12 @@ function LeaderboardPage() {
                           {m.provider} · {m.modelId}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right font-mono font-semibold">
-                        {r.rating}
-                      </td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {r.battles}
-                      </td>
+                      <td className="px-3 py-3 text-right font-mono font-semibold">{r.rating}</td>
+                      <td className="px-3 py-3 text-right tabular-nums">{r.battles}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-xs text-muted-foreground">
                         {r.wins} / {r.losses} / {r.ties}
                       </td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        {winPct.toFixed(0)}%
-                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">{winPct.toFixed(0)}%</td>
                     </tr>
                   );
                 })}

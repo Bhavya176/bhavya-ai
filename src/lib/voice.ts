@@ -6,23 +6,36 @@ interface SRInstance {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((e: any) => void) | null;
+  onresult: ((e: SRResultEvent) => void) | null;
   onend: (() => void) | null;
-  onerror: ((e: any) => void) | null;
+  onerror: ((e: SRErrorEvent) => void) | null;
   start: () => void;
   stop: () => void;
   abort: () => void;
 }
 
-function getSR(): any {
-  if (typeof window === "undefined") return null;
-  // @ts-ignore
-  return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+interface SRResultEvent {
+  results: ArrayLike<{ isFinal: boolean; [index: number]: { transcript: string } }>;
 }
 
-export function useSpeechRecognition(
-  onText?: (text: string, isFinal: boolean) => void
-) {
+interface SRErrorEvent {
+  error?: string;
+}
+
+interface SRConstructor {
+  new (): SRInstance;
+}
+
+function getSR(): SRConstructor | null {
+  if (typeof window === "undefined") return null;
+  const speechWindow = window as typeof window & {
+    SpeechRecognition?: SRConstructor;
+    webkitSpeechRecognition?: SRConstructor;
+  };
+  return speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition ?? null;
+}
+
+export function useSpeechRecognition(onText?: (text: string, isFinal: boolean) => void) {
   const [listening, setListening] = useState(false);
   const [supported, setSupported] = useState(false);
   const [transcript, setTranscript] = useState("");
@@ -65,7 +78,7 @@ export function useSpeechRecognition(
       r.continuous = false;
       r.interimResults = true;
 
-      r.onresult = (e: any) => {
+      r.onresult = (e) => {
         let interim = "";
         let final = "";
         for (let i = 0; i < e.results.length; ++i) {
@@ -167,7 +180,7 @@ export function useSpeechSynthesis() {
         setSpeaking(false);
       }
     },
-    [supported, stop]
+    [supported, stop],
   );
 
   return { supported, speakingId, speaking, speak, stop };

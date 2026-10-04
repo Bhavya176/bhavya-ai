@@ -92,9 +92,7 @@ export function PromptsDialog({ open, onOpenChange }: PromptsDialogProps) {
                   <Input
                     placeholder="slug"
                     value={draft.slug}
-                    onChange={(e) =>
-                      setDraft({ ...draft, slug: slugify(e.target.value) })
-                    }
+                    onChange={(e) => setDraft({ ...draft, slug: slugify(e.target.value) })}
                     className="max-w-[160px]"
                   />
                 </div>
@@ -123,9 +121,7 @@ export function PromptsDialog({ open, onOpenChange }: PromptsDialogProps) {
                     <span className="font-medium">{p.name}</span>
                     <code className="text-xs text-muted-foreground">/{p.slug}</code>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
-                    {p.body}
-                  </p>
+                  <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{p.body}</p>
                 </div>
                 <div className="flex shrink-0 gap-1 opacity-0 transition group-hover:opacity-100">
                   <Button

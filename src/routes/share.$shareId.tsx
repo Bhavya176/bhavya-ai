@@ -79,8 +79,8 @@ function SharePage() {
       <main className="mx-auto w-full max-w-3xl px-4 py-8">
         <h1 className="mb-1 text-2xl font-semibold tracking-tight">{conv.title}</h1>
         <p className="mb-6 text-xs text-muted-foreground">
-          {conv.messages.length} message{conv.messages.length === 1 ? "" : "s"} ·
-          shared from Bhavya AI
+          {conv.messages.length} message{conv.messages.length === 1 ? "" : "s"} · shared from Bhavya
+          AI
         </p>
 
         {conv.messages.length === 0 ? (

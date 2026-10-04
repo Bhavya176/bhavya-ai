@@ -49,8 +49,16 @@ export const Route = createRootRoute({
       { name: "twitter:card", content: "summary" },
       { name: "twitter:title", content: "Bhavya AI" },
       { name: "twitter:description", content: "Bhavya AI — chat with multiple AI models" },
-      { property: "og:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c" },
-      { name: "twitter:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c" },
+      {
+        property: "og:image",
+        content:
+          "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c",
+      },
+      {
+        name: "twitter:image",
+        content:
+          "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c",
+      },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
@@ -71,16 +79,11 @@ function RootShell({ children }: { children: React.ReactNode }) {
       <head>
         <HeadContent />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link
-          rel="preconnect"
-          href="https://fonts.gstatic.com"
-          crossOrigin="anonymous"
-        />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
           href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
           rel="stylesheet"
         />
-
       </head>
       <body>
         {children}

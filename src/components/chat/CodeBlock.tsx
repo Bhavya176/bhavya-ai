@@ -1,5 +1,15 @@
 import { useState, type ReactNode } from "react";
-import { Check, Copy, Play, Eye, Code, Terminal, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Play,
+  Eye,
+  Code,
+  Terminal,
+  ChevronDown,
+  ChevronUp,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
 import { useArtifactsStore, detectArtifactType } from "@/lib/artifactsStore";
@@ -54,6 +64,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     durationMs: number;
   } | null>(null);
   const [isConsoleOpen, setIsConsoleOpen] = useState(false);
+  const openArtifact = useArtifactsStore((s) => s.openArtifact);
 
   const lang = language.toLowerCase().trim();
 
@@ -62,7 +73,8 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     return <MermaidRenderer chart={code} />;
   }
 
-  const isExecutable = lang === "js" || lang === "javascript" || lang === "ts" || lang === "typescript";
+  const isExecutable =
+    lang === "js" || lang === "javascript" || lang === "ts" || lang === "typescript";
   const isHtmlPreviewable = lang === "html" || lang === "svg";
   const displayLang = LANGUAGE_LABELS[lang] || (lang ? lang.toUpperCase() : "Code");
 
@@ -94,8 +106,6 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     }
   };
 
-  const openArtifact = useArtifactsStore((s) => s.openArtifact);
-
   const handleOpenCanvas = () => {
     openArtifact({
       title: `${displayLang} Snippet`,
@@ -118,7 +128,9 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
                 type="button"
                 onClick={() => setActiveTab("code")}
                 className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  activeTab === "code" ? "bg-primary text-primary-foreground" : "hover:text-foreground"
+                  activeTab === "code"
+                    ? "bg-primary text-primary-foreground"
+                    : "hover:text-foreground"
                 }`}
               >
                 <Code className="h-3 w-3" /> Code
@@ -127,7 +139,9 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
                 type="button"
                 onClick={() => setActiveTab("preview")}
                 className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  activeTab === "preview" ? "bg-primary text-primary-foreground" : "hover:text-foreground"
+                  activeTab === "preview"
+                    ? "bg-primary text-primary-foreground"
+                    : "hover:text-foreground"
                 }`}
               >
                 <Eye className="h-3 w-3" /> Preview
@@ -186,9 +200,11 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
       {isHtmlPreviewable && activeTab === "preview" ? (
         <div className="p-4 bg-background min-h-[140px] overflow-auto">
           {lang === "svg" ? (
-            <div
-              className="flex justify-center items-center [&_svg]:max-w-full [&_svg]:h-auto"
-              dangerouslySetInnerHTML={{ __html: code }}
+            <iframe
+              srcDoc={code}
+              title="SVG Preview"
+              sandbox=""
+              className="w-full min-h-[220px] rounded border border-border/40 bg-white dark:bg-zinc-950"
             />
           ) : (
             <iframe
@@ -201,7 +217,11 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
         </div>
       ) : (
         <div className="relative overflow-x-auto p-3.5 text-[13px] font-mono leading-relaxed">
-          {children || <pre><code>{code}</code></pre>}
+          {children || (
+            <pre>
+              <code>{code}</code>
+            </pre>
+          )}
         </div>
       )}
 
@@ -216,13 +236,21 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
               <Terminal className="h-3.5 w-3.5 text-primary" />
               <span>Output ({runResult.durationMs}ms)</span>
               {runResult.ok ? (
-                <span className="text-[10px] bg-emerald-500/10 text-emerald-500 px-1.5 py-0.2 rounded font-mono">OK</span>
+                <span className="text-[10px] bg-emerald-500/10 text-emerald-500 px-1.5 py-0.2 rounded font-mono">
+                  OK
+                </span>
               ) : (
-                <span className="text-[10px] bg-destructive/10 text-destructive px-1.5 py-0.2 rounded font-mono">Error</span>
+                <span className="text-[10px] bg-destructive/10 text-destructive px-1.5 py-0.2 rounded font-mono">
+                  Error
+                </span>
               )}
             </div>
             <Button variant="ghost" size="sm" className="h-5 w-5 p-0">
-              {isConsoleOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {isConsoleOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </Button>
           </div>
 
@@ -230,7 +258,9 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
             {runResult.logs.length > 0 && (
               <div className="text-muted-foreground whitespace-pre-wrap">
                 {runResult.logs.map((log, i) => (
-                  <div key={i} className="text-[12px]">{log}</div>
+                  <div key={i} className="text-[12px]">
+                    {log}
+                  </div>
                 ))}
               </div>
             )}

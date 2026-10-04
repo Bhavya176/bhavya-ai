@@ -62,10 +62,7 @@ export interface JsRunResult {
   durationMs: number;
 }
 
-export async function runJavaScriptSandboxed(
-  code: string,
-  timeoutMs = 3000,
-): Promise<JsRunResult> {
+export async function runJavaScriptSandboxed(code: string, timeoutMs = 3000): Promise<JsRunResult> {
   return new Promise((resolve) => {
     let worker: Worker | null = null;
     try {
@@ -73,12 +70,21 @@ export async function runJavaScriptSandboxed(
       const url = URL.createObjectURL(blob);
       worker = new Worker(url);
       const cleanup = () => {
-        try { worker?.terminate(); } catch { /* ignore */ }
+        try {
+          worker?.terminate();
+        } catch {
+          /* ignore */
+        }
         URL.revokeObjectURL(url);
       };
       const hardTimeout = setTimeout(() => {
         cleanup();
-        resolve({ ok: false, logs: [], error: `Hard timeout after ${timeoutMs + 500}ms`, durationMs: timeoutMs + 500 });
+        resolve({
+          ok: false,
+          logs: [],
+          error: `Hard timeout after ${timeoutMs + 500}ms`,
+          durationMs: timeoutMs + 500,
+        });
       }, timeoutMs + 500);
 
       worker.onmessage = (ev) => {

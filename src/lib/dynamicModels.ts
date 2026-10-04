@@ -36,7 +36,8 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
         return;
       }
       const toModel = (r: (typeof data)[number]): ModelDef | null => {
-        if (r.provider !== "openrouter" && r.provider !== "groq" && r.provider !== "nvidia") return null;
+        if (r.provider !== "openrouter" && r.provider !== "groq" && r.provider !== "nvidia")
+          return null;
         return {
           id: r.model_id,
           label: r.label,
@@ -79,9 +80,7 @@ export function useAllModels(): ModelDef[] {
     const modelIds = new Set(
       models.filter((m) => m.provider === provider).map((m) => m.modelId.toLowerCase()),
     );
-    const extras = live.filter(
-      (m) => !ids.has(m.id) && !modelIds.has(m.modelId.toLowerCase()),
-    );
+    const extras = live.filter((m) => !ids.has(m.id) && !modelIds.has(m.modelId.toLowerCase()));
     if (extras.length === 0) continue;
     let last = -1;
     models.forEach((m, i) => {
@@ -101,4 +100,3 @@ export function useResolveModel() {
   return (id: string): ModelDef =>
     all.find((m) => m.id === id) ?? MODELS.find((m) => m.id === id) ?? MODELS[0];
 }
-

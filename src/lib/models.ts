@@ -22,11 +22,22 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   ollama: "Ollama",
 };
 
-export const PROVIDER_KEY_HELP: Record<Provider, { url: string; envVar: string; needsUserKey: boolean }> = {
-  openrouter: { url: "https://openrouter.ai/keys", envVar: "OPENROUTER_API_KEY", needsUserKey: true },
+export const PROVIDER_KEY_HELP: Record<
+  Provider,
+  { url: string; envVar: string; needsUserKey: boolean }
+> = {
+  openrouter: {
+    url: "https://openrouter.ai/keys",
+    envVar: "OPENROUTER_API_KEY",
+    needsUserKey: true,
+  },
   groq: { url: "https://console.groq.com/keys", envVar: "GROQ_API_KEY", needsUserKey: true },
   nvidia: { url: "https://build.nvidia.com/", envVar: "NVIDIA_API_KEY", needsUserKey: true },
-  gemini: { url: "https://aistudio.google.com/apikey", envVar: "GEMINI_API_KEY", needsUserKey: true },
+  gemini: {
+    url: "https://aistudio.google.com/apikey",
+    envVar: "GEMINI_API_KEY",
+    needsUserKey: true,
+  },
   ollama: { url: "https://ollama.com/settings/keys", envVar: "OLLAMA_API_KEY", needsUserKey: true },
 };
 
@@ -479,8 +490,10 @@ export function getModel(id: string): ModelDef {
   // label from the id instead of falling back to MODELS[0], which would
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
-  const provider = (["openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[])
-    .find((p) => p === providerSlug) ?? "openrouter";
+  const provider =
+    (["openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[]).find(
+      (p) => p === providerSlug,
+    ) ?? "openrouter";
   const tail = rest.join("/") || id;
   const label = tail
     .split("/")

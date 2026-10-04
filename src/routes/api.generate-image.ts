@@ -4,14 +4,15 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
+import { takeRateLimit } from "@/lib/serverRateLimit";
 
 async function verifyAuth(request: Request): Promise<string | null> {
   const auth = request.headers.get("authorization") || "";
   if (!auth.startsWith("Bearer ")) return null;
   const token = auth.slice(7).trim();
   if (!token) return null;
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return null;
   try {
     const sb = createClient(url, key, {
@@ -38,6 +39,8 @@ export const Route = createFileRoute("/api/generate-image")({
       POST: async ({ request }) => {
         const userId = await verifyAuth(request);
         if (!userId) return json({ error: "Sign in to generate images" }, 401);
+        const rate = takeRateLimit("generate-image", userId, 5, 60_000);
+        if (!rate.allowed) return json({ error: "Image generation rate limit reached" }, 429);
 
         let body: { prompt?: string; model?: string };
         try {
@@ -54,6 +57,9 @@ export const Route = createFileRoute("/api/generate-image")({
         const model = /^imagen-4\.0-(?:fast-|ultra-)?generate$/.test(requestedModel)
           ? `${requestedModel}-001`
           : requestedModel;
+        if (!/^imagen-4\.0-(?:fast-|ultra-)?generate-001$/.test(model)) {
+          return json({ error: "Unsupported image model" }, 400);
+        }
 
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
@@ -93,10 +99,14 @@ export const Route = createFileRoute("/api/generate-image")({
 
         if (!upstream.ok) {
           const text = await upstream.text().catch(() => "");
-          if (upstream.status === 429) return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
+          if (upstream.status === 429)
+            return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
           if (upstream.status === 401 || upstream.status === 403)
             return json({ error: "Gemini rejected the API key." }, 401);
-          return json({ error: `Gemini ${upstream.status}: ${text.slice(0, 300)}` }, upstream.status);
+          return json(
+            { error: `Gemini ${upstream.status}: ${text.slice(0, 300)}` },
+            upstream.status,
+          );
         }
 
         try {

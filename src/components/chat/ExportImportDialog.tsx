@@ -8,16 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  FileDown,
-  FileUp,
-  FileText,
-  Code,
-  Printer,
-  FileJson,
-  Upload,
-  Check,
-} from "lucide-react";
+import { FileDown, FileUp, FileText, Code, Printer, FileJson, Upload, Check } from "lucide-react";
 import {
   exportToMarkdown,
   exportToHtml,
@@ -35,11 +26,7 @@ interface ExportImportDialogProps {
   conversation?: Conversation | null;
 }
 
-export function ExportImportDialog({
-  open,
-  onOpenChange,
-  conversation,
-}: ExportImportDialogProps) {
+export function ExportImportDialog({ open, onOpenChange, conversation }: ExportImportDialogProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
   const setActive = useChatStore((s) => s.setActive);
@@ -83,9 +70,7 @@ export function ExportImportDialog({
       }));
 
       toast.success(
-        `Successfully imported ${imported.length} conversation${
-          imported.length === 1 ? "" : "s"
-        }!`
+        `Successfully imported ${imported.length} conversation${imported.length === 1 ? "" : "s"}!`,
       );
       onOpenChange(false);
     } catch (err) {
@@ -105,7 +90,8 @@ export function ExportImportDialog({
             <span>Export / Import Chat</span>
           </DialogTitle>
           <DialogDescription>
-            Download your conversations in multiple formats or import existing chats from ChatGPT / Claude.
+            Download your conversations in multiple formats or import existing chats from ChatGPT /
+            Claude.
           </DialogDescription>
         </DialogHeader>
 
@@ -179,7 +165,8 @@ export function ExportImportDialog({
               <Upload className="h-8 w-8 text-primary mb-2" />
               <p className="text-sm font-medium text-foreground">Upload Export File</p>
               <p className="text-xs text-muted-foreground mt-1">
-                Select a JSON export from Bhavya AI, ChatGPT (<code className="text-[11px]">conversations.json</code>), or Claude
+                Select a JSON export from Bhavya AI, ChatGPT (
+                <code className="text-[11px]">conversations.json</code>), or Claude
               </p>
               <input
                 ref={fileInputRef}

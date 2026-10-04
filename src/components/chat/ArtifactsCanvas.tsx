@@ -11,8 +11,6 @@ import {
   Tablet,
   Smartphone,
   Sparkles,
-  ExternalLink,
-  Terminal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -67,7 +65,8 @@ export function ArtifactsCanvas() {
 
   const handleDownload = () => {
     try {
-      const ext = EXTENSION_MAP[activeArtifact.language.toLowerCase()] || activeArtifact.language || "txt";
+      const ext =
+        EXTENSION_MAP[activeArtifact.language.toLowerCase()] || activeArtifact.language || "txt";
       const filename = `${activeArtifact.title.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}.${ext}`;
       const blob = new Blob([localCode], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
@@ -100,11 +99,7 @@ export function ArtifactsCanvas() {
   const isPreviewable = isHtml || isSvg || isMermaid || isMarkdown;
 
   const deviceWidthClass =
-    device === "mobile"
-      ? "max-w-[375px]"
-      : device === "tablet"
-        ? "max-w-[768px]"
-        : "w-full";
+    device === "mobile" ? "max-w-[375px]" : device === "tablet" ? "max-w-[768px]" : "w-full";
 
   return (
     <aside className="relative flex h-full w-full flex-col border-l border-border bg-card shadow-2xl transition-all md:w-[480px] lg:w-[560px] xl:w-[640px] z-30 shrink-0">
@@ -198,7 +193,9 @@ export function ArtifactsCanvas() {
               onClick={() => setDevice("desktop")}
               className={cn(
                 "flex items-center gap-1 rounded px-2 py-0.5 transition-colors cursor-pointer",
-                device === "desktop" ? "bg-muted font-medium text-foreground" : "hover:text-foreground",
+                device === "desktop"
+                  ? "bg-muted font-medium text-foreground"
+                  : "hover:text-foreground",
               )}
               title="Desktop view (100%)"
             >
@@ -210,7 +207,9 @@ export function ArtifactsCanvas() {
               onClick={() => setDevice("tablet")}
               className={cn(
                 "flex items-center gap-1 rounded px-2 py-0.5 transition-colors cursor-pointer",
-                device === "tablet" ? "bg-muted font-medium text-foreground" : "hover:text-foreground",
+                device === "tablet"
+                  ? "bg-muted font-medium text-foreground"
+                  : "hover:text-foreground",
               )}
               title="Tablet view (768px)"
             >
@@ -222,7 +221,9 @@ export function ArtifactsCanvas() {
               onClick={() => setDevice("mobile")}
               className={cn(
                 "flex items-center gap-1 rounded px-2 py-0.5 transition-colors cursor-pointer",
-                device === "mobile" ? "bg-muted font-medium text-foreground" : "hover:text-foreground",
+                device === "mobile"
+                  ? "bg-muted font-medium text-foreground"
+                  : "hover:text-foreground",
               )}
               title="Mobile view (375px)"
             >
@@ -258,16 +259,19 @@ export function ArtifactsCanvas() {
                   key={iframeKey}
                   srcDoc={localCode}
                   title="Canvas Live Preview"
-                  sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+                  sandbox="allow-scripts allow-forms"
                   className="h-full w-full border-0"
                 />
               </div>
             )}
 
             {isSvg && (
-              <div
-                className="flex h-full w-full items-center justify-center p-4 [&_svg]:max-h-full [&_svg]:max-w-full"
-                dangerouslySetInnerHTML={{ __html: localCode }}
+              <iframe
+                key={iframeKey}
+                srcDoc={localCode}
+                title="Canvas SVG Preview"
+                sandbox=""
+                className="h-full w-full border-0 bg-white dark:bg-zinc-950"
               />
             )}
 

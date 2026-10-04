@@ -32,9 +32,8 @@ export function CompareInline({
   const [modelA, setModelA] = useState(currentModelId);
   const [modelB, setModelB] = useState(() => {
     // pick any other model than A
-    const fallback = currentModelId === "openrouter/deepseek-v3"
-      ? "groq/llama-3.3-70b"
-      : "openrouter/deepseek-v3";
+    const fallback =
+      currentModelId === "openrouter/deepseek-v3" ? "groq/llama-3.3-70b" : "openrouter/deepseek-v3";
     return fallback;
   });
   const [prompt, setPrompt] = useState("");
@@ -57,8 +56,7 @@ export function CompareInline({
       v,
       modelA,
       modelB,
-      (col, chunk) =>
-        setOut((s) => ({ ...s, [col]: s[col] + chunk })),
+      (col, chunk) => setOut((s) => ({ ...s, [col]: s[col] + chunk })),
       (col, err) => setErrs((s) => ({ ...s, [col]: err })),
     );
     setBusy(false);

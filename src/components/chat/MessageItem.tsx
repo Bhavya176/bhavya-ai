@@ -1,5 +1,28 @@
 import { useState, useMemo } from "react";
-import { Check, Copy, Pencil, RotateCcw, User, Sparkles, X, Volume2, VolumeX, GitBranch, ImageIcon, Brain, Repeat, FileText, ChevronLeft, ChevronRight, FileSpreadsheet, Code2, Database, ChevronDown, ChevronUp, Table } from "lucide-react";
+import {
+  Check,
+  Copy,
+  Pencil,
+  RotateCcw,
+  User,
+  Sparkles,
+  X,
+  Volume2,
+  VolumeX,
+  GitBranch,
+  ImageIcon,
+  Brain,
+  Repeat,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  Code2,
+  Database,
+  ChevronDown,
+  ChevronUp,
+  Table,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -77,10 +100,7 @@ export function MessageItem({
 
   return (
     <div
-      className={cn(
-        "group w-full animate-message-in",
-        isUser ? "flex justify-end" : "flex gap-4",
-      )}
+      className={cn("group w-full animate-message-in", isUser ? "flex justify-end" : "flex gap-4")}
     >
       {!isUser && (
         <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary/15 text-primary">
@@ -154,11 +174,14 @@ export function MessageItem({
         ) : (
           <div className="min-w-0 max-w-full">
             {reasoning && (
-              <details
-                className="group/reasoning mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm"
-              >
+              <details className="group/reasoning mb-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-sm">
                 <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground">
-                  <Brain className={cn("h-3 w-3 transition-transform group-open/reasoning:rotate-12", isStreaming && isLast && "animate-pulse")} />
+                  <Brain
+                    className={cn(
+                      "h-3 w-3 transition-transform group-open/reasoning:rotate-12",
+                      isStreaming && isLast && "animate-pulse",
+                    )}
+                  />
                   <span className={cn(isStreaming && isLast && "text-shimmer")}>
                     {isStreaming && isLast ? "Thinking…" : "Show reasoning"}
                   </span>
@@ -171,9 +194,7 @@ export function MessageItem({
             {message.toolInvocations && message.toolInvocations.length > 0 && (
               <ToolCallList items={message.toolInvocations} />
             )}
-            {cleanContent && (
-              <Markdown content={cleanContent} streaming={isStreaming && isLast} />
-            )}
+            {cleanContent && <Markdown content={cleanContent} streaming={isStreaming && isLast} />}
             {message.generatedImages && message.generatedImages.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {message.generatedImages.map((img, i) => (
@@ -195,8 +216,13 @@ export function MessageItem({
                 ))}
               </div>
             )}
-            {!cleanContent && !reasoning && (!message.generatedImages || message.generatedImages.length === 0) && (!message.toolInvocations || message.toolInvocations.length === 0) && isStreaming && isLast && (
-              message.modelId && getModel(message.modelId).isImage ? (
+            {!cleanContent &&
+              !reasoning &&
+              (!message.generatedImages || message.generatedImages.length === 0) &&
+              (!message.toolInvocations || message.toolInvocations.length === 0) &&
+              isStreaming &&
+              isLast &&
+              (message.modelId && getModel(message.modelId).isImage ? (
                 <div className="mt-1 flex h-64 w-64 max-w-full flex-col items-center justify-center gap-2 rounded-xl border border-border skeleton-shimmer text-muted-foreground">
                   <ImageIcon className="h-8 w-8" />
                   <span className="text-xs text-shimmer">Generating image…</span>
@@ -205,8 +231,7 @@ export function MessageItem({
                 <div className="flex items-center gap-2 text-sm">
                   <span className="text-shimmer font-medium">Thinking…</span>
                 </div>
-              )
-            )}
+              ))}
             {message.citations && message.citations.length > 0 && (
               <Citations items={message.citations} />
             )}
@@ -222,18 +247,8 @@ export function MessageItem({
               isStreaming && isLast ? "invisible" : "",
             )}
           >
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-7 w-7"
-              onClick={copy}
-              title="Copy"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
+            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={copy} title="Copy">
+              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             </Button>
             {isUser && onEditResend && (
               <Button
@@ -263,7 +278,12 @@ export function MessageItem({
             {!isUser && onRetryWithModel && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button size="icon" variant="ghost" className="h-7 w-7" title="Retry with different model">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    title="Retry with different model"
+                  >
                     <Repeat className="h-3.5 w-3.5" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -276,7 +296,9 @@ export function MessageItem({
                       <DropdownMenuItem key={m.id} onClick={() => onRetryWithModel(m.id)}>
                         <Sparkles className="mr-2 h-3.5 w-3.5" />
                         <span className="truncate">{m.label}</span>
-                        <span className="ml-auto text-[10px] text-muted-foreground">{m.provider}</span>
+                        <span className="ml-auto text-[10px] text-muted-foreground">
+                          {m.provider}
+                        </span>
                       </DropdownMenuItem>
                     ))}
                 </DropdownMenuContent>
@@ -311,9 +333,7 @@ export function MessageItem({
               </Button>
             )}
             {!isUser && message.modelLabel && (
-              <span className="ml-1 text-[11px] uppercase tracking-wide">
-                {message.modelLabel}
-              </span>
+              <span className="ml-1 text-[11px] uppercase tracking-wide">{message.modelLabel}</span>
             )}
             {!isUser && onSwitchVariant && message.variants && message.variants.length > 0 && (
               <div className="ml-1 flex items-center gap-0.5 text-[11px] text-muted-foreground">
@@ -327,7 +347,7 @@ export function MessageItem({
                   <ChevronLeft className="h-3.5 w-3.5" />
                 </Button>
                 <span className="tabular-nums">
-                  {(message.variantIndex ?? 0) + 1}/{(message.variants?.length ?? 0) + 1}
+                  {(message.variantIndex ?? 0) + 1}/{message.variants?.length ?? 0}
                 </span>
                 <Button
                   size="icon"
@@ -417,7 +437,10 @@ function FileAttachmentCard({ file }: { file: NonNullable<ChatMessage["files"]>[
             </thead>
             <tbody>
               {file.tableData.rows.slice(0, 20).map((r, ri) => (
-                <tr key={ri} className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors">
+                <tr
+                  key={ri}
+                  className="border-b border-border/30 last:border-0 hover:bg-muted/40 transition-colors"
+                >
                   {file.tableData!.headers.map((_, ci) => (
                     <td key={ci} className="px-2.5 py-1 truncate max-w-[160px]">
                       {r[ci] !== undefined ? r[ci] : ""}

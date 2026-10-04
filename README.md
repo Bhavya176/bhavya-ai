@@ -7,7 +7,6 @@ Build a production-ready AI chat web application similar to ChatGPT with support
 - Create a modern, responsive web app (React + Tailwind CSS frontend, Node.js/Express or serverless backend).
 
 - Implement a clean ChatGPT-like UI:
-
   - Left sidebar with chat history
 
   - Main chat window with user and AI messages

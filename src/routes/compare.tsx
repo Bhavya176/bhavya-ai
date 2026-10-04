@@ -4,15 +4,7 @@
 
 import { useMemo, useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
-import {
-  ArrowLeft,
-  ArrowUp,
-  Sparkles,
-  Settings,
-  Swords,
-  Trophy,
-  Shuffle,
-} from "lucide-react";
+import { ArrowLeft, ArrowUp, Sparkles, Settings, Swords, Trophy, Shuffle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
@@ -115,9 +107,13 @@ function ComparePage() {
     setVoted(true);
     setRevealed(true);
     const label =
-      outcome === "a" ? "A wins" :
-      outcome === "b" ? "B wins" :
-      outcome === "tie" ? "Tie" : "Both bad";
+      outcome === "a"
+        ? "A wins"
+        : outcome === "b"
+          ? "B wins"
+          : outcome === "tie"
+            ? "Tie"
+            : "Both bad";
     toast.success(`Vote recorded — ${label}`, {
       description: `${resolveModel(modelA).label} vs ${resolveModel(modelB).label}`,
     });
@@ -157,11 +153,7 @@ function ComparePage() {
             <Label htmlFor="battle-toggle" className="cursor-pointer text-xs">
               Battle mode
             </Label>
-            <Switch
-              id="battle-toggle"
-              checked={battle}
-              onCheckedChange={onToggleBattle}
-            />
+            <Switch id="battle-toggle" checked={battle} onCheckedChange={onToggleBattle} />
           </div>
           <Link to="/leaderboard">
             <Button variant="ghost" size="sm" className="h-8 gap-1 text-xs">
@@ -207,7 +199,8 @@ function ComparePage() {
           <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-2">
             {voted ? (
               <p className="text-xs text-muted-foreground">
-                Revealed: <span className="font-medium text-foreground">A = {getModel(modelA).label}</span>,{" "}
+                Revealed:{" "}
+                <span className="font-medium text-foreground">A = {getModel(modelA).label}</span>,{" "}
                 <span className="font-medium text-foreground">B = {getModel(modelB).label}</span>.
                 Send another prompt for a new blind match.
               </p>
@@ -262,7 +255,9 @@ function ComparePage() {
                     Anonymous battle — vote to reveal identities
                   </>
                 ) : (
-                  <>{getModel(modelA).label} vs {getModel(modelB).label}</>
+                  <>
+                    {getModel(modelA).label} vs {getModel(modelB).label}
+                  </>
                 )}
               </span>
               <Button

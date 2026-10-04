@@ -52,9 +52,7 @@ export function Citations({ items }: { items: Citation[] }) {
           <div className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-primary">
             <Globe className="h-3 w-3" />
           </div>
-          <span className="text-xs font-semibold text-foreground tracking-tight">
-            Web Sources
-          </span>
+          <span className="text-xs font-semibold text-foreground tracking-tight">Web Sources</span>
           <span className="rounded-full bg-primary/10 px-2 py-0.2 text-[11px] font-medium text-primary">
             {items.length} findings
           </span>
@@ -132,7 +130,11 @@ export function Citations({ items }: { items: Citation[] }) {
                     className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-muted-foreground hover:text-foreground transition-opacity"
                     title="Copy link"
                   >
-                    {isCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                    {isCopied ? (
+                      <Check className="h-3 w-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
                   </button>
                 </div>
 

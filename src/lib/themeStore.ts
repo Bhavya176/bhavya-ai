@@ -31,9 +31,7 @@ function applyClass(theme: Theme) {
   html.classList.remove("dark", "sepia", "amoled");
   let resolved: Theme = theme;
   if (theme === "system") {
-    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
+    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   }
   if (resolved === "dark") html.classList.add("dark");
   else if (resolved === "sepia") html.classList.add("sepia");

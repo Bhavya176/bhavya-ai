@@ -74,7 +74,10 @@ export function optimizeChatContext(
 
   const summaryContent =
     `[Summary of ${intermediateMessages.length} earlier turns in this thread:\n` +
-    condensedSummaries.slice(0, 8).map((s) => `• ${s}`).join("\n") +
+    condensedSummaries
+      .slice(0, 8)
+      .map((s) => `• ${s}`)
+      .join("\n") +
     "\n... (prior conversation context compressed for brevity)]";
 
   const intermediateSummaryMsg: ChatMessage = {

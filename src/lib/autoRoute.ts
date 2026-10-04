@@ -37,7 +37,10 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       p,
     );
   if (imageIntent) {
-    const m = pick(models, ["gemini/imagen-4.0-generate-001", "gemini/imagen-4.0-fast-generate-001"]);
+    const m = pick(models, [
+      "gemini/imagen-4.0-generate-001",
+      "gemini/imagen-4.0-fast-generate-001",
+    ]);
     if (m) return { modelId: m.id, reason: "image generation → Gemini Image" };
   }
 
@@ -93,6 +96,10 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   }
 
   // 6) Default
-  const m = pick(models, ["openrouter/deepseek-v3", "gemini/gemini-3.7-flash", "groq/llama-3.3-70b"]);
+  const m = pick(models, [
+    "openrouter/deepseek-v3",
+    "gemini/gemini-3.7-flash",
+    "groq/llama-3.3-70b",
+  ]);
   return { modelId: (m ?? models[0]).id, reason: "balanced default" };
 }

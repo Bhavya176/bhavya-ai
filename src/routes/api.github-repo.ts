@@ -6,6 +6,8 @@
 // Used by the `github_repo` tool so the model can "chat with a GitHub repo".
 
 import { createFileRoute } from "@tanstack/react-router";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
+import { takeRateLimit } from "@/lib/serverRateLimit";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -15,6 +17,22 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 const GH = "https://api.github.com";
+
+interface GitHubRepository {
+  default_branch?: string;
+  html_url?: string;
+  description?: string | null;
+  homepage?: string | null;
+  stargazers_count?: number;
+  forks_count?: number;
+  open_issues_count?: number;
+  language?: string | null;
+  license?: { spdx_id?: string | null } | null;
+  topics?: string[];
+  created_at?: string;
+  pushed_at?: string;
+  archived?: boolean;
+}
 
 function ghHeaders(): Record<string, string> {
   const h: Record<string, string> = {
@@ -55,18 +73,24 @@ const MANIFESTS = [
   "next.config.js",
 ];
 
-const IGNORED_DIRS = /(^|\/)(node_modules|\.git|dist|build|\.next|vendor|coverage|\.venv|target|__pycache__)(\/|$)/;
+const IGNORED_DIRS =
+  /(^|\/)(node_modules|\.git|dist|build|\.next|vendor|coverage|\.venv|target|__pycache__)(\/|$)/;
 
 async function ghGet(path: string) {
   const r = await fetch(`${GH}/${path}`, { headers: ghHeaders() });
   return r;
 }
 
-async function fetchTextFile(owner: string, repo: string, branch: string, path: string, maxChars: number) {
-  const r = await fetch(
-    `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`,
-    { headers: { "User-Agent": "bhavya-ai-repo-inspector" } },
-  );
+async function fetchTextFile(
+  owner: string,
+  repo: string,
+  branch: string,
+  path: string,
+  maxChars: number,
+) {
+  const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`, {
+    headers: { "User-Agent": "bhavya-ai-repo-inspector" },
+  });
   if (!r.ok) return null;
   const text = await r.text();
   const truncated = text.length > maxChars;
@@ -77,6 +101,12 @@ export const Route = createFileRoute("/api/github-repo")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const userId = await getAuthenticatedUserId(request);
+        if (!userId) return jsonResponse({ error: "Sign in to inspect repositories" }, 401);
+        const rate = takeRateLimit("github-repo", userId, 20, 60_000);
+        if (!rate.allowed) {
+          return jsonResponse({ error: "Repository lookup rate limit reached" }, 429);
+        }
         let body: { repo?: string; action?: string; path?: string; maxChars?: number };
         try {
           body = (await request.json()) as typeof body;
@@ -93,12 +123,18 @@ export const Route = createFileRoute("/api/github-repo")({
         }
         const { owner, repo } = ref;
         const action = (body.action || "overview").toLowerCase();
+        if (!["overview", "tree", "file"].includes(action)) {
+          return jsonResponse({ error: "Unknown action" }, 400);
+        }
         const maxChars = Math.max(500, Math.min(30000, Number(body.maxChars) || 12000));
 
         try {
           const metaRes = await ghGet(`repos/${owner}/${repo}`);
           if (metaRes.status === 404) {
-            return jsonResponse({ error: `Repository ${owner}/${repo} not found or is private.` }, 404);
+            return jsonResponse(
+              { error: `Repository ${owner}/${repo} not found or is private.` },
+              404,
+            );
           }
           if (metaRes.status === 403 || metaRes.status === 429) {
             return jsonResponse(
@@ -108,15 +144,20 @@ export const Route = createFileRoute("/api/github-repo")({
           }
           if (!metaRes.ok) {
             const t = await metaRes.text();
-            return jsonResponse({ error: `GitHub error ${metaRes.status}: ${t.slice(0, 300)}` }, 502);
+            return jsonResponse(
+              { error: `GitHub error ${metaRes.status}: ${t.slice(0, 300)}` },
+              502,
+            );
           }
 
-          const meta = (await metaRes.json()) as Record<string, any>;
+          const meta = (await metaRes.json()) as GitHubRepository;
           const branch = String(meta.default_branch || "main");
 
           if (action === "file") {
             const p = String(body.path || "").replace(/^\/+/, "");
-            if (!p) return jsonResponse({ error: "Missing 'path' for action=file." }, 400);
+            if (!p || p.includes("..") || p.includes("\\")) {
+              return jsonResponse({ error: "Invalid repository file path." }, 400);
+            }
             const f = await fetchTextFile(owner, repo, branch, p, maxChars);
             if (!f) return jsonResponse({ error: `File not found: ${p}` }, 404);
             return jsonResponse({ repo: `${owner}/${repo}`, branch, ...f });
@@ -127,7 +168,10 @@ export const Route = createFileRoute("/api/github-repo")({
           let files: string[] = [];
           let treeTruncated = false;
           if (treeRes.ok) {
-            const tj = (await treeRes.json()) as { tree?: Array<{ path: string; type: string }>; truncated?: boolean };
+            const tj = (await treeRes.json()) as {
+              tree?: Array<{ path: string; type: string }>;
+              truncated?: boolean;
+            };
             treeTruncated = Boolean(tj.truncated);
             files = (tj.tree || [])
               .filter((n) => n.type === "blob" && !IGNORED_DIRS.test(n.path))
@@ -155,7 +199,9 @@ export const Route = createFileRoute("/api/github-repo")({
 
           const manifestPaths = MANIFESTS.filter((m) => files.includes(m));
           const manifests = (
-            await Promise.all(manifestPaths.slice(0, 4).map((p) => fetchTextFile(owner, repo, branch, p, 3000)))
+            await Promise.all(
+              manifestPaths.slice(0, 4).map((p) => fetchTextFile(owner, repo, branch, p, 3000)),
+            )
           ).filter(Boolean);
 
           return jsonResponse({

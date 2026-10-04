@@ -14,10 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import {
-  getConversationShareState,
-  setConversationShare,
-} from "@/lib/share.functions";
+import { getConversationShareState, setConversationShare } from "@/lib/share.functions";
 
 interface Props {
   conversationId: string | null;
@@ -84,15 +81,14 @@ export function ShareDialog({ conversationId, title, modelId, open, onOpenChange
             Share this chat
           </DialogTitle>
           <DialogDescription>
-            Generate a public, read-only link. Anyone with the link can view —
-            but not edit — this conversation.
+            Generate a public, read-only link. Anyone with the link can view — but not edit — this
+            conversation.
           </DialogDescription>
         </DialogHeader>
 
         {!user ? (
           <p className="rounded-md border border-dashed border-border bg-muted/30 px-3 py-4 text-sm text-muted-foreground">
-            Sign in to enable sharing — share links are tied to your cloud
-            account.
+            Sign in to enable sharing — share links are tied to your cloud account.
           </p>
         ) : loading ? (
           <div className="flex items-center justify-center py-6 text-muted-foreground">
@@ -124,8 +120,8 @@ export function ShareDialog({ conversationId, title, modelId, open, onOpenChange
                   </Button>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  The link updates live — new messages you send appear for
-                  viewers. Disable the toggle to revoke access.
+                  The link updates live — new messages you send appear for viewers. Disable the
+                  toggle to revoke access.
                 </p>
               </div>
             )}

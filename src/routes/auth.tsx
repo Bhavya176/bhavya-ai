@@ -24,7 +24,11 @@ export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
       { title: "Sign in · Bhavya AI" },
-      { name: "description", content: "Sign in or create an account to sync your Bhavya AI chats and API keys across devices." },
+      {
+        name: "description",
+        content:
+          "Sign in or create an account to sync your Bhavya AI chats and API keys across devices.",
+      },
     ],
   }),
 });
@@ -94,7 +98,10 @@ function AuthPage() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-10 text-foreground">
       <div className="w-full max-w-md">
-        <Link to="/" className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+        <Link
+          to="/"
+          className="mb-6 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to chat
         </Link>
@@ -120,7 +127,9 @@ function AuthPage() {
             <TabsContent value="signin" className="mt-5">
               <form onSubmit={handleSignIn} className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="si-email" className="text-xs">Email</Label>
+                  <Label htmlFor="si-email" className="text-xs">
+                    Email
+                  </Label>
                   <Input
                     id="si-email"
                     type="email"
@@ -131,7 +140,9 @@ function AuthPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="si-password" className="text-xs">Password</Label>
+                  <Label htmlFor="si-password" className="text-xs">
+                    Password
+                  </Label>
                   <Input
                     id="si-password"
                     type="password"
@@ -150,7 +161,9 @@ function AuthPage() {
             <TabsContent value="signup" className="mt-5">
               <form onSubmit={handleSignUp} className="space-y-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="su-name" className="text-xs">Display name</Label>
+                  <Label htmlFor="su-name" className="text-xs">
+                    Display name
+                  </Label>
                   <Input
                     id="su-name"
                     type="text"
@@ -162,7 +175,9 @@ function AuthPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="su-email" className="text-xs">Email</Label>
+                  <Label htmlFor="su-email" className="text-xs">
+                    Email
+                  </Label>
                   <Input
                     id="su-email"
                     type="email"
@@ -173,7 +188,9 @@ function AuthPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="su-password" className="text-xs">Password</Label>
+                  <Label htmlFor="su-password" className="text-xs">
+                    Password
+                  </Label>
                   <Input
                     id="su-password"
                     type="password"
@@ -195,8 +212,8 @@ function AuthPage() {
           </Tabs>
 
           <p className="mt-5 text-center text-[11px] text-muted-foreground">
-            By continuing you agree to our terms. Local chats &amp; saved API keys
-            will be migrated to your account on first sign-in.
+            By continuing you agree to our terms. Local chats &amp; saved API keys will be migrated
+            to your account on first sign-in.
           </p>
         </div>
       </div>

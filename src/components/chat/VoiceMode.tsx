@@ -137,30 +137,33 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
       appendToMessage,
       muted,
       speak,
-    ]
+    ],
   );
 
-  const { listening, supported: srOk, start: startSR, stop: stopSR } = useSpeechRecognition(
-    (text, isFinal) => {
-      setTranscript(text);
-      latestTranscriptRef.current = text;
+  const {
+    listening,
+    supported: srOk,
+    start: startSR,
+    stop: stopSR,
+  } = useSpeechRecognition((text, isFinal) => {
+    setTranscript(text);
+    latestTranscriptRef.current = text;
 
-      if (silenceTimerRef.current) {
-        clearTimeout(silenceTimerRef.current);
-      }
-
-      // Auto-send after brief silence or if final chunk
-      const delayMs = isFinal ? 800 : 1400;
-      silenceTimerRef.current = setTimeout(() => {
-        if (latestTranscriptRef.current.trim()) {
-          stopSR();
-          const toSend = latestTranscriptRef.current;
-          latestTranscriptRef.current = "";
-          void handleSendPrompt(toSend);
-        }
-      }, delayMs);
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
     }
-  );
+
+    // Auto-send after brief silence or if final chunk
+    const delayMs = isFinal ? 800 : 1400;
+    silenceTimerRef.current = setTimeout(() => {
+      if (latestTranscriptRef.current.trim()) {
+        stopSR();
+        const toSend = latestTranscriptRef.current;
+        latestTranscriptRef.current = "";
+        void handleSendPrompt(toSend);
+      }
+    }, delayMs);
+  });
 
   // Auto-listen when in idle state
   useEffect(() => {
@@ -251,7 +254,7 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
                 phase === "listening" && "animate-ping bg-primary/20",
                 phase === "thinking" && "animate-pulse bg-primary/30",
                 phase === "speaking" && "bg-primary/25 animate-pulse",
-                phase === "idle" && "bg-muted/50"
+                phase === "idle" && "bg-muted/50",
               )}
               style={{ animationDuration: phase === "listening" ? "1.5s" : "2s" }}
             />
@@ -261,10 +264,10 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
                 phase === "listening"
                   ? "bg-primary text-primary-foreground scale-110 shadow-primary/30"
                   : phase === "speaking"
-                  ? "bg-emerald-500 text-white shadow-emerald-500/30"
-                  : phase === "thinking"
-                  ? "bg-amber-500 text-white"
-                  : "bg-muted text-muted-foreground"
+                    ? "bg-emerald-500 text-white shadow-emerald-500/30"
+                    : phase === "thinking"
+                      ? "bg-amber-500 text-white"
+                      : "bg-muted text-muted-foreground",
               )}
             >
               {muted ? (
@@ -289,15 +292,15 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
                   phase === "listening" && "animate-pulse",
                   phase === "speaking" && "bg-emerald-500 animate-bounce",
                   phase === "thinking" && "bg-amber-500 animate-pulse",
-                  phase === "idle" && "h-1 bg-muted-foreground/30"
+                  phase === "idle" && "h-1 bg-muted-foreground/30",
                 )}
                 style={{
                   height:
                     phase === "listening" || phase === "speaking"
                       ? `${Math.max(4, factor * 26)}px`
                       : phase === "thinking"
-                      ? `${Math.max(3, factor * 14)}px`
-                      : "4px",
+                        ? `${Math.max(3, factor * 14)}px`
+                        : "4px",
                   animationDelay: `${i * 70}ms`,
                 }}
               />
@@ -317,8 +320,8 @@ export function VoiceMode({ modelId, conversationId, history, onExit }: VoiceMod
             {phase === "listening"
               ? "Pause speaking to send automatically"
               : phase === "speaking"
-              ? "Tap anytime to speak"
-              : ""}
+                ? "Tap anytime to speak"
+                : ""}
           </p>
         </div>
 

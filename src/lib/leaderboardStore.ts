@@ -71,13 +71,25 @@ export function recordBattle(modelA: string, modelB: string, outcome: Outcome) {
 
   let sa = 0.5;
   let sb = 0.5;
-  if (outcome === "a") { sa = 1; sb = 0; A.wins++; B.losses++; }
-  else if (outcome === "b") { sa = 0; sb = 1; B.wins++; A.losses++; }
-  else { A.ties++; B.ties++; }
+  if (outcome === "a") {
+    sa = 1;
+    sb = 0;
+    A.wins++;
+    B.losses++;
+  } else if (outcome === "b") {
+    sa = 0;
+    sb = 1;
+    B.wins++;
+    A.losses++;
+  } else {
+    A.ties++;
+    B.ties++;
+  }
 
   // "bothbad" still counts as a tie for rating but doesn't reward either
   if (outcome === "bothbad") {
-    sa = 0.5; sb = 0.5;
+    sa = 0.5;
+    sb = 0.5;
   }
 
   A.rating = Math.round(A.rating + K * (sa - ea));

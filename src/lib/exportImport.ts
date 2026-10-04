@@ -22,7 +22,8 @@ export function exportToMarkdown(conv: Conversation) {
   ];
 
   for (const m of conv.messages) {
-    const roleName = m.role === "user" ? "👤 **User**" : `🤖 **Assistant (${m.modelLabel || m.modelId || "AI"})**`;
+    const roleName =
+      m.role === "user" ? "👤 **User**" : `🤖 **Assistant (${m.modelLabel || m.modelId || "AI"})**`;
     lines.push(`### ${roleName}\n`);
     if (m.reasoning) {
       lines.push(`> 💭 *Thinking:*\n> ${m.reasoning.replace(/\n/g, "\n> ")}\n`);
@@ -43,7 +44,10 @@ export function exportToMarkdown(conv: Conversation) {
     lines.push(`---\n`);
   }
 
-  const slug = (conv.title || "chat").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  const slug = (conv.title || "chat")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40);
   downloadFile(`${slug}-${Date.now()}.md`, lines.join("\n"), "text/markdown;charset=utf-8");
 }
 
@@ -89,7 +93,10 @@ export function exportToHtml(conv: Conversation) {
 </body>
 </html>`;
 
-  const slug = (conv.title || "chat").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  const slug = (conv.title || "chat")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40);
   downloadFile(`${slug}-${Date.now()}.html`, html, "text/html;charset=utf-8");
 }
 
@@ -154,50 +161,74 @@ export function exportToPdf(conv: Conversation) {
 /** Export conversation as raw JSON */
 export function exportToJson(conv: Conversation) {
   const json = JSON.stringify(conv, null, 2);
-  const slug = (conv.title || "chat").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  const slug = (conv.title || "chat")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 40);
   downloadFile(`${slug}-${Date.now()}.json`, json, "application/json;charset=utf-8");
 }
 
 /** Parse imported JSON from Bhavya AI, ChatGPT, or Claude */
 export function parseImportedJson(jsonStr: string): Conversation[] {
-  const raw = JSON.parse(jsonStr);
+  const raw: unknown = JSON.parse(jsonStr);
   const now = Date.now();
+  const asRecord = (value: unknown): Record<string, unknown> | null =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const asString = (value: unknown): string => (typeof value === "string" ? value : "");
+  const asTime = (value: unknown): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? Math.floor(value * 1000) : null;
+  const rawRecord = asRecord(raw);
 
   // 1) Single Bhavya AI Conversation
-  if (raw && typeof raw === "object" && raw.id && Array.isArray(raw.messages)) {
-    return [{ ...raw, id: `imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }];
+  if (rawRecord && rawRecord.id && Array.isArray(rawRecord.messages)) {
+    return [
+      {
+        ...(rawRecord as unknown as Conversation),
+        id: `imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      },
+    ];
   }
 
   // 2) Array of Bhavya AI Conversations
-  if (Array.isArray(raw) && raw.length > 0 && raw[0]?.messages) {
-    return raw.map((c, i) => ({
-      ...c,
-      id: `imported-${Date.now()}-${i}`,
-    }));
+  if (Array.isArray(raw) && raw.length > 0 && Array.isArray(asRecord(raw[0])?.messages)) {
+    return raw.flatMap((entry, i) => {
+      const conversation = asRecord(entry);
+      return conversation && Array.isArray(conversation.messages)
+        ? [{ ...(conversation as unknown as Conversation), id: `imported-${Date.now()}-${i}` }]
+        : [];
+    });
   }
 
   // 3) ChatGPT Export Format (conversations.json)
-  if (Array.isArray(raw) && raw.length > 0 && raw[0]?.mapping) {
+  if (Array.isArray(raw) && raw.length > 0 && asRecord(raw[0])?.mapping) {
     const results: Conversation[] = [];
     for (let i = 0; i < raw.length; i++) {
-      const item = raw[i];
-      const title = item.title || `ChatGPT Import ${i + 1}`;
+      const item = asRecord(raw[i]) ?? {};
+      const title = asString(item.title) || `ChatGPT Import ${i + 1}`;
       const messages: ChatMessage[] = [];
-      const mapping = item.mapping || {};
+      const mapping = asRecord(item.mapping) ?? {};
 
-      for (const node of Object.values(mapping) as any[]) {
-        const msg = node?.message;
-        if (!msg || !msg.content || !msg.author) continue;
-        const role = msg.author.role === "user" ? "user" : msg.author.role === "assistant" ? "assistant" : null;
+      for (const nodeValue of Object.values(mapping)) {
+        const node = asRecord(nodeValue);
+        const msg = asRecord(node?.message);
+        const contentValue = asRecord(msg?.content);
+        const author = asRecord(msg?.author);
+        if (!msg || !contentValue || !author) continue;
+        const role =
+          author.role === "user" ? "user" : author.role === "assistant" ? "assistant" : null;
         if (!role) continue;
-        const textParts = msg.content.parts || [];
-        const content = textParts.filter((p: any) => typeof p === "string").join("\n");
+        const textParts = Array.isArray(contentValue.parts) ? contentValue.parts : [];
+        const content = textParts
+          .filter((part): part is string => typeof part === "string")
+          .join("\n");
         if (content.trim()) {
           messages.push({
-            id: msg.id || `msg-${Math.random().toString(36).slice(2, 8)}`,
+            id: asString(msg.id) || `msg-${Math.random().toString(36).slice(2, 8)}`,
             role,
             content,
-            createdAt: msg.create_time ? Math.floor(msg.create_time * 1000) : now,
+            createdAt: asTime(msg.create_time) ?? now,
           });
         }
       }
@@ -208,8 +239,8 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
           title,
           messages,
           modelId: DEFAULT_MODEL_ID,
-          createdAt: item.create_time ? Math.floor(item.create_time * 1000) : now,
-          updatedAt: item.update_time ? Math.floor(item.update_time * 1000) : now,
+          createdAt: asTime(item.create_time) ?? now,
+          updatedAt: asTime(item.update_time) ?? now,
         });
       }
     }
@@ -217,16 +248,28 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
   }
 
   // 4) Claude Export Format
-  if (Array.isArray(raw) && raw.length > 0 && (raw[0]?.chat_messages || raw[0]?.messages)) {
-    return raw.map((item, i) => {
-      const title = item.name || item.title || `Claude Import ${i + 1}`;
-      const rawMsgs = item.chat_messages || item.messages || [];
-      const messages: ChatMessage[] = rawMsgs.map((m: any, idx: number) => ({
-        id: `claude-msg-${i}-${idx}`,
-        role: m.sender === "human" || m.role === "user" ? "user" : "assistant",
-        content: m.text || m.content || "",
-        createdAt: now,
-      }));
+  if (
+    Array.isArray(raw) &&
+    raw.length > 0 &&
+    (Array.isArray(asRecord(raw[0])?.chat_messages) || Array.isArray(asRecord(raw[0])?.messages))
+  ) {
+    return raw.flatMap((entry, i) => {
+      const item = asRecord(entry) ?? {};
+      const title = asString(item.name) || asString(item.title) || `Claude Import ${i + 1}`;
+      const rawMsgs = Array.isArray(item.chat_messages)
+        ? item.chat_messages
+        : Array.isArray(item.messages)
+          ? item.messages
+          : [];
+      const messages: ChatMessage[] = rawMsgs.map((message, idx) => {
+        const m = asRecord(message) ?? {};
+        return {
+          id: `claude-msg-${i}-${idx}`,
+          role: m.sender === "human" || m.role === "user" ? "user" : "assistant",
+          content: asString(m.text) || asString(m.content),
+          createdAt: now,
+        };
+      });
       return {
         id: `claude-${Date.now()}-${i}`,
         title,

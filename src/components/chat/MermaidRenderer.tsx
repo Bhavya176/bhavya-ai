@@ -21,7 +21,9 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
       mermaid.initialize({
         startOnLoad: false,
         theme: "dark",
-        securityLevel: "loose",
+        // Mermaid charts originate from user/model content. Strict mode
+        // sanitizes generated SVG and disables unsafe link interactions.
+        securityLevel: "strict",
         fontFamily: "var(--font-sans, system-ui)",
       });
       mermaidInitialized = true;

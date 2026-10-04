@@ -41,13 +41,15 @@ export function useProfile() {
       const row = {
         id: user.id,
         display_name: patch.display_name ?? profile?.display_name ?? null,
-        avatar_url: patch.avatar_url !== undefined ? patch.avatar_url : (profile?.avatar_url ?? null),
+        avatar_url:
+          patch.avatar_url !== undefined ? patch.avatar_url : (profile?.avatar_url ?? null),
       };
-      const { error } = await supabase
-        .from("profiles")
-        .upsert(row, { onConflict: "id" });
+      const { error } = await supabase.from("profiles").upsert(row, { onConflict: "id" });
       if (error) throw error;
-      setProfile((p) => ({ ...(p ?? { id: user.id, display_name: null, avatar_url: null }), ...row }));
+      setProfile((p) => ({
+        ...(p ?? { id: user.id, display_name: null, avatar_url: null }),
+        ...row,
+      }));
     },
     [user, profile],
   );

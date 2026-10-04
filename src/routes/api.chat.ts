@@ -9,6 +9,8 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { MODELS } from "@/lib/models";
 
 /** Verify the Authorization: Bearer <jwt> header against Supabase. Returns
  * the user id on success, null on any failure. */
@@ -17,8 +19,8 @@ async function verifyAuth(request: Request): Promise<string | null> {
   if (!auth.startsWith("Bearer ")) return null;
   const token = auth.slice(7).trim();
   if (!token) return null;
-  const url = process.env.SUPABASE_URL;
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
   if (!url || !key) return null;
   try {
     const sb = createClient(url, key, {
@@ -67,8 +69,68 @@ interface ChatBody {
   /** Optional pre-fetched web-search context, injected as system message */
   searchContext?: string;
   /** OpenAI-compatible tools array. When present, the upstream gets `tools`. */
-  tools?: Array<{ type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }>;
+  tools?: Array<{
+    type: "function";
+    function: { name: string; description: string; parameters: Record<string, unknown> };
+  }>;
 }
+
+const toolCallSchema = z.object({
+  id: z.string().min(1).max(200),
+  type: z.literal("function"),
+  function: z.object({
+    name: z.string().min(1).max(100),
+    arguments: z.string().max(20_000),
+  }),
+});
+
+const inboundMessageSchema = z.object({
+  role: z.enum(["system", "user", "assistant", "tool"]),
+  content: z.string().max(120_000).default(""),
+  images: z
+    .array(z.object({ dataUrl: z.string().max(4_000_000) }))
+    .max(4)
+    .optional(),
+  files: z
+    .array(
+      z.object({
+        dataUrl: z.string().max(6_000_000),
+        mimeType: z.string().max(150),
+        name: z.string().max(255).optional(),
+        extractedText: z.string().max(120_000).optional(),
+      }),
+    )
+    .max(4)
+    .optional(),
+  tool_calls: z.array(toolCallSchema).max(8).optional(),
+  tool_call_id: z.string().max(200).optional(),
+  name: z.string().max(100).optional(),
+});
+
+const chatBodySchema = z.object({
+  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "ollama"]),
+  modelId: z.string().min(1).max(200),
+  messages: z.array(inboundMessageSchema).min(1).max(100),
+  temperature: z.number().finite().min(0).max(2).optional(),
+  maxTokens: z.number().finite().int().positive().max(32_000).optional(),
+  systemPrompt: z.string().max(16_000).optional(),
+  searchContext: z.string().max(40_000).optional(),
+  tools: z
+    .array(
+      z.object({
+        type: z.literal("function"),
+        function: z.object({
+          name: z.string().min(1).max(100),
+          description: z.string().max(2_000),
+          parameters: z.record(z.string(), z.unknown()),
+        }),
+      }),
+    )
+    .max(8)
+    .optional(),
+});
+
+const serverModelIds = new Set(MODELS.map((model) => `${model.provider}:${model.modelId}`));
 
 const PROVIDER_CONFIG: Record<
   Provider,
@@ -127,10 +189,16 @@ function buildContent(m: InboundMessage): string | ContentPart[] {
   if (m.files) {
     for (const f of m.files) {
       if (f?.extractedText) {
-        parts.push({ type: "text", text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---` });
+        parts.push({
+          type: "text",
+          text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---`,
+        });
       } else if (f?.dataUrl && f.mimeType === "application/pdf") {
         // PDFs can be passed directly to models that support inline documents
-        parts.push({ type: "file", file: { filename: f.name || "document.pdf", file_data: f.dataUrl } });
+        parts.push({
+          type: "file",
+          file: { filename: f.name || "document.pdf", file_data: f.dataUrl },
+        });
       }
     }
   }
@@ -148,24 +216,34 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const contentLength = Number(request.headers.get("content-length") || 0);
+        if (Number.isFinite(contentLength) && contentLength > 12_000_000) {
+          return jsonResponse({ error: "Request body too large" }, 413);
+        }
         let body: ChatBody;
         try {
-          body = (await request.json()) as ChatBody;
+          const parsed = chatBodySchema.safeParse(await request.json());
+          if (!parsed.success) {
+            return jsonResponse(
+              { error: "Invalid chat request", details: parsed.error.issues[0]?.message },
+              400,
+            );
+          }
+          body = parsed.data as ChatBody;
         } catch {
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
 
-        const { provider, modelId, messages, temperature, maxTokens, systemPrompt, searchContext, tools } = body;
-
-        if (!provider || !PROVIDER_CONFIG[provider]) {
-          return jsonResponse({ error: "Unknown provider" }, 400);
-        }
-        if (!modelId || !Array.isArray(messages) || messages.length === 0) {
-          return jsonResponse({ error: "Missing modelId or messages" }, 400);
-        }
-        if (messages.length > 100) {
-          return jsonResponse({ error: "Too many messages" }, 400);
-        }
+        const {
+          provider,
+          modelId,
+          messages,
+          temperature,
+          maxTokens,
+          systemPrompt,
+          searchContext,
+          tools,
+        } = body;
 
         const cfg = PROVIDER_CONFIG[provider];
         const userKey = cfg.userKeyAllowed
@@ -204,62 +282,47 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
+        // Server-owned credentials are only for the curated catalog. A caller
+        // cannot turn this endpoint into a proxy for paid or unknown models.
+        if (!userKey && !serverModelIds.has(`${provider}:${modelId}`)) {
+          return jsonResponse(
+            { error: "This model is not available with the server API key" },
+            403,
+          );
+        }
+
         // Rate limiting: protect server API credits for authenticated users
         // using the server's key. Users who supply their own API key are exempt.
         const DAILY_LIMIT = 100;
         if (!userKey && userId) {
           const today = new Date().toISOString().slice(0, 10);
-          const sbUrl = process.env.SUPABASE_URL;
+          const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
           const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-          if (sbUrl && sbKey) {
-            try {
-              const adminSb = createClient(sbUrl, sbKey, {
-                auth: { persistSession: false, autoRefreshToken: false },
-              });
+          if (!sbUrl || !sbKey) {
+            return jsonResponse({ error: "Server usage controls are not configured" }, 503);
+          }
+          try {
+            const adminSb = createClient(sbUrl, sbKey, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
 
-              // Check existing count first
-              const { data: usage } = await adminSb
-                .from("chat_usage")
-                .select("count")
-                .eq("user_id", userId)
-                .eq("date", today)
-                .maybeSingle();
-
-              if (usage && (usage as { count: number }).count >= DAILY_LIMIT) {
-                return jsonResponse(
-                  {
-                    error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
-                  },
-                  429,
-                );
-              }
-
-              // Increment atomically via RPC or fallback to upsert
-              const { error: rpcErr } = await adminSb.rpc("increment_chat_usage", {
-                p_user_id: userId,
-                p_date: today,
-              });
-
-              if (rpcErr) {
-                if (usage) {
-                  await adminSb
-                    .from("chat_usage")
-                    .update({ count: (usage as { count: number }).count + 1 })
-                    .eq("user_id", userId)
-                    .eq("date", today);
-                } else {
-                  await adminSb
-                    .from("chat_usage")
-                    .upsert(
-                      { user_id: userId, date: today, count: 1 },
-                      { onConflict: "user_id,date" },
-                    );
-                }
-              }
-            } catch (err) {
-              console.error("[chat] rate limit check failed:", err);
-              // Fail open — don't block users if the DB is unavailable
+            const { data: count, error: rpcErr } = await adminSb.rpc("increment_chat_usage", {
+              p_user_id: userId,
+              p_date: today,
+              p_limit: DAILY_LIMIT,
+            });
+            if (rpcErr) throw rpcErr;
+            if (count === null) {
+              return jsonResponse(
+                {
+                  error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
+                },
+                429,
+              );
             }
+          } catch (err) {
+            console.error("[chat] rate limit check failed:", err);
+            return jsonResponse({ error: "Usage controls are temporarily unavailable" }, 503);
           }
         }
 
@@ -343,7 +406,10 @@ export const Route = createFileRoute("/api/chat")({
           upstream = await doFetch(upstreamBody);
           // Some models (GPT-5 family) require `max_completion_tokens` instead of `max_tokens`.
           if (!upstream.ok && upstream.status === 400 && "max_tokens" in upstreamBody) {
-            const peek = await upstream.clone().text().catch(() => "");
+            const peek = await upstream
+              .clone()
+              .text()
+              .catch(() => "");
             if (/max_completion_tokens/i.test(peek)) {
               const retryBody = { ...upstreamBody };
               retryBody.max_completion_tokens = retryBody.max_tokens;
@@ -358,25 +424,38 @@ export const Route = createFileRoute("/api/chat")({
 
         if (!upstream.ok || !upstream.body) {
           let errText = "";
-          try { errText = await upstream.text(); } catch { /* ignore */ }
+          try {
+            errText = await upstream.text();
+          } catch {
+            /* ignore */
+          }
           console.error(`[chat] ${cfg.label} upstream ${upstream.status}: ${errText}`);
           if (upstream.status === 503) {
-            return jsonResponse({
-              error: `${cfg.label} is currently experiencing high demand (503). Please retry or switch to a high-quota model like Gemini 3.5 Flash Lite or Groq.`,
-            }, 503);
+            return jsonResponse(
+              {
+                error: `${cfg.label} is currently experiencing high demand (503). Please retry or switch to a high-quota model like Gemini 3.5 Flash Lite or Groq.`,
+              },
+              503,
+            );
           }
           if (upstream.status === 429) {
-            return jsonResponse({ error: `${cfg.label} rate limit reached. Please wait a moment.` }, 429);
+            return jsonResponse(
+              { error: `${cfg.label} rate limit reached. Please wait a moment.` },
+              429,
+            );
           }
           if (upstream.status === 402) {
             return jsonResponse({ error: `${cfg.label} credits exhausted.` }, 402);
           }
           if (upstream.status === 401) {
-            return jsonResponse({
-              error: cfg.userKeyAllowed
-                ? `${cfg.label} rejected the API key. Check it in Settings.`
-                : `${cfg.label} rejected the API key.`,
-            }, 401);
+            return jsonResponse(
+              {
+                error: cfg.userKeyAllowed
+                  ? `${cfg.label} rejected the API key. Check it in Settings.`
+                  : `${cfg.label} rejected the API key.`,
+              },
+              401,
+            );
           }
           // Try to extract a useful upstream message
           let detail = "";
@@ -395,7 +474,6 @@ export const Route = createFileRoute("/api/chat")({
 
         // Ollama now uses the OpenAI-compatible endpoint, so its stream is
         // already standard SSE — no custom parsing needed.
-
 
         return new Response(upstream.body, {
           headers: {

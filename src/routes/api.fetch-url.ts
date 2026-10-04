@@ -3,6 +3,8 @@
 // so the model can read full page content (web browsing).
 
 import { createFileRoute } from "@tanstack/react-router";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
+import { takeRateLimit } from "@/lib/serverRateLimit";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -44,9 +46,7 @@ function htmlToText(html: string): { title: string; description: string; text: s
   if (main) h = main[2];
 
   const text = decodeEntities(
-    h
-      .replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi, "\n")
-      .replace(/<[^>]+>/g, " "),
+    h.replace(/<(br|\/p|\/div|\/li|\/h[1-6])[^>]*>/gi, "\n").replace(/<[^>]+>/g, " "),
   )
     .replace(/[ \t]+/g, " ")
     .replace(/\n{3,}/g, "\n\n")
@@ -150,18 +150,17 @@ function isBlockedHost(host: string, portStr?: string): boolean {
   }
 
   // Block cloud metadata services
-  if (
-    h === "metadata.google.internal" ||
-    h === "metadata.internal" ||
-    h === "instance-data"
-  ) {
+  if (h === "metadata.google.internal" || h === "metadata.internal" || h === "instance-data") {
     return true;
   }
 
   // Block sensitive internal service ports
   if (portStr) {
     const port = parseInt(portStr, 10);
-    const blockedPorts = [21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000, 9200, 11211, 27017];
+    const blockedPorts = [
+      21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000,
+      9200, 11211, 27017,
+    ];
     if (blockedPorts.includes(port)) {
       return true;
     }
@@ -170,10 +169,34 @@ function isBlockedHost(host: string, portStr?: string): boolean {
   return false;
 }
 
+async function readTextLimited(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) throw new Error("Response too large");
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export const Route = createFileRoute("/api/fetch-url")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const userId = await getAuthenticatedUserId(request);
+        if (!userId) return jsonResponse({ error: "Sign in to fetch webpages" }, 401);
+        const rate = takeRateLimit("fetch-url", userId, 10, 60_000);
+        if (!rate.allowed) return jsonResponse({ error: "Webpage fetch rate limit reached" }, 429);
         let body: { url?: string; maxChars?: number };
         try {
           body = await request.json();
@@ -190,8 +213,11 @@ export const Route = createFileRoute("/api/fetch-url")({
         } catch {
           return jsonResponse({ error: "Invalid URL" }, 400);
         }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          return jsonResponse({ error: "Only http(s) URLs supported" }, 400);
+        if (parsed.protocol !== "https:" || parsed.port) {
+          return jsonResponse({ error: "Only standard HTTPS URLs are supported" }, 400);
+        }
+        if (parsed.username || parsed.password) {
+          return jsonResponse({ error: "URLs with credentials are not supported" }, 400);
         }
 
         // Validate host against SSRF blocklist
@@ -206,30 +232,23 @@ export const Route = createFileRoute("/api/fetch-url")({
           const timeout = setTimeout(() => controller.abort(), 12000);
           const resp = await fetch(parsed.toString(), {
             method: "GET",
-            redirect: "follow",
+            redirect: "manual",
             signal: controller.signal,
             headers: {
               "User-Agent":
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
-              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5",
+              Accept:
+                "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5",
             },
           });
           clearTimeout(timeout);
 
-          if (!resp.ok) {
-            return jsonResponse({ error: `Upstream ${resp.status}` }, 502);
+          if (resp.status >= 300 && resp.status < 400) {
+            return jsonResponse({ error: "Redirects are not supported" }, 400);
           }
 
-          // Check redirected URL to prevent redirect-based SSRF
-          if (resp.url) {
-            try {
-              const finalUrl = new URL(resp.url);
-              if (isBlockedHost(finalUrl.hostname, finalUrl.port)) {
-                return jsonResponse({ error: "Redirected to blocked host" }, 400);
-              }
-            } catch {
-              return jsonResponse({ error: "Invalid redirect target" }, 400);
-            }
+          if (!resp.ok) {
+            return jsonResponse({ error: `Upstream ${resp.status}` }, 502);
           }
 
           const ctype = resp.headers.get("content-type") || "";
@@ -239,7 +258,7 @@ export const Route = createFileRoute("/api/fetch-url")({
             return jsonResponse({ error: `Unsupported content-type: ${ctype}` }, 415);
           }
 
-          const rawText = await resp.text();
+          const rawText = await readTextLimited(resp, 1_000_000);
           if (isHtml) {
             const { title, description, text } = htmlToText(rawText);
             return jsonResponse({

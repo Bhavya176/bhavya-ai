@@ -24,10 +24,7 @@ function renderMarkdown(text) {
   }
 
   // Escape HTML characters
-  let escaped = clean
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+  let escaped = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
   // Code blocks: ```lang\ncode\n```
   escaped = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
@@ -45,9 +42,7 @@ function renderMarkdown(text) {
 
   // Paragraphs
   const paragraphs = escaped.split(/\n\n+/);
-  return paragraphs
-    .map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`)
-    .join("");
+  return paragraphs.map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`).join("");
 }
 
 function clearEmpty() {
@@ -152,9 +147,17 @@ form.addEventListener("submit", async (e) => {
 
   const selectedModel = modelSel.value;
   let provider = "gemini";
-  if (selectedModel.includes("llama") || selectedModel.includes("groq") || selectedModel.includes("allam")) {
+  if (
+    selectedModel.includes("llama") ||
+    selectedModel.includes("groq") ||
+    selectedModel.includes("allam")
+  ) {
     provider = "groq";
-  } else if (selectedModel.includes("deepseek") || selectedModel.includes("openrouter") || selectedModel.includes(":free")) {
+  } else if (
+    selectedModel.includes("deepseek") ||
+    selectedModel.includes("openrouter") ||
+    selectedModel.includes(":free")
+  ) {
     provider = "openrouter";
   } else if (selectedModel.includes("nemotron") || selectedModel.includes("nvidia")) {
     provider = "nvidia";

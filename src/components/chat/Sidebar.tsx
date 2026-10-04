@@ -65,13 +65,15 @@ function downloadExtension() {
       URL.revokeObjectURL(a.href);
       toast.success(
         "Downloaded — open chrome://extensions, enable Developer mode, then Load unpacked.",
-        { duration: 8000 }
+        { duration: 8000 },
       );
     })
     .catch((e) => toast.error(e.message));
 }
 
-function getDateGroup(timestamp: number): "Today" | "Yesterday" | "Previous 7 Days" | "Previous 30 Days" | "Older" {
+function getDateGroup(
+  timestamp: number,
+): "Today" | "Yesterday" | "Previous 7 Days" | "Previous 30 Days" | "Older" {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
@@ -216,7 +218,9 @@ export function Sidebar({ onClose }: SidebarProps) {
             <MessageSquarePlus className="h-4 w-4" />
             <span>New chat</span>
           </span>
-          <kbd className="text-[10px] font-mono opacity-60 bg-background/20 px-1.5 py-0.5 rounded">⌘O</kbd>
+          <kbd className="text-[10px] font-mono opacity-60 bg-background/20 px-1.5 py-0.5 rounded">
+            ⌘O
+          </kbd>
         </Button>
       </div>
 
@@ -232,7 +236,10 @@ export function Sidebar({ onClose }: SidebarProps) {
               <span>Explore & Tools</span>
             </span>
             <ChevronDown
-              className={cn("h-3 w-3 transition-transform duration-200", toolsExpanded ? "rotate-180" : "")}
+              className={cn(
+                "h-3 w-3 transition-transform duration-200",
+                toolsExpanded ? "rotate-180" : "",
+              )}
             />
           </div>
 
@@ -282,7 +289,14 @@ export function Sidebar({ onClose }: SidebarProps) {
                 className="col-span-2 flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
               >
                 <span className="flex items-center gap-1.5">
-                  <Brain className={cn("h-3.5 w-3.5", memoryEnabled && memoryCount > 0 ? "text-purple-500" : "text-muted-foreground")} />
+                  <Brain
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      memoryEnabled && memoryCount > 0
+                        ? "text-purple-500"
+                        : "text-muted-foreground",
+                    )}
+                  />
                   <span>Memory</span>
                 </span>
                 {memoryCount > 0 && (
@@ -364,7 +378,7 @@ export function Sidebar({ onClose }: SidebarProps) {
                     <div
                       className={cn(
                         "group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs hover:bg-sidebar-accent/60 cursor-pointer transition-colors",
-                        hasActiveChat && "bg-sidebar-accent/50 font-medium"
+                        hasActiveChat && "bg-sidebar-accent/50 font-medium",
                       )}
                       onClick={() => toggleFolderExpand(folder.id)}
                     >
@@ -378,7 +392,9 @@ export function Sidebar({ onClose }: SidebarProps) {
                         </span>
                         <span className="text-sm shrink-0">{folder.emoji}</span>
                         <span className="truncate text-sidebar-foreground/90">{folder.name}</span>
-                        <span className="text-[10px] text-muted-foreground/60">({fConvs.length})</span>
+                        <span className="text-[10px] text-muted-foreground/60">
+                          ({fConvs.length})
+                        </span>
                       </div>
 
                       <DropdownMenu>
@@ -405,7 +421,9 @@ export function Sidebar({ onClose }: SidebarProps) {
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
                             onClick={() => {
-                              if (confirm(`Delete folder "${folder.name}"? Chats will be moved out.`)) {
+                              if (
+                                confirm(`Delete folder "${folder.name}"? Chats will be moved out.`)
+                              ) {
                                 deleteFolder(folder.id);
                               }
                             }}
@@ -697,7 +715,7 @@ function ConversationRow({
           "group relative flex items-center rounded-lg transition-colors",
           isActive
             ? "bg-sidebar-accent text-sidebar-foreground font-medium"
-            : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+            : "text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",
         )}
         style={{
           transform: dragX !== 0 ? `translateX(${dragX}px)` : undefined,
@@ -739,7 +757,7 @@ function ConversationRow({
                 variant="ghost"
                 className={cn(
                   "mr-1 h-6 w-6 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
-                  isActive && "opacity-100"
+                  isActive && "opacity-100",
                 )}
                 onClick={(e) => e.stopPropagation()}
               >

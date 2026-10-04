@@ -76,10 +76,10 @@ export interface ChatMessage {
   toolInvocations?: ToolInvocation[];
   /** Streaming "thinking" / reasoning content from reasoning models. */
   reasoning?: string;
-  /** Previous versions of this message (from regeneration/editing). The
-   *  current content is always in `content`; versions holds prior attempts. */
+  /** All saved response versions, including the currently generated response
+   * after a regeneration. `content` is the currently selected projection. */
   variants?: MessageVersion[];
-  /** Index of the currently displayed version (0 = current, higher = older). */
+  /** Index of the currently displayed saved version. */
   variantIndex?: number;
 }
 

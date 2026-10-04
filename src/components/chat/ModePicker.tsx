@@ -45,9 +45,7 @@ export function ModePicker({ value, onChange }: Props) {
               <div className="flex-1">
                 <div className="flex items-center gap-1.5 text-sm font-medium">
                   {m.label}
-                  <span className="text-[10px] text-muted-foreground">
-                    temp {m.temperature}
-                  </span>
+                  <span className="text-[10px] text-muted-foreground">temp {m.temperature}</span>
                 </div>
                 <div className="text-xs text-muted-foreground">{m.description}</div>
               </div>

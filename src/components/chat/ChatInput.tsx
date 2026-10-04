@@ -1,5 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Square, Paperclip, Globe, Mic, X, Slash, ImageIcon, Wand2, Wrench, Zap, AudioLines, FileText, FileSpreadsheet, Code2, Database, Bug, Stethoscope } from "lucide-react";
+import {
+  ArrowUp,
+  Square,
+  Paperclip,
+  Globe,
+  Mic,
+  X,
+  Slash,
+  ImageIcon,
+  Wand2,
+  Wrench,
+  Zap,
+  AudioLines,
+  FileText,
+  FileSpreadsheet,
+  Code2,
+  Database,
+  Bug,
+  Stethoscope,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ModelSelector } from "./ModelSelector";
@@ -20,7 +39,17 @@ import { toast } from "sonner";
 interface ChatInputProps {
   modelId: string;
   onModelChange: (id: string) => void;
-  onSend: (content: string, opts: { images?: MessageImage[]; files?: MessageFile[]; webSearch?: boolean; tools?: boolean; auto?: boolean; mode?: ModeId }) => void;
+  onSend: (
+    content: string,
+    opts: {
+      images?: MessageImage[];
+      files?: MessageFile[];
+      webSearch?: boolean;
+      tools?: boolean;
+      auto?: boolean;
+      mode?: ModeId;
+    },
+  ) => void;
   onStop?: () => void;
   isStreaming: boolean;
   disabled?: boolean;
@@ -33,7 +62,35 @@ interface ChatInputProps {
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
-const TEXT_FILE_EXTS = [".txt", ".md", ".json", ".csv", ".tsv", ".xml", ".yaml", ".yml", ".html", ".css", ".js", ".ts", ".tsx", ".jsx", ".py", ".java", ".go", ".rs", ".c", ".cpp", ".sh", ".sql", ".toml", ".env", ".log", ".xml", ".svg"];
+const TEXT_FILE_EXTS = [
+  ".txt",
+  ".md",
+  ".json",
+  ".csv",
+  ".tsv",
+  ".xml",
+  ".yaml",
+  ".yml",
+  ".html",
+  ".css",
+  ".js",
+  ".ts",
+  ".tsx",
+  ".jsx",
+  ".py",
+  ".java",
+  ".go",
+  ".rs",
+  ".c",
+  ".cpp",
+  ".sh",
+  ".sql",
+  ".toml",
+  ".env",
+  ".log",
+  ".xml",
+  ".svg",
+];
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const dataUrl: string = await new Promise((res, rej) => {
@@ -84,7 +141,7 @@ export function ChatInput({
     toast.loading("✨ Enhancing prompt...", { id: "prompt-enhance" });
     try {
       const r = await enhancePrompt(v, {
-        provider: (model.provider as any) || "gemini",
+        provider: model.provider || "gemini",
         modelId: model.modelId,
         apiKeys,
       });
@@ -111,11 +168,15 @@ export function ChatInput({
   const isEditMode = isImageMode && images.length > 0;
 
   const textBeforeVoiceRef = useRef("");
-  const { listening, supported: voiceOk, start: startVoice, stop: stopVoice } =
-    useSpeechRecognition((t) => {
-      const base = textBeforeVoiceRef.current.trim();
-      setValue(base ? `${base} ${t}` : t);
-    });
+  const {
+    listening,
+    supported: voiceOk,
+    start: startVoice,
+    stop: stopVoice,
+  } = useSpeechRecognition((t) => {
+    const base = textBeforeVoiceRef.current.trim();
+    setValue(base ? `${base} ${t}` : t);
+  });
 
   const handleVoiceToggle = () => {
     if (listening) {
@@ -158,7 +219,10 @@ export function ChatInput({
     onSend(v, {
       images: images.length ? images : undefined,
       files: files.length ? files : undefined,
-      webSearch, tools, auto, mode,
+      webSearch,
+      tools,
+      auto,
+      mode,
     });
     setValue("");
     setImages([]);
@@ -174,7 +238,9 @@ export function ChatInput({
     const raw = value;
     onSend(buildPostMortemPrompt(raw, detectedError), {
       files: files.length ? files : undefined,
-      webSearch, tools, auto,
+      webSearch,
+      tools,
+      auto,
       mode: "debug",
     });
     onModeChange("debug");
@@ -299,7 +365,11 @@ export function ChatInput({
 
       {isImageMode && (
         <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground">
-          {isEditMode ? <Wand2 className="h-3.5 w-3.5 text-primary" /> : <ImageIcon className="h-3.5 w-3.5 text-primary" />}
+          {isEditMode ? (
+            <Wand2 className="h-3.5 w-3.5 text-primary" />
+          ) : (
+            <ImageIcon className="h-3.5 w-3.5 text-primary" />
+          )}
           <span className="font-medium">
             {isEditMode ? "Image edit mode" : "Image generation mode"}
           </span>
@@ -311,16 +381,24 @@ export function ChatInput({
         </div>
       )}
 
-      <div className={cn(
-        "rounded-[1.75rem] border border-border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_6%,transparent),0_10px_30px_-16px_color-mix(in_oklab,var(--foreground)_22%,transparent)] transition-all focus-within:border-ring/60 focus-within:shadow-[0_2px_4px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_16px_40px_-18px_color-mix(in_oklab,var(--foreground)_28%,transparent)]",
-        isImageMode && "border-primary/40 focus-within:border-primary/60",
-      )}>
-
+      <div
+        className={cn(
+          "rounded-[1.75rem] border border-border bg-card shadow-[0_1px_2px_color-mix(in_oklab,var(--foreground)_6%,transparent),0_10px_30px_-16px_color-mix(in_oklab,var(--foreground)_22%,transparent)] transition-all focus-within:border-ring/60 focus-within:shadow-[0_2px_4px_color-mix(in_oklab,var(--foreground)_8%,transparent),0_16px_40px_-18px_color-mix(in_oklab,var(--foreground)_28%,transparent)]",
+          isImageMode && "border-primary/40 focus-within:border-primary/60",
+        )}
+      >
         {images.length > 0 && (
           <div className="flex flex-wrap gap-2 p-3 pb-0">
             {images.map((img, i) => (
-              <div key={i} className="relative h-16 w-16 overflow-hidden rounded-lg border border-border">
-                <img src={img.dataUrl} alt={img.name || "attachment"} className="h-full w-full object-cover" />
+              <div
+                key={i}
+                className="relative h-16 w-16 overflow-hidden rounded-lg border border-border"
+              >
+                <img
+                  src={img.dataUrl}
+                  alt={img.name || "attachment"}
+                  className="h-full w-full object-cover"
+                />
                 <button
                   type="button"
                   onClick={() => setImages((prev) => prev.filter((_, j) => j !== i))}
@@ -445,7 +523,7 @@ export function ChatInput({
                 "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
                 webSearch
                   ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold hover:bg-sky-500/20"
-                  : "hover:bg-muted hover:text-foreground"
+                  : "hover:bg-muted hover:text-foreground",
               )}
               onClick={() => setWebSearch((v) => !v)}
               title="Ground answer in live web search"
@@ -462,7 +540,7 @@ export function ChatInput({
                 "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
                 tools
                   ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-500/20"
-                  : "hover:bg-muted hover:text-foreground"
+                  : "hover:bg-muted hover:text-foreground",
               )}
               onClick={() => setTools((v) => !v)}
               title="Built-in Tools: Search, Calculator, JS Sandbox, Clock"
@@ -478,7 +556,7 @@ export function ChatInput({
                 "h-7 gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-all shrink-0",
                 auto
                   ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/20"
-                  : "hover:bg-muted hover:text-foreground"
+                  : "hover:bg-muted hover:text-foreground",
               )}
               onClick={() => onAutoChange(!auto)}
               title="Auto-pick fastest/cheapest capable model per query"
@@ -495,7 +573,7 @@ export function ChatInput({
                 "h-7 gap-1 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
                 value.trim()
                   ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 font-semibold hover:bg-purple-500/25 cursor-pointer shadow-xs"
-                  : "text-muted-foreground/40 opacity-40 cursor-not-allowed"
+                  : "text-muted-foreground/40 opacity-40 cursor-not-allowed",
               )}
               onClick={handleEnhancePrompt}
               title="✨ Magic Prompt Enhancer: Turn short drafts into rich, structured prompts"
@@ -513,7 +591,7 @@ export function ChatInput({
                 variant="ghost"
                 className={cn(
                   "h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-all",
-                  listening && "bg-red-500 hover:bg-red-600 text-white animate-pulse"
+                  listening && "bg-red-500 hover:bg-red-600 text-white animate-pulse",
                 )}
                 onClick={handleVoiceToggle}
                 title={listening ? "Stop listening" : "Voice input"}
@@ -551,7 +629,7 @@ export function ChatInput({
                   "h-8 w-8 rounded-full transition-all duration-150 shadow-xs cursor-pointer",
                   value.trim() || images.length > 0 || files.length > 0
                     ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95 shadow-sm"
-                    : "bg-muted text-muted-foreground/40 hover:bg-muted"
+                    : "bg-muted text-muted-foreground/40 hover:bg-muted",
                 )}
                 onClick={submit}
                 disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}

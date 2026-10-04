@@ -22,7 +22,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./auth";
 import { useChatStore } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
-import type { ChatMessage, Conversation, MessageImage, Citation } from "./types";
+import type {
+  ChatMessage,
+  Conversation,
+  MessageFile,
+  MessageImage,
+  Citation,
+  ToolInvocation,
+  MessageVersion,
+} from "./types";
 import type { Provider } from "./models";
 
 const MIGRATED_FLAG_KEY = "bhavya-ai-cloud-migrated-v1";
@@ -49,6 +57,11 @@ interface DbMessage {
   model_label: string | null;
   created_at: string;
   images: MessageImage[] | null;
+  files?: MessageFile[] | null;
+  generated_images?: MessageImage[] | null;
+  reasoning?: string | null;
+  tool_invocations?: ToolInvocation[] | null;
+  variants?: MessageVersion[] | null;
   citations: Citation[] | null;
 }
 
@@ -79,6 +92,12 @@ function dbConvToLocal(c: DbConversation, msgs: DbMessage[]): Conversation {
         modelLabel: m.model_label ?? undefined,
         createdAt: new Date(m.created_at).getTime(),
         images: m.images ?? undefined,
+        files: m.files ?? undefined,
+        generatedImages: m.generated_images ?? undefined,
+        reasoning: m.reasoning ?? undefined,
+        toolInvocations: m.tool_invocations ?? undefined,
+        variants: m.variants ?? undefined,
+        variantIndex: m.variants?.length ? 0 : undefined,
         citations: m.citations ?? undefined,
       })),
   };
@@ -93,6 +112,15 @@ async function pullCloud(userId: string): Promise<{
     supabase.from("messages").select("*").eq("user_id", userId),
     supabase.from("user_api_keys").select("*").eq("user_id", userId),
   ]);
+
+  if (convRes.error || msgRes.error || keyRes.error) {
+    throw new Error(
+      convRes.error?.message ??
+        msgRes.error?.message ??
+        keyRes.error?.message ??
+        "Cloud sync failed",
+    );
+  }
 
   const convs = (convRes.data ?? []) as DbConversation[];
   const msgs = (msgRes.data ?? []) as DbMessage[];
@@ -137,6 +165,11 @@ async function pushAllLocal(
         model_label: m.modelLabel ?? null,
         created_at: new Date(m.createdAt).toISOString(),
         images: m.images ?? null,
+        files: m.files ?? null,
+        generated_images: m.generatedImages ?? null,
+        reasoning: m.reasoning ?? null,
+        tool_invocations: m.toolInvocations ?? null,
+        variants: m.variants ?? null,
         citations: m.citations ?? null,
       })),
     );
@@ -153,9 +186,7 @@ async function pushAllLocal(
       api_key: api_key as string,
     }));
   if (keyRows.length > 0) {
-    await supabase
-      .from("user_api_keys")
-      .upsert(keyRows, { onConflict: "user_id,provider" });
+    await supabase.from("user_api_keys").upsert(keyRows, { onConflict: "user_id,provider" });
   }
 }
 
@@ -190,34 +221,45 @@ export function useCloudSync() {
     // Signed in (initial or switched user) → pull cloud, optionally migrate.
     let cancelled = false;
     (async () => {
-      const { conversations: cloudConvs, apiKeys: cloudKeys } = await pullCloud(curr);
-      if (cancelled) return;
+      try {
+        const { conversations: cloudConvs, apiKeys: cloudKeys } = await pullCloud(curr);
+        if (cancelled) return;
 
-      const localConvs = useChatStore.getState().conversations;
-      const localKeys = useSettingsStore.getState().apiKeys;
-      const migratedFlag = `${MIGRATED_FLAG_KEY}:${curr}`;
-      const alreadyMigrated =
-        typeof localStorage !== "undefined" && localStorage.getItem(migratedFlag) === "1";
+        const localConvs = useChatStore.getState().conversations;
+        const localKeys = useSettingsStore.getState().apiKeys;
+        const migratedFlag = `${MIGRATED_FLAG_KEY}:${curr}`;
+        const alreadyMigrated =
+          typeof localStorage !== "undefined" && localStorage.getItem(migratedFlag) === "1";
 
-      // First-login migration: if cloud is empty and local has stuff, push it up.
-      if (!alreadyMigrated && cloudConvs.length === 0 && (localConvs.length > 0 || Object.keys(localKeys).length > 0)) {
-        await pushAllLocal(curr, localConvs, localKeys);
-        if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
-        // Local already has the data — leave the store as-is.
-      } else {
-        // Cloud is the source of truth: replace local.
-        useChatStore.setState({
-          conversations: cloudConvs,
-          activeId:
-            cloudConvs.find((c) => c.id === useChatStore.getState().activeId)?.id ??
-            cloudConvs[0]?.id ??
-            null,
-        });
-        useSettingsStore.setState({ apiKeys: cloudKeys });
-        if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
+        // First-login migration: if cloud is empty and local has stuff, push it up.
+        if (
+          !alreadyMigrated &&
+          cloudConvs.length === 0 &&
+          (localConvs.length > 0 || Object.keys(localKeys).length > 0)
+        ) {
+          await pushAllLocal(curr, localConvs, localKeys);
+          if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
+          // Local already has the data — leave the store as-is.
+        } else {
+          // Cloud is the source of truth: replace local.
+          useChatStore.setState({
+            conversations: cloudConvs,
+            activeId:
+              cloudConvs.find((c) => c.id === useChatStore.getState().activeId)?.id ??
+              cloudConvs[0]?.id ??
+              null,
+          });
+          useSettingsStore.setState({ apiKeys: cloudKeys });
+          if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
+        }
+
+        initializedRef.current = true;
+      } catch (error) {
+        // Never replace local data with an empty result when Supabase is
+        // unreachable or a policy/schema migration is incomplete.
+        console.error("[cloudSync] initial pull failed:", error);
+        initializedRef.current = false;
       }
-
-      initializedRef.current = true;
     })();
 
     return () => {
@@ -241,7 +283,11 @@ export function useCloudSync() {
       // Deletions
       for (const id of prevConvIds) {
         if (!currConvIds.has(id)) {
-          supabase.from("conversations").delete().eq("id", id).then(() => {});
+          supabase
+            .from("conversations")
+            .delete()
+            .eq("id", id)
+            .then(() => {});
         }
       }
 
@@ -283,14 +329,27 @@ export function useCloudSync() {
 
         for (const m of prevMsgs) {
           if (!currIds.has(m.id)) {
-            supabase.from("messages").delete().eq("id", m.id).then(() => {});
+            supabase
+              .from("messages")
+              .delete()
+              .eq("id", m.id)
+              .then(() => {});
           }
         }
 
         for (const m of c.messages) {
           const prevM = prevMsgs.find((x) => x.id === m.id);
           const isNew = !prevIds.has(m.id);
-          const contentChanged = prevM && prevM.content !== m.content;
+          const contentChanged =
+            !!prevM &&
+            (prevM.content !== m.content ||
+              prevM.reasoning !== m.reasoning ||
+              JSON.stringify(prevM.images) !== JSON.stringify(m.images) ||
+              JSON.stringify(prevM.files) !== JSON.stringify(m.files) ||
+              JSON.stringify(prevM.generatedImages) !== JSON.stringify(m.generatedImages) ||
+              JSON.stringify(prevM.toolInvocations) !== JSON.stringify(m.toolInvocations) ||
+              JSON.stringify(prevM.variants) !== JSON.stringify(m.variants) ||
+              JSON.stringify(prevM.citations) !== JSON.stringify(m.citations));
 
           if (isNew || contentChanged) {
             // Debounce per-message so streaming doesn't hammer the DB.
@@ -312,11 +371,18 @@ export function useCloudSync() {
                     model_label: m.modelLabel ?? null,
                     created_at: new Date(m.createdAt).toISOString(),
                     images: m.images ?? null,
+                    files: m.files ?? null,
+                    generated_images: m.generatedImages ?? null,
+                    reasoning: m.reasoning ?? null,
+                    tool_invocations: m.toolInvocations ?? null,
+                    variants: m.variants ?? null,
                     citations: m.citations ?? null,
                   } as never,
                   { onConflict: "id" },
                 )
-                .then(() => {});
+                .then(({ error }) => {
+                  if (error) console.error("[cloudSync] message sync failed:", error.message);
+                });
             }, 600);
             debounceTimers.current.set(key, t);
           }
@@ -352,14 +418,18 @@ export function useCloudSync() {
               { user_id: uid, provider: p, api_key: after },
               { onConflict: "user_id,provider" },
             )
-            .then(() => {});
+            .then(({ error }) => {
+              if (error) console.error("[cloudSync] API-key sync failed:", error.message);
+            });
         } else if (before) {
           supabase
             .from("user_api_keys")
             .delete()
             .eq("user_id", uid)
             .eq("provider", p)
-            .then(() => {});
+            .then(({ error }) => {
+              if (error) console.error("[cloudSync] API-key deletion failed:", error.message);
+            });
         }
       }
       prevKeys = state.apiKeys;

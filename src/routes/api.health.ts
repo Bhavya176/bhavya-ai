@@ -46,7 +46,11 @@ async function pingOnce(modelId: string, apiKey: string, useCompletionTokens: bo
     clearTimeout(timeout);
     let text = "";
     if (!res.ok && res.status !== 429) {
-      try { text = (await res.text()).slice(0, 300); } catch { /* ignore */ }
+      try {
+        text = (await res.text()).slice(0, 300);
+      } catch {
+        /* ignore */
+      }
     }
     return { res, text };
   } catch (err) {
