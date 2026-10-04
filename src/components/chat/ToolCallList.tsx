@@ -35,16 +35,34 @@ const TOOL_META: Record<
     actionVerb: "Searching web for",
     color: "text-sky-500 bg-sky-500/10 border-sky-500/20",
   },
+  fetch_url: {
+    label: "Web Page Reader",
+    icon: BookOpen,
+    actionVerb: "Reading webpage",
+    color: "text-indigo-500 bg-indigo-500/10 border-indigo-500/20",
+  },
   fetch_webpage: {
     label: "Web Page Reader",
     icon: BookOpen,
     actionVerb: "Reading webpage",
     color: "text-indigo-500 bg-indigo-500/10 border-indigo-500/20",
   },
+  fetch_github_repo: {
+    label: "GitHub Inspector",
+    icon: FileCode2,
+    actionVerb: "Inspecting repository",
+    color: "text-purple-500 bg-purple-500/10 border-purple-500/20",
+  },
   github_repo: {
     label: "GitHub Inspector",
     icon: FileCode2,
     actionVerb: "Inspecting repository",
+    color: "text-purple-500 bg-purple-500/10 border-purple-500/20",
+  },
+  github_file: {
+    label: "GitHub File Viewer",
+    icon: FileCode2,
+    actionVerb: "Reading file",
     color: "text-purple-500 bg-purple-500/10 border-purple-500/20",
   },
   run_javascript: {

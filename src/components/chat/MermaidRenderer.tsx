@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import mermaid from "mermaid";
 import { Check, Copy, Eye, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -17,18 +16,6 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
   const [id] = useState(() => `mermaid-${Math.random().toString(36).slice(2, 9)}`);
 
   useEffect(() => {
-    if (!mermaidInitialized) {
-      mermaid.initialize({
-        startOnLoad: false,
-        theme: "dark",
-        // Mermaid charts originate from user/model content. Strict mode
-        // sanitizes generated SVG and disables unsafe link interactions.
-        securityLevel: "strict",
-        fontFamily: "var(--font-sans, system-ui)",
-      });
-      mermaidInitialized = true;
-    }
-
     let isMounted = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -37,6 +24,20 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
       if (!trimmed) return;
       try {
         setError(null);
+        const mermaidModule = await import("mermaid");
+        const mermaid = mermaidModule.default || mermaidModule;
+
+        if (!mermaidInitialized) {
+          mermaid.initialize({
+            startOnLoad: false,
+            theme: "dark",
+            // Mermaid charts originate from user/model content. Strict mode
+            // sanitizes generated SVG and disables unsafe link interactions.
+            securityLevel: "strict",
+            fontFamily: "var(--font-sans, system-ui)",
+          });
+          mermaidInitialized = true;
+        }
         // Clean up previous elements if any
         const renderId = `${id}-${Date.now()}`;
         const { svg: renderedSvg } = await mermaid.render(renderId, trimmed);

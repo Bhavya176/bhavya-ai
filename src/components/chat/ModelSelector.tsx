@@ -22,6 +22,8 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { getModel, PROVIDER_KEY_HELP, type ModelDef, type Provider } from "@/lib/models";
 import { useAllModels } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { useModelHealth } from "@/lib/useModelHealth";
+import { getModelStatus } from "@/lib/modelHealthAndFallback";
 import { cn } from "@/lib/utils";
 
 interface ModelSelectorProps {
@@ -88,6 +90,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const hiddenModels = useSettingsStore((s) => s.hiddenModels);
   const toggleHidden = useSettingsStore((s) => s.toggleHiddenModel);
+  const { health } = useModelHealth();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -336,6 +339,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
               model={m}
               active={m.id === value}
               locked={needsKey(m.id)}
+              health={health}
               onSelect={() => handlePick(m.id)}
               onHide={() => toggleHidden(m.id)}
             />
@@ -402,15 +406,19 @@ function ModelCard({
   model,
   active,
   locked,
+  health,
   onSelect,
   onHide,
 }: {
   model: ModelDef;
   active: boolean;
   locked: boolean;
+  health?: ReturnType<typeof useModelHealth>["health"];
   onSelect: () => void;
   onHide?: () => void;
 }) {
+  const healthInfo = getModelStatus(model.id, health);
+
   return (
     <div
       onClick={onSelect}
@@ -438,6 +446,17 @@ function ModelCard({
           <span className="text-xs font-semibold text-foreground tracking-tight">
             {model.label}
           </span>
+          {/* Health status dot */}
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full shrink-0",
+              healthInfo.status === "healthy" && "bg-emerald-500",
+              healthInfo.status === "degraded" && "bg-amber-500 animate-pulse",
+              healthInfo.status === "down" && "bg-rose-500",
+              healthInfo.status === "unknown" && "bg-muted-foreground/30",
+            )}
+            title={`Status: ${healthInfo.label} — ${healthInfo.tooltip}`}
+          />
           {model.badge && (
             <span className="rounded bg-primary/10 text-primary border border-primary/20 px-1.5 py-0.2 text-[9px] font-semibold">
               {model.badge}
@@ -459,8 +478,21 @@ function ModelCard({
           </p>
         )}
 
-        <div className="pt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground/60 font-mono">
-          <span>{model.modelId}</span>
+        <div className="pt-0.5 flex items-center justify-between text-[10px] text-muted-foreground/60 font-mono">
+          <span className="truncate max-w-[200px]">{model.modelId}</span>
+          <span
+            className={cn(
+              "text-[9px] font-sans font-medium px-1.5 py-0.2 rounded shrink-0",
+              healthInfo.status === "healthy" &&
+                "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10",
+              healthInfo.status === "degraded" &&
+                "text-amber-600 dark:text-amber-400 bg-amber-500/10",
+              healthInfo.status === "down" && "text-rose-600 dark:text-rose-400 bg-rose-500/10",
+              healthInfo.status === "unknown" && "text-muted-foreground/70 bg-muted/40",
+            )}
+          >
+            {healthInfo.label}
+          </span>
         </div>
       </div>
 

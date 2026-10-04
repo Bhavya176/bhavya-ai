@@ -16,6 +16,7 @@ export interface AppSettings {
   defaultMaxTokens: number; // 0 = unlimited
   hiddenModels: string[]; // model ids the user has hidden (quota exhausted, etc.)
   chatStorageLocation: StorageLocation;
+  autoModelFallback: boolean;
 }
 
 interface SettingsState extends AppSettings {
@@ -26,6 +27,7 @@ interface SettingsState extends AppSettings {
   setDefaultMaxTokens: (v: number) => void;
   toggleHiddenModel: (id: string) => void;
   setChatStorageLocation: (location: StorageLocation) => void;
+  setAutoModelFallback: (enabled: boolean) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -37,6 +39,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultMaxTokens: 0,
       hiddenModels: [],
       chatStorageLocation: "cloud",
+      autoModelFallback: true,
 
       setApiKey: (provider, key) =>
         set((s) => ({ apiKeys: { ...s.apiKeys, [provider]: key.trim() } })),
@@ -56,6 +59,7 @@ export const useSettingsStore = create<SettingsState>()(
             : [...s.hiddenModels, id],
         })),
       setChatStorageLocation: (chatStorageLocation) => set({ chatStorageLocation }),
+      setAutoModelFallback: (autoModelFallback) => set({ autoModelFallback }),
     }),
     {
       name: "bhavya-ai-settings-v1",

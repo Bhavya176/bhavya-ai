@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, lazy, Suspense, type ReactNode } from "react";
 import {
   Check,
   Copy,
@@ -13,7 +13,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
 import { useArtifactsStore, detectArtifactType } from "@/lib/artifactsStore";
-import { MermaidRenderer } from "./MermaidRenderer";
+
+const MermaidRenderer = lazy(() =>
+  import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
+);
 
 interface CodeBlockProps {
   language?: string;
@@ -68,9 +71,19 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
 
   const lang = language.toLowerCase().trim();
 
-  // If language is mermaid, render MermaidRenderer directly
+  // If language is mermaid, render MermaidRenderer directly (lazy loaded)
   if (lang === "mermaid") {
-    return <MermaidRenderer chart={code} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="my-3 flex items-center justify-center p-6 rounded-xl border border-border/60 bg-muted/20 text-xs text-muted-foreground animate-pulse font-mono">
+            Loading diagram renderer...
+          </div>
+        }
+      >
+        <MermaidRenderer chart={code} />
+      </Suspense>
+    );
   }
 
   const isExecutable =

@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { ModelSelector } from "./ModelSelector";
 import { ModePicker } from "./ModePicker";
 import { SlashMenu } from "./SlashMenu";
@@ -35,6 +36,7 @@ import type { MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { optimizeImageFile } from "@/lib/imageOptimizer";
 
 interface ChatInputProps {
   modelId: string;
@@ -95,13 +97,8 @@ const TEXT_FILE_EXTS = [
 ];
 
 async function fileToImage(file: File): Promise<MessageImage> {
-  const dataUrl: string = await new Promise((res, rej) => {
-    const fr = new FileReader();
-    fr.onload = () => res(fr.result as string);
-    fr.onerror = rej;
-    fr.readAsDataURL(file);
-  });
-  return { dataUrl, mimeType: file.type, name: file.name };
+  const result = await optimizeImageFile(file);
+  return { dataUrl: result.dataUrl, mimeType: result.mimeType, name: result.name };
 }
 
 async function fileToMessageFile(file: File): Promise<MessageFile> {
@@ -527,81 +524,242 @@ export function ChatInput({
                 e.target.value = "";
               }}
             />
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-all shrink-0"
-              onClick={() => fileRef.current?.click()}
-              title="Attach files (images, PDFs, documents, code)"
-            >
-              <Paperclip className="h-4 w-4" />
-            </Button>
+            <TooltipProvider delayDuration={150}>
+              {/* Attach Button with Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted/80 transition-all shrink-0"
+                    onClick={() => fileRef.current?.click()}
+                    aria-label="Attach files"
+                  >
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="start"
+                  sideOffset={8}
+                  className="w-60 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-1 text-left">
+                    <div className="flex items-center gap-1.5 font-semibold text-xs text-foreground">
+                      <Paperclip className="h-3.5 w-3.5 text-primary" />
+                      Attach Files & Images
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Upload images, PDFs, text files, or code to analyze with AI.
+                    </p>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              className={cn(
-                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
-                webSearch
-                  ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold hover:bg-sky-500/20"
-                  : "hover:bg-muted hover:text-foreground",
-              )}
-              onClick={() => setWebSearch((v) => !v)}
-              title="Ground answer in live web search"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              <span>Search</span>
-            </Button>
+              {/* 1. Live Web Search Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                      webSearch
+                        ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold hover:bg-sky-500/20 shadow-2xs"
+                        : "hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => setWebSearch((v) => !v)}
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Search</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-xs text-sky-600 dark:text-sky-400">
+                        <Globe className="h-3.5 w-3.5" />
+                        Live Web Search
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide",
+                          webSearch
+                            ? "bg-sky-500/15 text-sky-600 dark:text-sky-400 font-semibold"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {webSearch ? "ON (Active)" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Searches the live internet for up-to-date facts, news, and links before
+                      answering.
+                    </p>
+                    <div className="rounded-md bg-muted/60 p-1.5 text-[10px] text-muted-foreground leading-tight">
+                      <span className="font-semibold text-foreground">💡 When to use: </span>
+                      Current events, today's news, weather, or real-time info.
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              data-tour="tools-toggle"
-              className={cn(
-                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
-                tools
-                  ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-500/20"
-                  : "hover:bg-muted hover:text-foreground",
-              )}
-              onClick={() => setTools((v) => !v)}
-              title="Built-in Tools: Search, Calculator, JS Sandbox, Clock"
-            >
-              <Wrench className="h-3.5 w-3.5" />
-              <span>Tools</span>
-            </Button>
+              {/* 2. AI Tools Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-tour="tools-toggle"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                      tools
+                        ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold hover:bg-indigo-500/20 shadow-2xs"
+                        : "hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => setTools((v) => !v)}
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span>Tools</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-xs text-indigo-600 dark:text-indigo-400">
+                        <Wrench className="h-3.5 w-3.5" />
+                        AI Smart Tools
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide",
+                          tools
+                            ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 font-semibold"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {tools ? "ON (Active)" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Enables the AI to use real tools: Calculator (math), Web Reader, Code Runner
+                      (JS), and Image Generator.
+                    </p>
+                    <div className="rounded-md bg-muted/60 p-1.5 text-[10px] text-muted-foreground leading-tight">
+                      <span className="font-semibold text-foreground">💡 When to use: </span>
+                      Math calculations, inspecting websites/GitHub, running code.
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              className={cn(
-                "h-7 gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-all shrink-0",
-                auto
-                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/20"
-                  : "hover:bg-muted hover:text-foreground",
-              )}
-              onClick={() => onAutoChange(!auto)}
-              title="Auto-pick fastest/cheapest capable model per query"
-            >
-              <Zap className={cn("h-3 w-3", auto && "fill-current")} />
-              <span>Auto</span>
-            </Button>
+              {/* 3. Auto Model Routing Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-all shrink-0",
+                      auto
+                        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold hover:bg-amber-500/20 shadow-2xs"
+                        : "hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => onAutoChange(!auto)}
+                  >
+                    <Zap className={cn("h-3 w-3", auto && "fill-current")} />
+                    <span>Auto</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-xs text-amber-600 dark:text-amber-400">
+                        <Zap className="h-3.5 w-3.5 fill-current" />
+                        Auto Model Picker
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide",
+                          auto
+                            ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {auto ? "ON (Active)" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Automatically selects the best AI model for each prompt (e.g. Coder for code,
+                      Vision for photos, DeepSeek for reasoning).
+                    </p>
+                    <div className="rounded-md bg-muted/60 p-1.5 text-[10px] text-muted-foreground leading-tight">
+                      <span className="font-semibold text-foreground">💡 Benefit: </span>
+                      You don't need to manually switch models every time.
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
 
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!value.trim() || isEnhancing || isStreaming}
-              className={cn(
-                "h-7 gap-1 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
-                value.trim()
-                  ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 font-semibold hover:bg-purple-500/25 cursor-pointer shadow-xs"
-                  : "text-muted-foreground/40 opacity-40 cursor-not-allowed",
-              )}
-              onClick={handleEnhancePrompt}
-              title="✨ Magic Prompt Enhancer: Turn short drafts into rich, structured prompts"
-            >
-              <Wand2 className={cn("h-3.5 w-3.5", isEnhancing && "animate-spin text-purple-500")} />
-              <span>{isEnhancing ? "Enhancing…" : "Enhance"}</span>
-            </Button>
+              {/* 4. Prompt Enhancer Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!value.trim() || isEnhancing || isStreaming}
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
+                      value.trim()
+                        ? "bg-purple-500/15 text-purple-600 dark:text-purple-400 font-semibold hover:bg-purple-500/25 cursor-pointer shadow-2xs"
+                        : "text-muted-foreground/40 opacity-40 cursor-not-allowed",
+                    )}
+                    onClick={handleEnhancePrompt}
+                  >
+                    <Wand2
+                      className={cn("h-3.5 w-3.5", isEnhancing && "animate-spin text-purple-500")}
+                    />
+                    <span>{isEnhancing ? "Enhancing…" : "Enhance"}</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center gap-1.5 font-semibold text-xs text-purple-600 dark:text-purple-400 border-b border-border/50 pb-1.5">
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Magic Prompt Enhancer
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Turns a short or rough question into a detailed, structured prompt so the AI
+                      gives a much better answer.
+                    </p>
+                    <div className="rounded-md bg-muted/60 p-1.5 text-[10px] text-muted-foreground leading-tight">
+                      <span className="font-semibold text-foreground">💡 How to use: </span>
+                      Type 1-2 words and click to expand into a full prompt.
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </div>
 
           {/* Right Controls: Voice & Send */}

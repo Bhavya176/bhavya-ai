@@ -194,8 +194,14 @@ export const Route = createFileRoute("/api/fetch-url")({
     handlers: {
       POST: async ({ request }) => {
         const userId = await getAuthenticatedUserId(request);
-        if (!userId) return jsonResponse({ error: "Sign in to fetch webpages" }, 401);
-        const rate = takeRateLimit("fetch-url", userId, 10, 60_000);
+        const clientIp =
+          request.headers.get("cf-connecting-ip") ||
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          "anonymous";
+
+        const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
+        const maxRate = userId ? 20 : 10;
+        const rate = takeRateLimit("fetch-url", rateKey, maxRate, 60_000);
         if (!rate.allowed) return jsonResponse({ error: "Webpage fetch rate limit reached" }, 429);
         let body: { url?: string; maxChars?: number };
         try {

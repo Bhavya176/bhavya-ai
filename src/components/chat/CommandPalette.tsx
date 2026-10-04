@@ -24,9 +24,10 @@ import { useAllModels } from "@/lib/dynamicModels";
 
 interface Props {
   onOpenSettings?: () => void;
+  onOpenSearch?: () => void;
 }
 
-export function CommandPalette({ onOpenSettings }: Props) {
+export function CommandPalette({ onOpenSettings, onOpenSearch }: Props) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const {
@@ -108,6 +109,13 @@ export function CommandPalette({ onOpenSettings }: Props) {
             <CommandItem onSelect={() => run(() => onOpenSettings())}>
               <Settings className="mr-2 h-4 w-4" />
               Settings & API keys
+            </CommandItem>
+          )}
+          {onOpenSearch && (
+            <CommandItem onSelect={() => run(() => onOpenSearch())}>
+              <Sparkles className="mr-2 h-4 w-4 text-primary" />
+              <span>Semantic Search in Chats...</span>
+              <kbd className="ml-auto text-[10px] font-mono text-muted-foreground">⌘⇧F</kbd>
             </CommandItem>
           )}
         </CommandGroup>

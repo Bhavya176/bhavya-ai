@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import {
   X,
   Copy,
@@ -16,7 +16,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useArtifactsStore, type DeviceViewport } from "@/lib/artifactsStore";
-import { MermaidRenderer } from "./MermaidRenderer";
+
+const MermaidRenderer = lazy(() =>
+  import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
+);
 import { Markdown } from "./Markdown";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -402,7 +405,15 @@ export function ArtifactsCanvas() {
 
             {isMermaid && (
               <div className="h-full w-full overflow-auto p-4 flex items-center justify-center">
-                <MermaidRenderer chart={localCode} />
+                <Suspense
+                  fallback={
+                    <div className="text-xs text-muted-foreground animate-pulse font-mono">
+                      Loading diagram renderer...
+                    </div>
+                  }
+                >
+                  <MermaidRenderer chart={localCode} />
+                </Suspense>
               </div>
             )}
 

@@ -31,28 +31,31 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   const p = prompt.trim().toLowerCase();
   const tokens = p.split(/\s+/).filter(Boolean).length;
 
-  // 1) Image intent → image gen model
+  // 1) Image intent → multimodal / tool capable model
   const imageIntent =
     /\b(draw|generate (?:an? )?image|create (?:an? )?(image|picture|logo|illustration|art)|make (?:an? )?(image|logo|picture)|render|paint|design (?:an? )?logo|photo of)\b/.test(
       p,
     );
   if (imageIntent) {
     const m = pick(models, [
-      "gemini/imagen-4.0-generate-001",
-      "gemini/imagen-4.0-fast-generate-001",
+      "gemini/gemini-3.8-flash",
+      "gemini/gemini-3.7-flash",
+      "openrouter/free",
     ]);
-    if (m) return { modelId: m.id, reason: "image generation → Gemini Image" };
+    if (m) return { modelId: m.id, reason: "image generation → tool-capable model" };
   }
 
   // 2) Vision (attached images, non-image-gen) → multimodal
   if (images && images.length > 0) {
     const m = pick(models, [
+      "gemini/gemini-3.8-flash",
       "gemini/gemini-3.7-flash",
       "gemini/gemini-3.6-flash",
       "gemini/gemini-3.5-flash",
-      "openrouter/llama-3.2-11b-vision",
+      "nvidia/llama-3.2-11b-vision",
+      "openrouter/free",
     ]);
-    if (m) return { modelId: m.id, reason: "image attached → multimodal" };
+    if (m) return { modelId: m.id, reason: "image attached → multimodal vision" };
   }
 
   // 3) Coding-heavy → coder / strong reasoner
@@ -63,8 +66,10 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (codingIntent) {
     const m = pick(models, [
       "openrouter/qwen-2.5-coder-32b",
+      "openrouter/cohere-north-mini",
       "openrouter/deepseek-v3",
-      "groq/llama-3.3-70b",
+      "gemini/gemini-3.8-flash",
+      "groq/qwen-3.8-27b",
     ]);
     if (m) return { modelId: m.id, reason: "code task → coder / reasoner" };
   }
@@ -77,29 +82,33 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (reasoningIntent) {
     const m = pick(models, [
       "openrouter/deepseek-r1",
+      "gemini/gemini-3.1-pro-preview",
+      "gemini/gemini-3.8-flash",
       "gemini/gemini-3.7-flash",
-      "gemini/gemini-3.6-flash",
-      "openrouter/qwq-32b",
+      "nvidia/nemotron-3-ultra-550b",
     ]);
-    if (m) return { modelId: m.id, reason: "reasoning → Pro tier" };
+    if (m) return { modelId: m.id, reason: "complex reasoning → deep reasoning model" };
   }
 
   // 5) Short question → fastest/cheapest
   if (tokens <= 25) {
     const m = pick(models, [
+      "gemini/gemini-3.8-flash",
       "gemini/gemini-3.5-flash-lite",
       "gemini/gemini-3.1-flash-lite",
-      "groq/llama-3.1-8b",
-      "openrouter/llama-3.1-8b",
+      "openrouter/ling-flash",
+      "groq/gpt-oss-20b",
+      "openrouter/free",
     ]);
-    if (m) return { modelId: m.id, reason: "short question → fast" };
+    if (m) return { modelId: m.id, reason: "short query → fast model" };
   }
 
   // 6) Default
   const m = pick(models, [
+    "gemini/gemini-3.8-flash",
+    "openrouter/free",
     "openrouter/deepseek-v3",
-    "gemini/gemini-3.7-flash",
-    "groq/llama-3.3-70b",
+    "groq/qwen-3.8-27b",
   ]);
-  return { modelId: (m ?? models[0]).id, reason: "balanced default" };
+  return { modelId: (m ?? models[0]).id, reason: "balanced default model" };
 }

@@ -37,9 +37,20 @@ export const Route = createFileRoute("/api/generate-image")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const userId = await verifyAuth(request);
-        if (!userId) return json({ error: "Sign in to generate images" }, 401);
-        const rate = takeRateLimit("generate-image", userId, 5, 60_000);
+        if (!userId && !userKey) {
+          return json(
+            { error: "Sign in to generate images, or add your Google Gemini API key in Settings." },
+            401,
+          );
+        }
+        const clientIp =
+          request.headers.get("cf-connecting-ip") ||
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          "anonymous";
+        const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
+        const rate = takeRateLimit("generate-image", rateKey, 10, 60_000);
         if (!rate.allowed) return json({ error: "Image generation rate limit reached" }, 429);
 
         let body: { prompt?: string; model?: string };
@@ -61,7 +72,6 @@ export const Route = createFileRoute("/api/generate-image")({
           return json({ error: "Unsupported image model" }, 400);
         }
 
-        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
         if (!apiKey) {
           return json(

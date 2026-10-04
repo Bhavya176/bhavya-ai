@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, lazy, Suspense, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   MessageSquarePlus,
@@ -44,14 +44,27 @@ import { useChatStore } from "@/lib/chatStore";
 import { useMemoryStore } from "@/lib/memoryStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { cn } from "@/lib/utils";
-import { SettingsDialog } from "./SettingsDialog";
-import { PromptsDialog } from "./PromptsDialog";
-import { ShareDialog } from "./ShareDialog";
-import { MemoryDialog } from "./MemoryDialog";
-import { FolderDialog } from "./FolderDialog";
 import { AccountButton } from "./AccountButton";
 import type { Conversation, Folder } from "@/lib/types";
 import { toast } from "sonner";
+
+// Lazy-loaded dialogs
+const SettingsDialog = lazy(() =>
+  import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
+const PromptsDialog = lazy(() =>
+  import("./PromptsDialog").then((m) => ({ default: m.PromptsDialog })),
+);
+const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
+const MemoryDialog = lazy(() =>
+  import("./MemoryDialog").then((m) => ({ default: m.MemoryDialog })),
+);
+const FolderDialog = lazy(() =>
+  import("./FolderDialog").then((m) => ({ default: m.FolderDialog })),
+);
+const ChatSearchDialog = lazy(() =>
+  import("./ChatSearchDialog").then((m) => ({ default: m.ChatSearchDialog })),
+);
 
 function downloadExtension() {
   toast.info("Downloading extension…");
@@ -125,6 +138,18 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [searchDialogOpen, setSearchDialogOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchDialogOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const byokCount = useMemo(() => {
@@ -343,25 +368,36 @@ export function Sidebar({ onClose }: SidebarProps) {
         </div>
       </div>
 
-      {/* Search Input */}
+      {/* Search Input & Semantic Search Trigger */}
       <div className="px-3 pt-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search conversations…"
-            className="h-8 border-sidebar-border bg-sidebar-accent/40 rounded-lg pl-8 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground/70"
-          />
-          {search && (
-            <button
-              onClick={() => setSearch("")}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
-              title="Clear"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search conversations…"
+              className="h-8 border-sidebar-border bg-sidebar-accent/40 rounded-lg pl-8 pr-7 text-xs text-sidebar-foreground placeholder:text-muted-foreground/70"
+            />
+            {search && (
+              <button
+                onClick={() => setSearch("")}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                title="Clear"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          <Button
+            size="icon"
+            variant="ghost"
+            className="h-8 w-8 shrink-0 text-muted-foreground hover:text-primary hover:bg-sidebar-accent cursor-pointer border border-transparent hover:border-sidebar-border"
+            onClick={() => setSearchDialogOpen(true)}
+            title="Deep Semantic Search across all messages (⌘⇧F)"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-primary" />
+          </Button>
         </div>
       </div>
 
@@ -755,21 +791,50 @@ export function Sidebar({ onClose }: SidebarProps) {
         </div>
       </div>
 
-      {/* Dialogs */}
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} defaultTab={settingsTab} />
-      <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
-      <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
-      <FolderDialog
-        open={folderDialogOpen}
-        onOpenChange={setFolderDialogOpen}
-        folderToEdit={folderToEdit}
-        onSave={handleSaveFolder}
-      />
-      <ShareDialog
-        conversationId={shareId}
-        open={!!shareId}
-        onOpenChange={(v) => !v && setShareId(null)}
-      />
+      {/* Dialogs - Lazy Loaded */}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            defaultTab={settingsTab}
+          />
+        </Suspense>
+      )}
+      {promptsOpen && (
+        <Suspense fallback={null}>
+          <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
+        </Suspense>
+      )}
+      {memoryOpen && (
+        <Suspense fallback={null}>
+          <MemoryDialog open={memoryOpen} onOpenChange={setMemoryOpen} />
+        </Suspense>
+      )}
+      {folderDialogOpen && (
+        <Suspense fallback={null}>
+          <FolderDialog
+            open={folderDialogOpen}
+            onOpenChange={setFolderDialogOpen}
+            folderToEdit={folderToEdit}
+            onSave={handleSaveFolder}
+          />
+        </Suspense>
+      )}
+      {Boolean(shareId) && (
+        <Suspense fallback={null}>
+          <ShareDialog
+            conversationId={shareId}
+            open={!!shareId}
+            onOpenChange={(v) => !v && setShareId(null)}
+          />
+        </Suspense>
+      )}
+      {searchDialogOpen && (
+        <Suspense fallback={null}>
+          <ChatSearchDialog open={searchDialogOpen} onOpenChange={setSearchDialogOpen} />
+        </Suspense>
+      )}
     </aside>
   );
 }

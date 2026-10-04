@@ -1,34 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-
-import { Link } from "@tanstack/react-router";
-import {
-  PanelLeft,
-  Settings2,
-  Columns2,
-  Share2,
-  FileDown,
-  Keyboard,
-  AudioLines,
-  Ghost,
-} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { Ghost } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Sidebar } from "./Sidebar";
 import { MessageItem } from "./MessageItem";
 import { ChatInput } from "./ChatInput";
-import { ModelSelector } from "./ModelSelector";
-import { ConversationSettingsDialog } from "./ConversationSettingsDialog";
-import { ShareDialog } from "./ShareDialog";
-import { ExportImportDialog } from "./ExportImportDialog";
-import { ShortcutsHelpDialog } from "./ShortcutsHelpDialog";
-import { CompareInline } from "./CompareInline";
-import { VoiceMode } from "./VoiceMode";
-import { AgentPicker } from "./AgentPicker";
+import { ChatHeader } from "./ChatHeader";
 import { ChatHero } from "./ChatHero";
 import { AmbientBackground } from "./AmbientBackground";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
-import { ArtifactsCanvas } from "./ArtifactsCanvas";
+
+// Lazy-loaded dialogs & heavy panels
+const ArtifactsCanvas = lazy(() =>
+  import("./ArtifactsCanvas").then((m) => ({ default: m.ArtifactsCanvas })),
+);
+const ConversationSettingsDialog = lazy(() =>
+  import("./ConversationSettingsDialog").then((m) => ({
+    default: m.ConversationSettingsDialog,
+  })),
+);
+const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
+const ExportImportDialog = lazy(() =>
+  import("./ExportImportDialog").then((m) => ({ default: m.ExportImportDialog })),
+);
+const ShortcutsHelpDialog = lazy(() =>
+  import("./ShortcutsHelpDialog").then((m) => ({ default: m.ShortcutsHelpDialog })),
+);
+const CompareInline = lazy(() =>
+  import("./CompareInline").then((m) => ({ default: m.CompareInline })),
+);
+const VoiceMode = lazy(() => import("./VoiceMode").then((m) => ({ default: m.VoiceMode })));
+const ChatSearchDialog = lazy(() =>
+  import("./ChatSearchDialog").then((m) => ({ default: m.ChatSearchDialog })),
+);
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { indexedDbStorage } from "@/lib/indexedDbStorage";
 import { useSettingsStore } from "@/lib/settingsStore";
@@ -36,6 +41,8 @@ import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { useAgentsStore } from "@/lib/agentsStore";
 import { DEFAULT_MODEL_ID } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
+import { useModelHealth } from "@/lib/useModelHealth";
+import { getFallbackModel, isOutageOrRateLimitError } from "@/lib/modelHealthAndFallback";
 import { getMode, type ModeId } from "@/lib/modes";
 import { autoRoute } from "@/lib/autoRoute";
 
@@ -77,6 +84,8 @@ export function ChatApp() {
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const autoModelFallback = useSettingsStore((s) => s.autoModelFallback);
+  const { health: modelHealth } = useModelHealth();
   const memoryEnabled = useMemoryStore((s) => s.enabled);
   const memoryFacts = useMemoryStore((s) => s.facts);
   const addMemoryFact = useMemoryStore((s) => s.addFact);
@@ -88,7 +97,19 @@ export function ChatApp() {
   const [shareOpen, setShareOpen] = useState(false);
   const [exportImportOpen, setExportImportOpen] = useState(false);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
+  const [searchDialogOpen, setSearchDialogOpen] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
+
+  useEffect(() => {
+    const handleGlobalSearch = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearchDialogOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalSearch);
+    return () => window.removeEventListener("keydown", handleGlobalSearch);
+  }, []);
   const [mode, setMode] = useState<ModeId>("default");
   const [auto, setAuto] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -158,7 +179,6 @@ export function ChatApp() {
       if (!id) return;
       void handleSendRef.current?.(ask);
     }, 50);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const active = useMemo(
@@ -338,6 +358,83 @@ export function ChatApp() {
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
       const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+
+      // Smart Automatic Fallback on rate-limit, outage, or server failure
+      if (
+        !hasOutput &&
+        autoModelFallback &&
+        isOutageOrRateLimitError(result.error, result.status)
+      ) {
+        const fallbackModel = getFallbackModel(m.id, allModelsList, apiKeys, modelHealth);
+        if (fallbackModel && fallbackModel.id !== m.id) {
+          toast.warning(
+            `Model ${m.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
+            { duration: 4000 },
+          );
+
+          // Update active conversation model to fallback model
+          setModel(conversationId, fallbackModel.id);
+          setStreamingId(assistantId);
+
+          const fallbackResult = await streamChat({
+            provider: fallbackModel.provider,
+            modelId: fallbackModel.modelId,
+            messages: history,
+            systemPrompt: finalSystem,
+            temperature: finalTemp,
+            maxTokens: conv.maxTokens ?? defaultMaxTokens,
+            apiKey: apiKeys[fallbackModel.provider],
+            searchContext,
+            enableTools,
+            signal: ctrl.signal,
+            onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
+            onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
+            onImage: (img) => {
+              const currentMsg = useChatStore
+                .getState()
+                .conversations.find((c) => c.id === conversationId)
+                ?.messages.find((mm) => mm.id === assistantId);
+              const existing = currentMsg?.generatedImages ?? [];
+              updateMessage(conversationId, assistantId, {
+                generatedImages: [...existing, img],
+              });
+            },
+            onToolEvent: (inv: ToolInvocation) => {
+              const currentMsg = useChatStore
+                .getState()
+                .conversations.find((c) => c.id === conversationId)
+                ?.messages.find((mm) => mm.id === assistantId);
+              const existing = currentMsg?.toolInvocations ?? [];
+              const idx = existing.findIndex((t) => t.id === inv.id);
+              const next =
+                idx >= 0
+                  ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
+                  : [...existing, inv];
+              updateMessage(conversationId, assistantId, { toolInvocations: next });
+            },
+          });
+
+          setStreamingId(null);
+          indexedDbStorage.flush();
+
+          if (fallbackResult.ok) {
+            toast.success(`Responded using fallback: ${fallbackModel.label}`);
+            const finalMsg = useChatStore
+              .getState()
+              .conversations.find((c) => c.id === conversationId)
+              ?.messages.find((mm) => mm.id === assistantId);
+            void logUsage({
+              modelId: fallbackModel.id,
+              provider: fallbackModel.provider,
+              conversationId: conv?.isTemporary ? undefined : conversationId,
+              history,
+              output: finalMsg?.content ?? "",
+            });
+            return;
+          }
+        }
+      }
+
       if (!hasOutput) {
         updateMessage(conversationId, assistantId, {
           content: `⚠️ ${errorText}`,
@@ -672,143 +769,37 @@ export function ChatApp() {
         {/* Full-viewport ambient animated background (spans header, chat, and footer) */}
         <AmbientBackground />
 
-        <header
-          className="relative z-20 flex h-14 shrink-0 items-center gap-1 border-b border-border/40 bg-background/25 px-2 backdrop-blur-md md:gap-2 md:px-3"
-          style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
-        >
-          {!sidebarOpen && (
-            <Button
-              size="icon"
-              variant="ghost"
-              className="hidden h-9 w-9 md:inline-flex"
-              onClick={() => setSidebarOpen(true)}
-              title="Show sidebar"
-            >
-              <PanelLeft className="h-4 w-4" />
-            </Button>
-          )}
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-9 w-9 md:hidden"
-            onClick={() => setMobileSidebar(true)}
-          >
-            <PanelLeft className="h-4 w-4" />
-          </Button>
-          <div className="flex flex-1 items-center gap-1.5">
-            {active && (
-              <AgentPicker
-                activeAgentId={active.agentId ?? null}
-                onSelect={(agent) => {
-                  setAgent(active.id, agent?.id ?? null);
-                  if (agent) {
-                    setMode(agent.mode);
-                    if (agent.modelId) setModel(active.id, agent.modelId);
-                  }
-                }}
-              />
-            )}
-            {active && <ModelSelector value={modelId} onChange={(id) => setModel(active.id, id)} />}
-            {active?.isTemporary ? (
-              <div className="flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-600 dark:text-amber-400 animate-in fade-in shrink-0">
-                <Ghost className="h-3.5 w-3.5 animate-pulse text-amber-500" />
-                <span className="hidden sm:inline">Temporary</span>
-                <button
-                  onClick={() => {
-                    deleteConversation(active.id);
-                    toast.info("Temporary chat closed");
-                  }}
-                  title="Close temporary chat (History won't be saved)"
-                  className="ml-0.5 rounded-full p-0.5 hover:bg-amber-500/20 hover:text-amber-700 dark:hover:text-amber-300"
-                >
-                  ✕
-                </button>
-              </div>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground shrink-0"
-                onClick={() => {
-                  createTemporaryConversation(modelId);
-                  toast.success("Temporary chat started (Zero history/storage saved)");
-                }}
-                title="Start a Temporary Chat (Not saved locally or to cloud, token usage is logged)"
-              >
-                <Ghost className="h-3.5 w-3.5 text-amber-500" />
-                <span className="hidden sm:inline">Temporary</span>
-              </Button>
-            )}
-          </div>
-
-          <Button
-            size="sm"
-            variant={compareMode ? "default" : "ghost"}
-            className="h-8 gap-1.5 px-2 text-xs"
-            onClick={() => setCompareMode((v) => !v)}
-            title="Compare two models on the same prompt"
-          >
-            <Columns2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Compare</span>
-          </Button>
-
-          <Link to="/compare">
-            <Button size="sm" variant="ghost" className="h-8 text-xs hidden md:inline-flex">
-              Open playground
-            </Button>
-          </Link>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8"
-            onClick={() => setExportImportOpen(true)}
-            title="Export / Import Chat (PDF, Markdown, HTML, JSON)"
-          >
-            <FileDown className="h-4 w-4" />
-          </Button>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8 hidden sm:inline-flex"
-            onClick={() => setShortcutsHelpOpen(true)}
-            title="Keyboard Shortcuts (⌘/)"
-          >
-            <Keyboard className="h-4 w-4" />
-          </Button>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8"
-            onClick={() => {
-              if (!active) return;
-              setShareOpen(true);
-            }}
-            title="Share this chat"
-          >
-            <Share2 className="h-4 w-4" />
-          </Button>
-
-          <Button
-            size="icon"
-            variant="ghost"
-            className="h-8 w-8"
-            onClick={() => setConvSettingsOpen(true)}
-            title="Conversation settings"
-          >
-            <Settings2 className="h-4 w-4" />
-          </Button>
-        </header>
+        <ChatHeader
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onOpenMobileSidebar={() => setMobileSidebar(true)}
+          active={active}
+          modelId={modelId}
+          compareMode={compareMode}
+          onToggleCompare={() => setCompareMode((v) => !v)}
+          onOpenExportImport={() => setExportImportOpen(true)}
+          onOpenShortcutsHelp={() => setShortcutsHelpOpen(true)}
+          onOpenShare={() => setShareOpen(true)}
+          onOpenSettings={() => setConvSettingsOpen(true)}
+          onOpenSearch={() => setSearchDialogOpen(true)}
+          onModeChange={setMode}
+        />
 
         {compareMode ? (
-          <CompareInline
-            currentModelId={modelId}
-            onSendCompare={handleCompareSend}
-            onClose={() => setCompareMode(false)}
-            history={messages}
-          />
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
+                Loading comparison view...
+              </div>
+            }
+          >
+            <CompareInline
+              currentModelId={modelId}
+              onSendCompare={handleCompareSend}
+              onClose={() => setCompareMode(false)}
+              history={messages}
+            />
+          </Suspense>
         ) : (
           <>
             <div className="relative min-h-0 flex-1">
@@ -925,34 +916,68 @@ export function ChatApp() {
         )}
       </main>
 
-      <ArtifactsCanvas />
+      <Suspense fallback={null}>
+        <ArtifactsCanvas />
+      </Suspense>
 
-      <ConversationSettingsDialog
-        conversation={active}
-        open={convSettingsOpen}
-        onOpenChange={setConvSettingsOpen}
+      {convSettingsOpen && (
+        <Suspense fallback={null}>
+          <ConversationSettingsDialog
+            conversation={active}
+            open={convSettingsOpen}
+            onOpenChange={setConvSettingsOpen}
+          />
+        </Suspense>
+      )}
+
+      {shareOpen && (
+        <Suspense fallback={null}>
+          <ShareDialog
+            conversationId={active?.id ?? null}
+            title={active?.title}
+            modelId={active?.modelId}
+            open={shareOpen}
+            onOpenChange={setShareOpen}
+          />
+        </Suspense>
+      )}
+
+      {exportImportOpen && (
+        <Suspense fallback={null}>
+          <ExportImportDialog
+            open={exportImportOpen}
+            onOpenChange={setExportImportOpen}
+            conversation={active}
+          />
+        </Suspense>
+      )}
+
+      {shortcutsHelpOpen && (
+        <Suspense fallback={null}>
+          <ShortcutsHelpDialog open={shortcutsHelpOpen} onOpenChange={setShortcutsHelpOpen} />
+        </Suspense>
+      )}
+
+      <CommandPalette
+        onOpenSettings={() => setConvSettingsOpen(true)}
+        onOpenSearch={() => setSearchDialogOpen(true)}
       />
-      <ShareDialog
-        conversationId={active?.id ?? null}
-        title={active?.title}
-        modelId={active?.modelId}
-        open={shareOpen}
-        onOpenChange={setShareOpen}
-      />
-      <ExportImportDialog
-        open={exportImportOpen}
-        onOpenChange={setExportImportOpen}
-        conversation={active}
-      />
-      <ShortcutsHelpDialog open={shortcutsHelpOpen} onOpenChange={setShortcutsHelpOpen} />
-      <CommandPalette onOpenSettings={() => setConvSettingsOpen(true)} />
+
       {voiceOpen && (
-        <VoiceMode
-          modelId={modelId}
-          conversationId={active?.id ?? "voice-session"}
-          history={messages ?? []}
-          onExit={() => setVoiceOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <VoiceMode
+            modelId={modelId}
+            conversationId={active?.id ?? "voice-session"}
+            history={messages ?? []}
+            onExit={() => setVoiceOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {searchDialogOpen && (
+        <Suspense fallback={null}>
+          <ChatSearchDialog open={searchDialogOpen} onOpenChange={setSearchDialogOpen} />
+        </Suspense>
       )}
     </div>
   );

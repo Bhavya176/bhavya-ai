@@ -28,6 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
@@ -314,9 +315,11 @@ function DefaultsPanel() {
     defaultSystemPrompt,
     defaultTemperature,
     defaultMaxTokens,
+    autoModelFallback,
     setDefaultSystemPrompt,
     setDefaultTemperature,
     setDefaultMaxTokens,
+    setAutoModelFallback,
   } = useSettingsStore();
 
   return (
@@ -366,6 +369,23 @@ function DefaultsPanel() {
           onValueChange={(v) => setDefaultMaxTokens(v[0])}
         />
         <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
+      </div>
+
+      {/* Automatic Model Health Check & Fallback */}
+      <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/20 p-3.5 mt-2">
+        <div className="space-y-0.5 pr-3">
+          <div className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            <Label className="text-sm font-semibold text-foreground">
+              Automatic Model Health & Fallback
+            </Label>
+          </div>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            If a model encounters rate-limits (429), timeouts, or server downtime, automatically
+            retry with an equivalent operational fallback model without interrupting your chat.
+          </p>
+        </div>
+        <Switch checked={autoModelFallback} onCheckedChange={setAutoModelFallback} />
       </div>
     </>
   );
