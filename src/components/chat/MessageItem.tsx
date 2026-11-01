@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, memo } from "react";
 import {
   Check,
   Copy,
@@ -52,7 +52,7 @@ interface MessageItemProps {
   onSwitchVariant?: (direction: "prev" | "next") => void;
 }
 
-export function MessageItem({
+export const MessageItem = memo(function MessageItem({
   message,
   isLast,
   isStreaming,
@@ -371,7 +371,7 @@ export function MessageItem({
       )}
     </div>
   );
-}
+});
 
 function FileAttachmentCard({ file }: { file: NonNullable<ChatMessage["files"]>[number] }) {
   const [tableOpen, setTableOpen] = useState(false);

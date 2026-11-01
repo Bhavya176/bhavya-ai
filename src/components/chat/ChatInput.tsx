@@ -774,6 +774,7 @@ export function ChatInput({
                 )}
                 onClick={handleVoiceToggle}
                 title={listening ? "Stop listening" : "Voice input"}
+                aria-label={listening ? "Stop listening" : "Voice input"}
               >
                 <Mic className="h-4 w-4" />
               </Button>
@@ -786,6 +787,7 @@ export function ChatInput({
                 className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-all"
                 onClick={onVoiceMode}
                 title="Live voice conversation mode"
+                aria-label="Live voice conversation mode"
               >
                 <AudioLines className="h-4 w-4" />
               </Button>
@@ -798,6 +800,7 @@ export function ChatInput({
                 className="h-8 w-8 rounded-full bg-foreground text-background hover:opacity-90 transition-all cursor-pointer shadow-sm"
                 onClick={onStop}
                 title="Stop generation"
+                aria-label="Stop generation"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
               </Button>
@@ -813,6 +816,7 @@ export function ChatInput({
                 onClick={submit}
                 disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
                 title="Send message"
+                aria-label="Send message"
               >
                 <ArrowUp className="h-4 w-4" />
               </Button>

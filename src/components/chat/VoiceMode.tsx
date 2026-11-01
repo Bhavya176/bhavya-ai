@@ -354,6 +354,16 @@ export function VoiceMode({
     onExit();
   }, [stopSR, cancelTTS, onExit]);
 
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      stopSR();
+      cancelTTS();
+      abortRef.current?.abort();
+    };
+  }, [stopSR, cancelTTS]);
+
   // Handle ESC key to exit
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

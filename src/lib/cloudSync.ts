@@ -326,7 +326,6 @@ export function useCloudSync() {
     return () => {
       cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 
   // Mirror chatStore changes to Supabase.

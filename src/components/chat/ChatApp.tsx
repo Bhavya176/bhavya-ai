@@ -133,6 +133,14 @@ export function ChatApp() {
     | null
   >(null);
 
+  // Cancel active stream on unmount
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     if (conversations.length === 0) {
       createConversation();
@@ -289,6 +297,9 @@ export function ChatApp() {
       }
     }, 20);
 
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
@@ -358,6 +369,12 @@ export function ChatApp() {
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
       const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+
+      if (ctrl.signal.aborted) {
+        setStreamingId(null);
+        abortRef.current = null;
+        return;
+      }
 
       // Smart Automatic Fallback on rate-limit, outage, or server failure
       if (

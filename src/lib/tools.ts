@@ -188,9 +188,60 @@ export interface ToolExecutionResult {
   images?: MessageImage[];
 }
 
+const ALLOWED_MATH_IDENTIFIERS = new Set([
+  "Math.abs",
+  "Math.acos",
+  "Math.asin",
+  "Math.atan",
+  "Math.atan2",
+  "Math.ceil",
+  "Math.cos",
+  "Math.exp",
+  "Math.floor",
+  "Math.log",
+  "Math.log10",
+  "Math.log2",
+  "Math.max",
+  "Math.min",
+  "Math.pow",
+  "Math.random",
+  "Math.round",
+  "Math.sign",
+  "Math.sin",
+  "Math.sqrt",
+  "Math.tan",
+  "Math.trunc",
+  "Math.PI",
+  "Math.E",
+  "Math.LN2",
+  "Math.LN10",
+  "Math.LOG2E",
+  "Math.LOG10E",
+  "Math.SQRT1_2",
+  "Math.SQRT2",
+]);
+
 function safeMathExpr(expr: string): boolean {
-  // Allow digits, basic operators, parentheses, dots, whitespace, and Math.<ident>.
-  const stripped = expr.replace(/Math\.[a-zA-Z0-9_]+/g, "");
+  if (
+    expr.includes("constructor") ||
+    expr.includes("__proto__") ||
+    expr.includes("prototype") ||
+    expr.includes("window") ||
+    expr.includes("global") ||
+    expr.includes("process") ||
+    expr.includes("import")
+  ) {
+    return false;
+  }
+
+  // Check each Math property used
+  const mathMatches = expr.match(/Math\.[a-zA-Z0-9_$]+/g) || [];
+  for (const m of mathMatches) {
+    if (!ALLOWED_MATH_IDENTIFIERS.has(m)) return false;
+  }
+
+  // Strip known safe Math references and test remainder for standard arithmetic chars
+  const stripped = expr.replace(/Math\.[a-zA-Z0-9_$]+/g, "");
   return /^[\s0-9+\-*/%().,eE]*$/.test(stripped);
 }
 
@@ -292,7 +343,6 @@ export async function executeTool(
       return { ok: false, output: "Expression contains disallowed characters." };
     }
     try {
-      // eslint-disable-next-line no-new-func
       const fn = new Function("Math", `"use strict"; return (${expr});`);
       const v = fn(Math);
       const out = typeof v === "number" && Number.isFinite(v) ? String(v) : JSON.stringify(v);

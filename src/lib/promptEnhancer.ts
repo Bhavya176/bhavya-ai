@@ -114,17 +114,20 @@ export async function enhancePrompt(
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
+        let textBuffer = "";
         let accumulated = "";
         let streamDone = false;
 
         while (!streamDone) {
           const { done, value } = await reader.read();
           if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          const lines = chunk.split("\n");
+          textBuffer += decoder.decode(value, { stream: true });
 
-          for (let line of lines) {
-            line = line.trim();
+          let newlineIndex: number;
+          while ((newlineIndex = textBuffer.indexOf("\n")) !== -1) {
+            const line = textBuffer.slice(0, newlineIndex).trim();
+            textBuffer = textBuffer.slice(newlineIndex + 1);
+
             if (!line || line.startsWith(":")) continue;
             if (line.startsWith("data:")) {
               const jsonStr = line.slice("data:".length).trim();
@@ -140,7 +143,8 @@ export async function enhancePrompt(
                   parsed.choices?.[0]?.message?.content;
                 if (delta) accumulated += delta;
               } catch {
-                /* partial JSON */
+                textBuffer = line + "\n" + textBuffer;
+                break;
               }
             }
           }

@@ -3,28 +3,8 @@
 // provided as a server-side env fallback). Returns { b64_json } as JSON.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { createClient } from "@supabase/supabase-js";
 import { takeRateLimit } from "@/lib/serverRateLimit";
-
-async function verifyAuth(request: Request): Promise<string | null> {
-  const auth = request.headers.get("authorization") || "";
-  if (!auth.startsWith("Bearer ")) return null;
-  const token = auth.slice(7).trim();
-  if (!token) return null;
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) return null;
-  try {
-    const sb = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await sb.auth.getUser(token);
-    if (error || !data?.user?.id) return null;
-    return data.user.id;
-  } catch {
-    return null;
-  }
-}
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -38,7 +18,7 @@ export const Route = createFileRoute("/api/generate-image")({
     handlers: {
       POST: async ({ request }) => {
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
-        const userId = await verifyAuth(request);
+        const userId = await getAuthenticatedUserId(request);
         if (!userId && !userKey) {
           return json(
             { error: "Sign in to generate images, or add your Google Gemini API key in Settings." },

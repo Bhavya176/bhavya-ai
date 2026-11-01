@@ -49,8 +49,10 @@ async function handler({ request }: { request: Request }) {
   const authUser = await getAuthenticatedUserId(request).catch(() => null);
 
   // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
-  // or in local development (no secret configured).
-  const isAuthorized = (secret && provided === secret) || !!authUser || !secret;
+  // or strictly in local development (when no secret is configured).
+  const isDev = process.env.NODE_ENV === "development";
+  const isAuthorized =
+    (Boolean(secret) && provided === secret) || Boolean(authUser) || (!secret && isDev);
 
   if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });

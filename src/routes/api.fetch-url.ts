@@ -219,8 +219,11 @@ export const Route = createFileRoute("/api/fetch-url")({
         } catch {
           return jsonResponse({ error: "Invalid URL" }, 400);
         }
-        if (parsed.protocol !== "https:" || parsed.port) {
-          return jsonResponse({ error: "Only standard HTTPS URLs are supported" }, 400);
+        if (parsed.protocol !== "https:") {
+          return jsonResponse({ error: "Only HTTPS URLs are supported" }, 400);
+        }
+        if (parsed.port && parsed.port !== "443") {
+          return jsonResponse({ error: "Only standard HTTPS port (443) is supported" }, 400);
         }
         if (parsed.username || parsed.password) {
           return jsonResponse({ error: "URLs with credentials are not supported" }, 400);

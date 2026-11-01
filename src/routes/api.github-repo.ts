@@ -39,21 +39,50 @@ function ghHeaders(): Record<string, string> {
     Accept: "application/vnd.github+json",
     "User-Agent": "bhavya-ai-repo-inspector",
   };
-  const token = process.env["GITHUB_TOKEN"] || process.env["GITHUB_API_KEY"];
-  // Only a classic/fine-grained PAT works directly against api.github.com.
-  if (token && token.startsWith("g")) h["Authorization"] = `Bearer ${token}`;
+  const token = (process.env["GITHUB_TOKEN"] || process.env["GITHUB_API_KEY"] || "").trim();
+  if (
+    token &&
+    /^(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|[A-Za-z0-9_]{20,})$/.test(token)
+  ) {
+    h["Authorization"] = `Bearer ${token}`;
+  }
   return h;
 }
+
+const VALID_NAME = /^[A-Za-z0-9_.-]+$/;
 
 /** Accepts owner/repo, a github.com URL, or a git clone URL. */
 export function parseRepoRef(input: string): { owner: string; repo: string } | null {
   const s = (input || "").trim().replace(/\.git$/, "");
   if (!s) return null;
+  let owner = "";
+  let repo = "";
   let m = s.match(/github\.com[/:]([^/\s]+)\/([^/\s?#]+)/i);
-  if (m) return { owner: m[1], repo: m[2] };
-  m = s.match(/^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
-  if (m) return { owner: m[1], repo: m[2] };
-  return null;
+  if (m) {
+    owner = m[1];
+    repo = m[2];
+  } else {
+    m = s.match(/^([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/);
+    if (m) {
+      owner = m[1];
+      repo = m[2];
+    }
+  }
+
+  if (
+    !owner ||
+    !repo ||
+    !VALID_NAME.test(owner) ||
+    !VALID_NAME.test(repo) ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".."
+  ) {
+    return null;
+  }
+
+  return { owner, repo };
 }
 
 const MANIFESTS = [
@@ -76,9 +105,18 @@ const MANIFESTS = [
 const IGNORED_DIRS =
   /(^|\/)(node_modules|\.git|dist|build|\.next|vendor|coverage|\.venv|target|__pycache__)(\/|$)/;
 
-async function ghGet(path: string) {
-  const r = await fetch(`${GH}/${path}`, { headers: ghHeaders() });
-  return r;
+async function ghGet(path: string, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${GH}/${path}`, {
+      headers: ghHeaders(),
+      signal: controller.signal,
+    });
+    return r;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchTextFile(
@@ -87,14 +125,27 @@ async function fetchTextFile(
   branch: string,
   path: string,
   maxChars: number,
+  timeoutMs = 12000,
 ) {
-  const r = await fetch(`https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${path}`, {
-    headers: { "User-Agent": "bhavya-ai-repo-inspector" },
-  });
-  if (!r.ok) return null;
-  const text = await r.text();
-  const truncated = text.length > maxChars;
-  return { path, content: truncated ? text.slice(0, maxChars) : text, truncated };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const r = await fetch(
+      `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${path}`,
+      {
+        headers: { "User-Agent": "bhavya-ai-repo-inspector" },
+        signal: controller.signal,
+      },
+    );
+    if (!r.ok) return null;
+    const text = await r.text();
+    const truncated = text.length > maxChars;
+    return { path, content: truncated ? text.slice(0, maxChars) : text, truncated };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export const Route = createFileRoute("/api/github-repo")({

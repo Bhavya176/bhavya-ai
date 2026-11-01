@@ -11,33 +11,12 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS } from "@/lib/models";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
 import {
   injectObservabilityHeaders,
   getObservabilityUrl,
   recordLlmTelemetry,
 } from "@/lib/llmObservability";
-
-/** Verify the Authorization: Bearer <jwt> header against Supabase. Returns
- * the user id on success, null on any failure. */
-async function verifyAuth(request: Request): Promise<string | null> {
-  const auth = request.headers.get("authorization") || "";
-  if (!auth.startsWith("Bearer ")) return null;
-  const token = auth.slice(7).trim();
-  if (!token) return null;
-  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-  const key = process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key) return null;
-  try {
-    const sb = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await sb.auth.getUser(token);
-    if (error || !data?.user?.id) return null;
-    return data.user.id;
-  } catch {
-    return null;
-  }
-}
 
 type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
 
@@ -260,7 +239,7 @@ export const Route = createFileRoute("/api/chat")({
         // anonymous traffic from draining server LLM credits.
         let userId: string | null = null;
         if (!userKey) {
-          userId = await verifyAuth(request);
+          userId = await getAuthenticatedUserId(request);
           if (!userId) {
             return jsonResponse(
               {

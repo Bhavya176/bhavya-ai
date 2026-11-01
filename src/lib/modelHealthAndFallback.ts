@@ -35,54 +35,55 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
 
   // Groq models
-  "groq/llama-3.3-70b-versatile": [
-    "groq/llama-3.1-8b-instant",
-    "groq/mixtral-8x7b-32768",
-    "openrouter/free",
-  ],
-  "groq/llama-3.1-8b-instant": [
-    "groq/llama-3.3-70b-versatile",
-    "groq/mixtral-8x7b-32768",
-    "openrouter/free",
-  ],
-  "groq/mixtral-8x7b-32768": [
-    "groq/llama-3.1-8b-instant",
-    "groq/llama-3.3-70b-versatile",
-    "openrouter/free",
-  ],
+  "groq/qwen-3.8-27b": ["groq/gpt-oss-120b", "groq/allam-2-7b", "openrouter/free"],
+  "groq/gpt-oss-120b": ["groq/gpt-oss-20b", "groq/qwen-3.8-27b", "openrouter/free"],
+  "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/allam-2-7b", "openrouter/free"],
+  "groq/allam-2-7b": ["groq/gpt-oss-20b", "groq/qwen-3.8-27b", "openrouter/free"],
+  "groq/minimax-m2.7": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
 
   // Google Gemini models
-  "gemini/gemini-2.5-flash": [
-    "gemini/gemini-1.5-flash",
-    "gemini/gemini-1.5-pro",
+  "gemini/gemini-3.8-flash": [
+    "gemini/gemini-3.7-flash",
+    "gemini/gemini-3.5-flash",
     "openrouter/free",
   ],
-  "gemini/gemini-1.5-flash": [
-    "gemini/gemini-2.5-flash",
-    "gemini/gemini-1.5-pro",
+  "gemini/gemini-3.7-flash": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash",
     "openrouter/free",
   ],
-  "gemini/gemini-1.5-pro": [
-    "gemini/gemini-2.5-flash",
-    "gemini/gemini-1.5-flash",
+  "gemini/gemini-3.5-flash": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash-lite",
+    "openrouter/free",
+  ],
+  "gemini/gemini-3.5-flash-lite": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.1-flash-lite",
     "openrouter/free",
   ],
 
   // NVIDIA NIM models
-  "nvidia/llama-3.3-70b-instruct": [
-    "nvidia/deepseek-r1",
-    "openrouter/nemotron-3.5-lightning",
+  "nvidia/nemotron-3-ultra-550b": [
+    "nvidia/nemotron-3-super-120b",
+    "nvidia/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "nvidia/deepseek-r1": [
-    "nvidia/llama-3.3-70b-instruct",
+  "nvidia/nemotron-3-super-120b": [
+    "nvidia/nemotron-3-ultra-550b",
+    "nvidia/nemotron-3.5-lightning",
+    "openrouter/free",
+  ],
+  "nvidia/nemotron-3.5-lightning": [
+    "nvidia/nemotron-3-super-120b",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
 
   // Ollama (local)
-  "ollama/llama3.2": ["ollama/deepseek-r1:1.5b", "openrouter/free"],
-  "ollama/deepseek-r1:1.5b": ["ollama/llama3.2", "openrouter/free"],
+  "ollama/gemma4-31b": ["ollama/gpt-oss-20b", "openrouter/free"],
+  "ollama/gpt-oss-120b": ["ollama/gpt-oss-20b", "openrouter/free"],
+  "ollama/gpt-oss-20b": ["ollama/gemma4-31b", "openrouter/free"],
 };
 
 /**
