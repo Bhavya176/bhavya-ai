@@ -1,0 +1,212 @@
+import { CLI_TOOLS, executeCliTool } from "./tools.js";
+import { getSystemPrompt } from "./prompts.js";
+import type { CliConfig } from "./config.js";
+
+export interface Message {
+  role: "system" | "user" | "assistant" | "tool";
+  content?: string | null;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: {
+      name: string;
+      arguments: string;
+    };
+  }>;
+  tool_call_id?: string;
+  name?: string;
+}
+
+export class AgentSession {
+  private messages: Message[] = [];
+  private config: CliConfig;
+
+  constructor(config: CliConfig) {
+    this.config = config;
+    this.messages.push({
+      role: "system",
+      content: getSystemPrompt(config.cwd),
+    });
+  }
+
+  public getHistory(): Message[] {
+    return this.messages;
+  }
+
+  public clearHistory(): void {
+    this.messages = [
+      {
+        role: "system",
+        content: getSystemPrompt(this.config.cwd),
+      },
+    ];
+  }
+
+  /**
+   * Compacts older tool results to conserve context tokens and reduce response latency.
+   * Keeps the system prompt, original user requests, and recent turns intact.
+   */
+  private getCompactedMessages(): Message[] {
+    const total = this.messages.length;
+    // If conversation is short, send as-is
+    if (total <= 8) return this.messages;
+
+    // Keep the most recent 6 messages in full detail
+    const recentThreshold = total - 6;
+
+    return this.messages.map((m, index) => {
+      // System prompt and recent messages stay untouched
+      if (index === 0 || index >= recentThreshold) {
+        return m;
+      }
+
+      // Compact older verbose tool outputs
+      if (m.role === "tool" && typeof m.content === "string" && m.content.length > 250) {
+        const preview = m.content.slice(0, 100).replace(/\n/g, " ");
+        return {
+          ...m,
+          content: `[Previous output truncated for token economy: ${preview}... (${m.content.length} chars total)]`,
+        };
+      }
+
+      return m;
+    });
+  }
+
+  private getApiEndpoint(): { url: string; headers: Record<string, string> } {
+    switch (this.config.provider) {
+      case "groq":
+        return {
+          url: "https://api.groq.com/openai/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+          },
+        };
+      case "gemini":
+        return {
+          url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "x-goog-api-key": this.config.apiKey,
+            "Content-Type": "application/json",
+          },
+        };
+      case "openrouter":
+        return {
+          url: "https://openrouter.ai/api/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://bhavya.ai",
+            "X-Title": "Bhavya Code",
+          },
+        };
+      case "nvidia":
+        return {
+          url: "https://integrate.api.nvidia.com/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+          },
+        };
+      case "ollama": {
+        const base = (this.config.baseUrl || "http://localhost:11434/v1").replace(/\/+$/, "");
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (this.config.apiKey && this.config.apiKey !== "local") {
+          headers["Authorization"] = `Bearer ${this.config.apiKey}`;
+        }
+        return {
+          url: `${base}/chat/completions`,
+          headers,
+        };
+      }
+    }
+  }
+
+  public async runTurn(userPrompt: string, onStatus?: (status: string) => void): Promise<string> {
+    if (!this.config.apiKey && this.config.provider !== "ollama") {
+      throw new Error(
+        `Missing API key for provider '${this.config.provider}'. Please set ${this.config.provider.toUpperCase()}_API_KEY in your .env or environment.`,
+      );
+    }
+
+    this.messages.push({
+      role: "user",
+      content: userPrompt,
+    });
+
+    const maxSteps = 25; // prevent runaway loops
+    let step = 0;
+
+    while (step++ < maxSteps) {
+      const { url, headers } = this.getApiEndpoint();
+      const payloadMessages = this.getCompactedMessages();
+
+      onStatus?.(`🤔 Thinking... (step ${step})`);
+
+      const resp = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: this.config.model,
+          messages: payloadMessages,
+          tools: CLI_TOOLS,
+          tool_choice: "auto",
+          temperature: 0.1, // low temperature for precise code operations
+        }),
+      });
+
+      if (!resp.ok) {
+        const errorText = await resp.text();
+        throw new Error(`API Error (${resp.status}): ${errorText}`);
+      }
+
+      const data = await resp.json();
+      const choice = data.choices?.[0];
+      const message = choice?.message;
+
+      if (!message) {
+        throw new Error("No response message returned from model.");
+      }
+
+      this.messages.push(message);
+
+      // If the model did NOT call any tools, we are finished!
+      if (!message.tool_calls || message.tool_calls.length === 0) {
+        return message.content || "(Completed with no additional message)";
+      }
+
+      // Execute each tool call requested by the model
+      for (const call of message.tool_calls) {
+        const fnName = call.function.name;
+        let fnArgs: Record<string, unknown> = {};
+        try {
+          fnArgs = JSON.parse(call.function.arguments || "{}");
+        } catch {
+          fnArgs = {};
+        }
+
+        // Format short preview for terminal log
+        const argPreview = Object.entries(fnArgs)
+          .map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 35)}`)
+          .join(" ");
+
+        onStatus?.(`⚡ [${fnName}] ${argPreview}`);
+
+        const result = await executeCliTool(fnName, fnArgs, this.config.cwd);
+
+        this.messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          name: fnName,
+          content: result.output,
+        });
+      }
+    }
+
+    return "⚠️ Reached maximum step limit (25 turns). You can ask me to continue if needed.";
+  }
+}

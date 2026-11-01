@@ -1,15 +1,20 @@
 {
-  "name": "tanstack_start_ts",
+  "name": "bhavya-ai",
+  "version": "1.0.0",
   "private": true,
   "sideEffects": false,
   "type": "module",
+  "bin": {
+    "bhavya-code": "./bin/bhavya-code.js"
+  },
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",
     "lint": "eslint .",
-    "format": "prettier --write ."
+    "format": "prettier --write .",
+    "code": "node ./bin/bhavya-code.js"
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "^1.25.5",
@@ -98,6 +103,7 @@
     "globals": "^15.15.0",
     "postgres": "^3.4.9",
     "prettier": "^3.7.3",
+    "tsx": "^4.23.15",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "^7.3.1"

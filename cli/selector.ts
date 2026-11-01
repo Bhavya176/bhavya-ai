@@ -1,0 +1,301 @@
+import readline from "node:readline";
+import type { CliModelEntry } from "./config.js";
+
+const c = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  cyan: "\x1b[36m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
+  gray: "\x1b[90m",
+};
+
+interface ProviderGroup {
+  provider: string;
+  header: string;
+  items: CliModelEntry[];
+}
+
+export interface SlashCommandEntry {
+  command: string;
+  label: string;
+  description: string;
+  icon: string;
+}
+
+export const SLASH_COMMANDS: SlashCommandEntry[] = [
+  {
+    command: "/model",
+    label: "Switch AI Model",
+    description: "Interactive model picker (Gemini, Groq, NVIDIA, DeepSeek, Ollama)",
+    icon: "🤖",
+  },
+  {
+    command: "/summary",
+    label: "Project Architecture Summary",
+    description: "Scan framework, dependencies, scripts, and git status",
+    icon: "📊",
+  },
+  {
+    command: "/status",
+    label: "Check Session Status",
+    description: "View active model, provider, account, and workspace",
+    icon: "ℹ️ ",
+  },
+  {
+    command: "/login",
+    label: "Sign in with Bhavya AI",
+    description: "Sync all cloud API keys from your web account",
+    icon: "🔑",
+  },
+  {
+    command: "/whoami",
+    label: "Check Current User",
+    description: "Show currently signed-in Bhavya AI email",
+    icon: "👤",
+  },
+  {
+    command: "/key",
+    label: "Update API Key",
+    description: "Manually add or update provider API keys",
+    icon: "⚙️ ",
+  },
+  {
+    command: "/clear",
+    label: "Clear History",
+    description: "Reset conversation context to zero tokens",
+    icon: "🧹",
+  },
+  {
+    command: "/help",
+    label: "Help & Commands",
+    description: "Display usage instructions and command list",
+    icon: "❓",
+  },
+  {
+    command: "/logout",
+    label: "Sign Out",
+    description: "Log out of your Bhavya AI account",
+    icon: "🚪",
+  },
+  {
+    command: "/exit",
+    label: "Exit Bhavya Code",
+    description: "Close session and return to terminal",
+    icon: "👋",
+  },
+];
+
+export async function promptInteractiveModelSelect(
+  models: CliModelEntry[],
+  currentProvider: string,
+  currentModel: string,
+): Promise<CliModelEntry | null> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return null;
+  }
+
+  let selectedIndex = models.findIndex(
+    (m) => m.provider === currentProvider && m.id === currentModel,
+  );
+  if (selectedIndex === -1) selectedIndex = 0;
+
+  const groups: ProviderGroup[] = [
+    { provider: "groq", header: "⚡ GROQ (Ultra-fast LPU)", items: [] },
+    { provider: "gemini", header: "✨ GOOGLE GEMINI", items: [] },
+    { provider: "nvidia", header: "🟢 NVIDIA NIM", items: [] },
+    { provider: "openrouter", header: "🌐 OPENROUTER", items: [] },
+    { provider: "ollama", header: "💻 OLLAMA (Local & Cloud)", items: [] },
+  ];
+
+  for (const m of models) {
+    const g = groups.find((grp) => grp.provider === m.provider);
+    if (g) g.items.push(m);
+    else groups[groups.length - 1].items.push(m);
+  }
+
+  function buildRenderLines(): string[] {
+    const lines: string[] = [];
+    lines.push(
+      `${c.cyan}${c.bold}Select Model${c.reset} ${c.dim}(Use ↑/↓ arrows to navigate, Enter to select, Esc to cancel):${c.reset}`,
+    );
+
+    let flatIndex = 0;
+    for (const g of groups) {
+      if (g.items.length === 0) continue;
+      lines.push(`${c.bold}${c.yellow}${g.header}${c.reset}`);
+      for (const item of g.items) {
+        const isFocused = flatIndex === selectedIndex;
+        const isActive = item.provider === currentProvider && item.id === currentModel;
+        const pointer = isFocused ? `${c.cyan}${c.bold}❯${c.reset}` : " ";
+        const radio = isActive
+          ? `${c.green}●${c.reset}`
+          : isFocused
+            ? `${c.cyan}○${c.reset}`
+            : `${c.dim}○${c.reset}`;
+        const name = isFocused
+          ? `${c.cyan}${c.bold}${item.label}${c.reset} ${c.dim}(${item.id})${c.reset}`
+          : `${item.label} ${c.dim}(${item.id})${c.reset}`;
+        const activeBadge = isActive ? ` ${c.green}${c.dim}[active]${c.reset}` : "";
+
+        lines.push(` ${pointer} ${radio} ${name}${activeBadge}`);
+        flatIndex++;
+      }
+    }
+
+    return lines;
+  }
+
+  return new Promise<CliModelEntry | null>((resolve) => {
+    readline.emitKeypressEvents(process.stdin);
+    const wasRaw = process.stdin.isRaw;
+    process.stdin.setRawMode(true);
+
+    process.stdout.write("\x1b[?25l");
+
+    let lastLineCount = 0;
+
+    function render() {
+      const lines = buildRenderLines();
+      if (lastLineCount > 0) {
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+      }
+      for (const line of lines) {
+        process.stdout.write(`\x1b[2K${line}\n`);
+      }
+      lastLineCount = lines.length;
+    }
+
+    render();
+
+    function cleanup(clearMenu = true) {
+      process.stdin.removeListener("keypress", onKeypress);
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(wasRaw ?? false);
+      }
+      process.stdout.write("\x1b[?25h");
+
+      if (clearMenu && lastLineCount > 0) {
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+        for (let i = 0; i < lastLineCount; i++) {
+          process.stdout.write("\x1b[2K\n");
+        }
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+      }
+    }
+
+    function onKeypress(_str: string, key: readline.Key) {
+      if (!key) return;
+
+      if (key.name === "up") {
+        selectedIndex = (selectedIndex - 1 + models.length) % models.length;
+        render();
+      } else if (key.name === "down") {
+        selectedIndex = (selectedIndex + 1) % models.length;
+        render();
+      } else if (key.name === "return") {
+        const picked = models[selectedIndex];
+        cleanup(true);
+        resolve(picked);
+      } else if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+        cleanup(true);
+        resolve(null);
+      }
+    }
+
+    process.stdin.on("keypress", onKeypress);
+  });
+}
+
+export async function promptInteractiveCommandSelect(): Promise<SlashCommandEntry | null> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return null;
+  }
+
+  let selectedIndex = 0;
+  const commands = SLASH_COMMANDS;
+
+  function buildRenderLines(): string[] {
+    const lines: string[] = [];
+    lines.push(
+      `${c.cyan}${c.bold}Command Palette${c.reset} ${c.dim}(Use ↑/↓ arrows, Enter to select, Esc to cancel):${c.reset}`,
+    );
+
+    commands.forEach((cmd, idx) => {
+      const isFocused = idx === selectedIndex;
+      const pointer = isFocused ? `${c.cyan}${c.bold}❯${c.reset}` : " ";
+      const cmdText = isFocused
+        ? `${c.cyan}${c.bold}${cmd.command.padEnd(10, " ")}${c.reset}`
+        : `${cmd.command.padEnd(10, " ")}`;
+      const labelText = isFocused
+        ? `${c.bold}${cmd.label}${c.reset}`
+        : `${c.dim}${cmd.label}${c.reset}`;
+      const descText = `${c.dim}— ${cmd.description}${c.reset}`;
+
+      lines.push(` ${pointer} ${cmd.icon} ${cmdText} ${labelText} ${descText}`);
+    });
+
+    return lines;
+  }
+
+  return new Promise<SlashCommandEntry | null>((resolve) => {
+    readline.emitKeypressEvents(process.stdin);
+    const wasRaw = process.stdin.isRaw;
+    process.stdin.setRawMode(true);
+
+    process.stdout.write("\x1b[?25l");
+
+    let lastLineCount = 0;
+
+    function render() {
+      const lines = buildRenderLines();
+      if (lastLineCount > 0) {
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+      }
+      for (const line of lines) {
+        process.stdout.write(`\x1b[2K${line}\n`);
+      }
+      lastLineCount = lines.length;
+    }
+
+    render();
+
+    function cleanup(clearMenu = true) {
+      process.stdin.removeListener("keypress", onKeypress);
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(wasRaw ?? false);
+      }
+      process.stdout.write("\x1b[?25h");
+
+      if (clearMenu && lastLineCount > 0) {
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+        for (let i = 0; i < lastLineCount; i++) {
+          process.stdout.write("\x1b[2K\n");
+        }
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+      }
+    }
+
+    function onKeypress(_str: string, key: readline.Key) {
+      if (!key) return;
+
+      if (key.name === "up") {
+        selectedIndex = (selectedIndex - 1 + commands.length) % commands.length;
+        render();
+      } else if (key.name === "down") {
+        selectedIndex = (selectedIndex + 1) % commands.length;
+        render();
+      } else if (key.name === "return") {
+        const picked = commands[selectedIndex];
+        cleanup(true);
+        resolve(picked);
+      } else if (key.name === "escape" || (key.ctrl && key.name === "c")) {
+        cleanup(true);
+        resolve(null);
+      }
+    }
+
+    process.stdin.on("keypress", onKeypress);
+  });
+}

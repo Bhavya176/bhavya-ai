@@ -1,0 +1,179 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
+import { createClient } from "@supabase/supabase-js";
+import { saveGlobalKey } from "./config.js";
+
+const AUTH_FILE = path.join(os.homedir(), ".bhavya-code.auth.json");
+
+function parseEnvFile(filePath: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!fs.existsSync(filePath)) return result;
+  try {
+    const content = fs.readFileSync(filePath, "utf8");
+    for (const line of content.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx !== -1) {
+        const key = trimmed.slice(0, eqIdx).trim();
+        let val = trimmed.slice(eqIdx + 1).trim();
+        if (
+          (val.startsWith('"') && val.endsWith('"')) ||
+          (val.startsWith("'") && val.endsWith("'"))
+        ) {
+          val = val.slice(1, -1);
+        }
+        result[key] = val;
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return result;
+}
+
+export function getSupabaseCredentials(targetDir = process.cwd()): { url: string; key: string } {
+  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const packageEnv = parseEnvFile(path.join(packageDir, ".env"));
+  const cwdEnv = parseEnvFile(path.join(targetDir, ".env"));
+
+  const url =
+    process.env.SUPABASE_URL ||
+    cwdEnv.SUPABASE_URL ||
+    packageEnv.SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    cwdEnv.VITE_SUPABASE_URL ||
+    packageEnv.VITE_SUPABASE_URL ||
+    "https://jcktxyoqnnvghcplbxsl.supabase.co";
+
+  const key =
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    cwdEnv.SUPABASE_PUBLISHABLE_KEY ||
+    packageEnv.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    cwdEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    packageEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    "";
+
+  return { url, key };
+}
+
+export async function loginWithSupabase(
+  email: string,
+  password: string,
+  targetDir = process.cwd(),
+): Promise<{ success: boolean; message: string; userEmail?: string; syncedCount?: number }> {
+  const { url, key } = getSupabaseCredentials(targetDir);
+
+  if (!url || !key) {
+    return {
+      success: false,
+      message: "Supabase URL or Publishable Key not configured in project .env.",
+    };
+  }
+
+  const supabase = createClient(url, key, {
+    auth: { persistSession: false },
+  });
+
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: email.trim(),
+    password,
+  });
+
+  if (error || !data.user || !data.session) {
+    return {
+      success: false,
+      message: error?.message || "Invalid email or password.",
+    };
+  }
+
+  const userId = data.user.id;
+  const userEmail = data.user.email || email;
+
+  // Save auth token to ~/.bhavya-code.auth.json
+  const authPayload = {
+    userId,
+    email: userEmail,
+    accessToken: data.session.access_token,
+    refreshToken: data.session.refresh_token,
+    expiresAt: data.session.expires_at,
+    loggedInAt: new Date().toISOString(),
+  };
+
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(authPayload, null, 2), "utf8");
+
+  // Query synced API keys from user_api_keys table
+  let syncedCount = 0;
+  const syncedProviders: string[] = [];
+
+  try {
+    const { data: userKeys, error: keysError } = await supabase
+      .from("user_api_keys")
+      .select("provider, api_key")
+      .eq("user_id", userId);
+
+    if (!keysError && Array.isArray(userKeys)) {
+      for (const item of userKeys) {
+        if (!item.api_key) continue;
+        const provider = String(item.provider).toLowerCase();
+        let envVar = "";
+        if (provider === "groq") envVar = "GROQ_API_KEY";
+        else if (provider === "gemini") envVar = "GEMINI_API_KEY";
+        else if (provider === "nvidia") envVar = "NVIDIA_API_KEY";
+        else if (provider === "openrouter") envVar = "OPENROUTER_API_KEY";
+        else if (provider === "ollama") envVar = "OLLAMA_API_KEY";
+
+        if (envVar) {
+          saveGlobalKey(envVar, item.api_key);
+          syncedCount++;
+          syncedProviders.push(provider);
+        }
+      }
+    }
+  } catch {
+    /* ignore cloud sync error */
+  }
+
+  return {
+    success: true,
+    userEmail,
+    syncedCount,
+    message:
+      syncedCount > 0
+        ? `Logged in as ${userEmail} and synced ${syncedCount} API key(s) (${syncedProviders.join(", ")})!`
+        : `Logged in as ${userEmail}. No cloud API keys found in account; you can add one with /key.`,
+  };
+}
+
+export function getLoggedInUser(): { email: string; userId: string; loggedInAt: string } | null {
+  if (!fs.existsSync(AUTH_FILE)) return null;
+  try {
+    const raw = fs.readFileSync(AUTH_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed.email && parsed.userId) {
+      return {
+        email: parsed.email,
+        userId: parsed.userId,
+        loggedInAt: parsed.loggedInAt,
+      };
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function logoutUser(): boolean {
+  if (fs.existsSync(AUTH_FILE)) {
+    try {
+      fs.unlinkSync(AUTH_FILE);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}

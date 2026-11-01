@@ -1,0 +1,529 @@
+import readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
+import path from "node:path";
+import {
+  loadConfig,
+  saveGlobalKey,
+  detectProviderFromKey,
+  POPULAR_CLI_MODELS,
+  type CliModelEntry,
+} from "./config.js";
+import { AgentSession } from "./agent.js";
+import { buildProjectSummary } from "./tools.js";
+import { loginWithSupabase, getLoggedInUser, logoutUser } from "./auth.js";
+import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./selector.js";
+
+// ANSI escape codes for styling
+const c = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  italic: "\x1b[3m",
+  cyan: "\x1b[36m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
+  blue: "\x1b[34m",
+  magenta: "\x1b[35m",
+  red: "\x1b[31m",
+  gray: "\x1b[90m",
+};
+
+function printBanner() {
+  console.log(`
+${c.cyan}${c.bold}╔════════════════════════════════════════════════════════╗
+║                   BHAVYA CODE CLI                      ║
+║     Agentic Coding Assistant (like Claude Code)        ║
+╚════════════════════════════════════════════════════════╝${c.reset}
+`);
+}
+
+function getModelDisplayLabel(config: { model: string; provider: string }): string {
+  const modelEntry =
+    POPULAR_CLI_MODELS.find((m) => m.id === config.model && m.provider === config.provider) ||
+    POPULAR_CLI_MODELS.find((m) => m.id === config.model);
+  return modelEntry ? `${modelEntry.label} (${config.model})` : config.model;
+}
+
+function getPromptString(config: { model: string; provider: string }): string {
+  const modelEntry =
+    POPULAR_CLI_MODELS.find((m) => m.id === config.model && m.provider === config.provider) ||
+    POPULAR_CLI_MODELS.find((m) => m.id === config.model);
+  const shortLabel = modelEntry ? modelEntry.label : config.model;
+  return `${c.cyan}${c.bold}bhavya-code${c.reset} ${c.dim}[${shortLabel}]${c.reset}${c.cyan}>${c.reset} `;
+}
+
+function printModelCatalog(currentProvider: string, currentModel: string) {
+  console.log(`
+${c.cyan}${c.bold}╔════════════════════════════════════════════════════════╗
+║                 BHAVYA CODE MODELS                     ║
+╚════════════════════════════════════════════════════════╝${c.reset}
+`);
+
+  const providers = [
+    { key: "groq", header: "⚡ GROQ (Ultra-fast LPU)" },
+    { key: "gemini", header: "✨ GOOGLE GEMINI" },
+    { key: "nvidia", header: "🟢 NVIDIA NIM" },
+    { key: "openrouter", header: "🌐 OPENROUTER" },
+    { key: "ollama", header: "💻 OLLAMA (Local & Cloud)" },
+  ];
+
+  providers.forEach((p) => {
+    console.log(`${c.bold}${c.yellow}${p.header}${c.reset}`);
+    POPULAR_CLI_MODELS.forEach((m, idx) => {
+      if (m.provider !== p.key) return;
+      const isCurrent = m.provider === currentProvider && m.id === currentModel;
+      const badge = isCurrent ? ` ${c.green}${c.bold}● active${c.reset}` : "";
+      const num = `${c.cyan}${String(idx + 1).padStart(2, " ")}.${c.reset}`;
+      console.log(`  ${num} ${c.bold}${m.label}${c.reset} ${c.dim}(${m.id})${c.reset}${badge}`);
+      console.log(`      ${c.dim}${m.description}${c.reset}`);
+    });
+    console.log("");
+  });
+
+  console.log(`${c.bold}To switch models:${c.reset}`);
+  console.log(
+    `  Type ${c.cyan}/model <number>${c.reset} (e.g. ${c.cyan}/model 6${c.reset} for Gemini 3.8 Flash, ${c.cyan}/model 1${c.reset} for Groq GPT OSS 120B)`,
+  );
+  console.log(
+    `  Or ${c.cyan}/model <name>${c.reset}   (e.g. ${c.cyan}/model 3.8 flash${c.reset} or ${c.cyan}/model deepseek${c.reset})\n`,
+  );
+}
+
+async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Promise<boolean> {
+  console.log(`\n${c.cyan}${c.bold}Sign in with your Bhavya AI web credentials:${c.reset}`);
+  let email = "";
+  let password = "";
+  try {
+    email = await rl.question(`${c.cyan}Email:${c.reset} `);
+    if (!email.trim()) {
+      console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
+      return false;
+    }
+    password = await rl.question(`${c.cyan}Password:${c.reset} `);
+    if (!password) {
+      console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
+  console.log(`${c.dim}Authenticating with Bhavya AI and pulling cloud API keys...${c.reset}`);
+  const result = await loginWithSupabase(email, password, cwd);
+
+  if (!result.success) {
+    console.log(`\n${c.red}✗ Login failed: ${result.message}${c.reset}\n`);
+    return false;
+  }
+
+  console.log(`\n${c.green}✓ ${result.message}${c.reset}\n`);
+  return true;
+}
+
+export async function main() {
+  const cwd = process.cwd();
+  let config = loadConfig(cwd);
+
+  const args = process.argv.slice(2);
+  const oneShotPrompt = args.join(" ").trim();
+
+  let session = new AgentSession(config);
+
+  const onStatus = (status: string) => {
+    if (status.startsWith("⚡")) {
+      console.log(`  ${c.yellow}${status}${c.reset}`);
+    } else {
+      console.log(`  ${c.dim}${status}${c.reset}`);
+    }
+  };
+
+  if (oneShotPrompt === "/help" || oneShotPrompt === "--help" || oneShotPrompt === "-h") {
+    printBanner();
+    console.log(`
+${c.bold}Usage:${c.reset}
+  bhavya-code                       Interactive agentic chat (like Claude Code)
+  bhavya-code "your instructions"   One-shot autonomous execution mode
+
+${c.bold}Commands:${c.reset}
+  /help       Show help
+  /model      View all available AI models & switch by number
+  /login      Sign in with your Bhavya AI account (syncs keys from web)
+  /whoami     Check currently logged-in account
+  /logout     Sign out of your Bhavya AI account
+  /key        Save or update your API key
+  /status     Show active provider, model, and workspace
+  /summary    Instant architectural survey of current workspace
+  /clear      Clear conversation history
+  /exit       Exit CLI
+`);
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/model" || oneShotPrompt === "/models" || oneShotPrompt === "models") {
+    if (process.stdin.isTTY && process.stdout.isTTY) {
+      const picked = await promptInteractiveModelSelect(
+        POPULAR_CLI_MODELS,
+        config.provider,
+        config.model,
+      );
+      if (picked) {
+        saveGlobalKey("BHAVYA_PROVIDER", picked.provider);
+        saveGlobalKey("BHAVYA_MODEL", picked.id);
+        console.log(
+          `\n${c.green}✓ Default model set to ${c.bold}${picked.label}${c.reset} ${c.dim}(${picked.id})${c.reset} ${c.green}via ${picked.provider}!${c.reset}\n`,
+        );
+      }
+    } else {
+      printModelCatalog(config.provider, config.model);
+    }
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/whoami" || oneShotPrompt === "whoami") {
+    const user = getLoggedInUser();
+    if (user) {
+      console.log(`\n${c.green}Logged in as:${c.reset} ${c.bold}${user.email}${c.reset}`);
+      console.log(`${c.dim}User ID: ${user.userId}${c.reset}\n`);
+    } else {
+      console.log(
+        `\n${c.yellow}Not logged in.${c.reset} Run ${c.cyan}bhavya-code /login${c.reset} to sign in.\n`,
+      );
+    }
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/logout" || oneShotPrompt === "logout") {
+    logoutUser();
+    console.log(`\n${c.green}Logged out successfully from Bhavya AI.${c.reset}\n`);
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/login" || oneShotPrompt === "login") {
+    printBanner();
+    const rl = readline.createInterface({ input, output });
+    await handleInteractiveLogin(rl, cwd);
+    rl.close();
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/whoami" || oneShotPrompt === "whoami") {
+    const user = getLoggedInUser();
+    if (user) {
+      console.log(`\n${c.green}Logged in as:${c.reset} ${c.bold}${user.email}${c.reset}`);
+      console.log(`${c.dim}User ID: ${user.userId}${c.reset}\n`);
+    } else {
+      console.log(
+        `\n${c.yellow}Not logged in.${c.reset} Run ${c.cyan}bhavya-code /login${c.reset} to sign in.\n`,
+      );
+    }
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/status" || oneShotPrompt === "--status") {
+    const user = getLoggedInUser();
+    console.log(`
+${c.bold}Workspace:${c.reset} ${cwd}
+${c.bold}Account:${c.reset}   ${user ? user.email : "(Not logged in)"}
+${c.bold}Provider:${c.reset}  ${config.provider}
+${c.bold}Model:${c.reset}     ${getModelDisplayLabel(config)}
+${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
+`);
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "/summary" || oneShotPrompt === "--summary") {
+    const summary = await buildProjectSummary(cwd);
+    console.log(`\n${c.cyan}${c.bold}Project Architecture Summary:${c.reset}\n${summary}\n`);
+    process.exit(0);
+  }
+
+  if (oneShotPrompt) {
+    if (!config.apiKey && config.provider !== "ollama") {
+      console.error(
+        `${c.red}Error: No API key configured for ${config.provider}.${c.reset}\n` +
+          `Sign in with ${c.cyan}bhavya-code /login${c.reset} or set ${config.provider.toUpperCase()}_API_KEY.`,
+      );
+      process.exit(1);
+    }
+    console.log(`${c.dim}Workspace: ${cwd}${c.reset}`);
+    console.log(`${c.dim}Provider:  ${config.provider} (${config.model})${c.reset}\n`);
+    const start = Date.now();
+    try {
+      const response = await session.runTurn(oneShotPrompt, onStatus);
+      const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+      console.log(`\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${response}\n`);
+      process.exit(0);
+    } catch (err: unknown) {
+      console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
+      process.exit(1);
+    }
+  }
+
+  // Interactive REPL Mode
+  printBanner();
+  console.log(`${c.dim}Workspace:${c.reset} ${c.bold}${cwd}${c.reset}`);
+  const loggedInUser = getLoggedInUser();
+  if (loggedInUser) {
+    console.log(`${c.dim}Account:${c.reset}   ${c.green}${loggedInUser.email}${c.reset}`);
+  }
+  console.log(
+    `${c.dim}Model:${c.reset}     ${c.cyan}${getModelDisplayLabel(config)}${c.reset} ${c.dim}(via ${config.provider})${c.reset}`,
+  );
+
+  const rl = readline.createInterface({ input, output });
+
+  if (!config.apiKey && config.provider !== "ollama") {
+    console.log(`\n${c.yellow}⚠️ No API key detected.${c.reset}`);
+    console.log(
+      `${c.dim}Tip: Type ${c.cyan}/login${c.dim} to sign in with your Bhavya AI account and sync your keys, or type ${c.cyan}/key${c.dim} to paste one.${c.reset}`,
+    );
+  }
+
+  console.log(
+    `\n${c.dim}Type ${c.cyan}/${c.dim} for command menu, ${c.cyan}/model${c.dim} to switch models, or type your instructions to begin.${c.reset}\n`,
+  );
+
+  while (true) {
+    let line: string;
+    try {
+      line = await rl.question(getPromptString(config));
+    } catch {
+      // Handle Ctrl+C / EOF
+      break;
+    }
+
+    const inputTrim = line.trim();
+    if (!inputTrim) continue;
+
+    let activeInput = inputTrim;
+
+    // Interactive Command Palette on '/'
+    if (activeInput === "/" || activeInput === "/menu" || activeInput === "/commands") {
+      if (process.stdin.isTTY && process.stdout.isTTY) {
+        const pickedCmd = await promptInteractiveCommandSelect();
+        if (pickedCmd) {
+          activeInput = pickedCmd.command;
+        } else {
+          continue;
+        }
+      } else {
+        activeInput = "/help";
+      }
+    }
+
+    if (activeInput === "/exit" || activeInput === "/quit") {
+      console.log(`${c.dim}Goodbye!${c.reset}`);
+      break;
+    }
+
+    if (activeInput === "/login" || activeInput === "login") {
+      const ok = await handleInteractiveLogin(rl, cwd);
+      if (ok) {
+        config = loadConfig(cwd);
+        session = new AgentSession(config);
+        console.log(`${c.dim}Using provider: ${config.provider} (${config.model})${c.reset}\n`);
+      }
+      continue;
+    }
+
+    if (activeInput === "/whoami" || activeInput === "whoami") {
+      const user = getLoggedInUser();
+      if (user) {
+        console.log(
+          `\n${c.green}Logged in as:${c.reset} ${c.bold}${user.email}${c.reset} (${user.userId})\n`,
+        );
+      } else {
+        console.log(
+          `\n${c.yellow}Not logged in.${c.reset} Type ${c.cyan}/login${c.reset} to sign in.\n`,
+        );
+      }
+      continue;
+    }
+
+    if (activeInput === "/logout" || activeInput === "logout") {
+      logoutUser();
+      console.log(`\n${c.green}Logged out successfully.${c.reset}\n`);
+      continue;
+    }
+
+    if (activeInput === "/provider" || activeInput.startsWith("/provider ")) {
+      const chosen = activeInput.slice(9).trim().toLowerCase();
+      if (!chosen) {
+        console.log(`
+${c.bold}Available Providers:${c.reset}
+  - ${c.cyan}groq${c.reset}        (Llama 3.3 70B - Recommended, Ultra-fast)
+  - ${c.cyan}gemini${c.reset}      (Gemini 2.5 Flash)
+  - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
+  - ${c.cyan}nvidia${c.reset}      (Nemotron 70B)
+  - ${c.cyan}ollama${c.reset}      (Local or Cloud)
+
+Usage: ${c.cyan}/provider groq${c.reset}
+`);
+        continue;
+      }
+      if (["groq", "gemini", "nvidia", "openrouter", "ollama"].includes(chosen)) {
+        saveGlobalKey("BHAVYA_PROVIDER", chosen);
+        config = loadConfig(cwd);
+        session = new AgentSession(config);
+        console.log(`\n${c.green}✓ Switched provider to ${chosen} (${config.model})!${c.reset}\n`);
+      } else {
+        console.log(
+          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, or ollama.${c.reset}\n`,
+        );
+      }
+      continue;
+    }
+
+    if (
+      activeInput === "/model" ||
+      activeInput === "/models" ||
+      activeInput.startsWith("/model ") ||
+      activeInput.startsWith("/models ")
+    ) {
+      const arg = activeInput.replace(/^\/(model|models)\s*/, "").trim();
+
+      let targetModel: CliModelEntry | undefined;
+
+      if (!arg) {
+        if (process.stdin.isTTY && process.stdout.isTTY) {
+          const picked = await promptInteractiveModelSelect(
+            POPULAR_CLI_MODELS,
+            config.provider,
+            config.model,
+          );
+          if (picked) {
+            targetModel = picked;
+          } else {
+            console.log(`${c.dim}Model selection cancelled.${c.reset}\n`);
+            continue;
+          }
+        } else {
+          printModelCatalog(config.provider, config.model);
+          continue;
+        }
+      } else {
+        // Check if user passed a list number (e.g. /model 4)
+        const num = parseInt(arg, 10);
+        if (!isNaN(num) && num >= 1 && num <= POPULAR_CLI_MODELS.length) {
+          targetModel = POPULAR_CLI_MODELS[num - 1];
+        } else {
+          const query = arg.toLowerCase();
+          targetModel = POPULAR_CLI_MODELS.find(
+            (m) =>
+              m.id.toLowerCase() === query ||
+              m.label.toLowerCase() === query ||
+              m.id.toLowerCase().includes(query) ||
+              m.label.toLowerCase().includes(query),
+          );
+        }
+      }
+
+      if (targetModel) {
+        saveGlobalKey("BHAVYA_PROVIDER", targetModel.provider);
+        saveGlobalKey("BHAVYA_MODEL", targetModel.id);
+        config = loadConfig(cwd);
+        session = new AgentSession(config);
+        console.log(
+          `\n${c.green}✓ Switched to ${c.bold}${targetModel.label}${c.reset} ${c.dim}(${targetModel.id})${c.reset} ${c.green}via ${targetModel.provider}!${c.reset}\n`,
+        );
+      } else {
+        console.log(
+          `\n${c.red}Model not found matching '${arg}'. Type /model to view the catalog.${c.reset}\n`,
+        );
+      }
+      continue;
+    }
+
+    if (activeInput === "/clear") {
+      session.clearHistory();
+      console.clear();
+      printBanner();
+      console.log(`${c.green}Conversation history cleared.${c.reset}\n`);
+      continue;
+    }
+
+    if (activeInput === "/key" || activeInput.startsWith("/key ")) {
+      const keyArg = activeInput.slice(4).trim();
+      let keyToSave = keyArg;
+      if (!keyToSave) {
+        try {
+          keyToSave = await rl.question(`${c.cyan}Paste your API key:${c.reset} `);
+        } catch {
+          continue;
+        }
+      }
+      if (keyToSave.trim()) {
+        const detected = detectProviderFromKey(keyToSave.trim());
+        saveGlobalKey(detected.envVar, keyToSave.trim());
+        config = loadConfig(cwd);
+        session = new AgentSession(config);
+        console.log(`\n${c.green}✓ Saved ${detected.envVar} to ~/.bhavya-code.env!${c.reset}`);
+        console.log(`${c.dim}Provider: ${config.provider} (${config.model})${c.reset}\n`);
+      } else {
+        console.log(`${c.yellow}No key provided.${c.reset}\n`);
+      }
+      continue;
+    }
+
+    if (activeInput === "/help") {
+      console.log(`
+${c.bold}Available Commands:${c.reset}
+  ${c.cyan}/${c.reset}         - Open interactive command palette (dropdown)
+  ${c.cyan}/model${c.reset}    - View all available AI models & switch by number
+  ${c.cyan}/login${c.reset}    - Sign in with Bhavya AI account (syncs keys from web)
+  ${c.cyan}/status${c.reset}   - Display current workspace, provider, and model
+  ${c.cyan}/summary${c.reset}  - Quick project architecture & git status summary
+  ${c.cyan}/whoami${c.reset}   - Check currently signed-in account
+  ${c.cyan}/logout${c.reset}   - Sign out
+  ${c.cyan}/key${c.reset}      - Save or update API key manually
+  ${c.cyan}/clear${c.reset}    - Clear conversation history
+  ${c.cyan}/exit${c.reset}     - Exit Bhavya Code
+
+${c.bold}Example Tasks:${c.reset}
+  - "Inspect our project and analyze potential performance bottlenecks"
+  - "Write unit tests for serverRateLimit.ts with both positive and negative cases"
+  - "Check for any security vulnerabilities or unhandled promise rejections"
+  - "Run lint and build, then fix any errors you discover"
+`);
+      continue;
+    }
+
+    if (activeInput === "/status") {
+      const user = getLoggedInUser();
+      console.log(`
+${c.bold}Status:${c.reset}
+  Workspace: ${cwd}
+  Account:   ${user ? user.email : "(Not logged in)"}
+  Provider:  ${config.provider}
+  Model:     ${getModelDisplayLabel(config)}
+  API Key:   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
+`);
+      continue;
+    }
+
+    if (activeInput === "/summary") {
+      const summary = await buildProjectSummary(cwd);
+      console.log(`\n${c.cyan}${c.bold}Project Architecture Summary:${c.reset}\n${summary}\n`);
+      continue;
+    }
+
+    try {
+      console.log("");
+      const start = Date.now();
+      const response = await session.runTurn(activeInput, onStatus);
+      const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+      console.log(`\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${response}\n`);
+    } catch (err: unknown) {
+      console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
+    }
+  }
+
+  rl.close();
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]).includes("cli/index")) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

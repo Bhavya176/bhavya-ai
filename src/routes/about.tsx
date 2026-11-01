@@ -26,13 +26,14 @@ import {
   FolderTree,
   Activity,
   ArrowRight,
+  Code2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const URL = "https://bhavya-ai.lovable.app/about";
 const TITLE = "About Bhavya AI — One Interface, Every Frontier AI";
 const DESC =
-  "Discover all features of Bhavya AI: multi-model chat, live web search, smart tools, model battle arena, and privacy-first local storage.";
+  "Discover all features of Bhavya AI: multi-model chat, live web search, smart tools, model battle arena, privacy-first local storage, and the bhavya-code agentic CLI.";
 
 export const Route = createFileRoute("/about")({
   head: () => ({
@@ -252,6 +253,44 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
       },
     ],
   },
+  {
+    title: "6. Bhavya Code CLI — Terminal Coding Agent",
+    badge: "Terminal Agent",
+    color:
+      "from-violet-500/15 to-purple-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
+    description:
+      "Agentic terminal coding assistant inspired by Claude Code. Autonomous file editing, architecture scans, and cloud key sync.",
+    items: [
+      {
+        icon: Terminal,
+        name: "Interactive Command Palette (/)",
+        description:
+          "Type '/' in the terminal prompt to open an interactive dropdown menu with arrow key navigation and Enter selection.",
+        highlight: "Claude Code UX",
+      },
+      {
+        icon: Brain,
+        name: "Interactive Model Picker (/model)",
+        description:
+          "Categorized terminal dropdown across 23+ models: Gemini 3.8 Flash, Groq GPT OSS 120B, Qwen 27B, NVIDIA Nemotron, DeepSeek & Ollama.",
+        highlight: "23+ Models",
+      },
+      {
+        icon: Wrench,
+        name: "Autonomous Agent & /summary",
+        description:
+          "5-phase senior engineering protocol with paged file reading, surgical string edits, bash runner, and 1-second repo architecture scans.",
+        highlight: "Autonomous",
+      },
+      {
+        icon: KeyRound,
+        name: "Cloud Auth & Key Sync (/login)",
+        description:
+          "Sign in via browser to sync all provider keys saved in your Bhavya AI account directly to ~/.bhavya-code.env with zero manual copy-paste.",
+        highlight: "1-Click Sync",
+      },
+    ],
+  },
 ];
 
 type Cell = string | boolean;
@@ -263,6 +302,19 @@ const COMPARISON_ROWS: [string, Cell, Cell, Cell][] = [
     "50+ (Gemini, DeepSeek, Llama, Qwen, Ollama)",
   ],
   ["Price", "$20 / month", "$20 / month", "Free Tier + Bring Your Own Key (BYOK)"],
+  [
+    "Terminal Coding Agent (like Claude Code)",
+    false,
+    "$20 / month (Claude Code only)",
+    "bhavya-code CLI (50+ models & zero sub)",
+  ],
+  [
+    "Interactive Terminal '/' Command Palette",
+    false,
+    "Claude Code only",
+    "Full terminal interactive dropdown (↑/↓)",
+  ],
+  ["Cloud API Key Sync to Terminal", false, false, "1-Click browser login & instant key sync"],
   [
     "Live Web Search & Sources",
     "Bing Search",
@@ -412,6 +464,152 @@ function AboutPage() {
                 </div>
               </div>
             ))}
+          </div>
+        </section>
+
+        {/* Terminal Agent Spotlight Section */}
+        <section className="mt-16 rounded-3xl border border-violet-500/30 bg-gradient-to-br from-violet-950/20 via-card to-background p-6 sm:p-9 shadow-lg backdrop-blur-md">
+          <div className="flex flex-col lg:flex-row items-center gap-8">
+            <div className="flex-1 space-y-4">
+              <div className="inline-flex items-center gap-2 rounded-full border border-violet-500/30 bg-violet-500/10 px-3 py-1 text-xs font-semibold text-violet-600 dark:text-violet-400">
+                <Terminal className="h-3.5 w-3.5" />
+                Terminal Agentic Coding
+              </div>
+              <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl text-foreground">
+                Meet{" "}
+                <span className="bg-gradient-to-r from-violet-500 via-purple-500 to-fuchsia-500 bg-clip-text text-transparent">
+                  bhavya-code
+                </span>{" "}
+                CLI
+              </h2>
+              <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
+                Bring the full power of Bhavya AI directly into your command line. Just like Claude
+                Code, but open, subscription-free, and powered by 23+ frontier models with
+                instantaneous model switching and interactive command palettes.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-mono font-bold">
+                    /
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">
+                      Interactive Dropdown
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Type &apos;/&apos; for arrow-key command palette
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-mono font-bold">
+                    🤖
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Model Picker</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Switch models via interactive /model list
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-mono font-bold">
+                    📊
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Project Summary</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Instant architecture &amp; git scan with /summary
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-mono font-bold">
+                    🔑
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Cloud Key Sync</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      1-click web login via /login to sync keys
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center gap-2">
+                <code className="rounded-lg bg-muted/80 px-3 py-1.5 font-mono text-xs text-foreground border border-border/80">
+                  npm link
+                </code>
+                <span className="text-xs text-muted-foreground">then run</span>
+                <code className="rounded-lg bg-violet-500/10 px-3 py-1.5 font-mono text-xs font-semibold text-violet-600 dark:text-violet-400 border border-violet-500/30">
+                  bhavya-code
+                </code>
+              </div>
+            </div>
+
+            {/* Terminal Window Mockup */}
+            <div className="w-full lg:w-[470px] shrink-0 rounded-2xl border border-border/80 bg-[#0d1117] p-4 text-left font-mono text-xs shadow-2xl text-slate-200">
+              {/* Window Controls */}
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="h-3 w-3 rounded-full bg-red-500/80" />
+                  <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
+                  <div className="h-3 w-3 rounded-full bg-green-500/80" />
+                </div>
+                <div className="text-[11px] text-slate-400 font-sans font-medium">
+                  bhavya-code — Terminal
+                </div>
+                <div className="w-8" />
+              </div>
+
+              {/* Terminal Body */}
+              <div className="space-y-2 text-[11px] leading-relaxed">
+                <div className="text-slate-400">
+                  <span className="text-emerald-400">✓</span> Logged in as{" "}
+                  <span className="text-slate-200">bhavyasavaliya.bs@gmail.com</span> (5 keys
+                  synced)
+                </div>
+                <div className="text-slate-400">
+                  Workspace: <span className="text-slate-300">~/bhavya-ai</span>
+                </div>
+                <div className="pt-1">
+                  <span className="text-violet-400 font-semibold">
+                    bhavya-code [Qwen 3.8 27B]&gt;
+                  </span>{" "}
+                  <span className="text-white font-bold">/</span>
+                </div>
+
+                <div className="mt-2 rounded-lg bg-slate-900/90 border border-slate-800 p-2.5 space-y-1">
+                  <div className="text-cyan-400 font-semibold text-[10px]">
+                    Command Palette (Use ↑/↓ arrows, Enter to select):
+                  </div>
+                  <div className="text-cyan-300 bg-cyan-950/40 rounded px-1.5 py-0.5">
+                    ❯ 🤖 <span className="font-bold">/model</span> Switch AI Model{" "}
+                    <span className="text-slate-400">— 23+ models</span>
+                  </div>
+                  <div className="text-slate-400 px-1.5 py-0.5">
+                    &nbsp; 📊 <span className="text-slate-300 font-bold">/summary</span> Project
+                    Architecture Summary
+                  </div>
+                  <div className="text-slate-400 px-1.5 py-0.5">
+                    &nbsp; ℹ️ <span className="text-slate-300 font-bold">/status</span> Check
+                    Session Status
+                  </div>
+                  <div className="text-slate-400 px-1.5 py-0.5">
+                    &nbsp; 🔑 <span className="text-slate-300 font-bold">/login</span> Sync Cloud
+                    API Keys
+                  </div>
+                  <div className="text-slate-500 px-1.5 py-0.5">
+                    &nbsp; 🧹 <span className="text-slate-400">/clear</span> Reset Conversation
+                    Tokens
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
