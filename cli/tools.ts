@@ -316,6 +316,21 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
   return parts.join("\n");
 }
 
+function isSafeWorkspacePath(cwd: string, targetPath: string): boolean {
+  const resolvedTarget = path.resolve(cwd, targetPath);
+  const resolvedCwd = path.resolve(cwd);
+  return resolvedTarget === resolvedCwd || resolvedTarget.startsWith(resolvedCwd + path.sep);
+}
+
+const DANGEROUS_COMMAND_PATTERNS = [
+  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f*\s+(\/|~|\$HOME|\.\.)(\s|$|\/)/i,
+  /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r*\s+(\/|~|\$HOME|\.\.)(\s|$|\/)/i,
+  /\bmkfs\b/i,
+  /\bdd\s+if=/i,
+  /:()\s*{\s*:\s*\|\s*:\s*&\s*};\s*:/,
+  />\s*(\/dev\/sd|\/dev\/disk|\/dev\/nvme)/i,
+];
+
 export async function executeCliTool(
   name: string,
   args: Record<string, unknown>,
@@ -330,6 +345,12 @@ export async function executeCliTool(
 
       case "read_file": {
         const relPath = String(args.path || "").trim();
+        if (!isSafeWorkspacePath(cwd, relPath)) {
+          return {
+            success: false,
+            output: `Security Error: Access denied. '${relPath}' escapes the workspace directory.`,
+          };
+        }
         const fullPath = path.resolve(cwd, relPath);
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Error: File not found at '${relPath}'` };
@@ -370,6 +391,12 @@ export async function executeCliTool(
 
       case "write_file": {
         const relPath = String(args.path || "").trim();
+        if (!isSafeWorkspacePath(cwd, relPath)) {
+          return {
+            success: false,
+            output: `Security Error: Access denied. Cannot write '${relPath}' outside workspace.`,
+          };
+        }
         const fullPath = path.resolve(cwd, relPath);
         const content = String(args.content ?? "");
         fs.mkdirSync(path.dirname(fullPath), { recursive: true });
@@ -382,6 +409,12 @@ export async function executeCliTool(
 
       case "edit_file": {
         const relPath = String(args.path || "").trim();
+        if (!isSafeWorkspacePath(cwd, relPath)) {
+          return {
+            success: false,
+            output: `Security Error: Access denied. Cannot edit '${relPath}' outside workspace.`,
+          };
+        }
         const fullPath = path.resolve(cwd, relPath);
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Error: File not found at '${relPath}'` };
@@ -500,6 +533,16 @@ export async function executeCliTool(
         const cmd = String(args.command || "").trim();
         if (!cmd) return { success: false, output: "No command provided." };
 
+        // Check for dangerous system-wide destructive patterns
+        for (const pattern of DANGEROUS_COMMAND_PATTERNS) {
+          if (pattern.test(cmd)) {
+            return {
+              success: false,
+              output: `Security Block: Command '${cmd}' was blocked for safety. Destructive disk or system root operations are prohibited.`,
+            };
+          }
+        }
+
         const startTime = Date.now();
         return new Promise((resolve) => {
           exec(cmd, { cwd, timeout: 60000, maxBuffer: 5 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -524,6 +567,12 @@ export async function executeCliTool(
 
       case "list_dir": {
         const relPath = String(args.path || ".");
+        if (!isSafeWorkspacePath(cwd, relPath)) {
+          return {
+            success: false,
+            output: `Security Error: Access denied. Cannot list '${relPath}' outside workspace.`,
+          };
+        }
         const fullPath = path.resolve(cwd, relPath);
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Directory not found: '${relPath}'` };

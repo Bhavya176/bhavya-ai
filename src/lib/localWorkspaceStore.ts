@@ -70,6 +70,13 @@ async function resolveFileHandle(
   filePath: string,
   create = false,
 ): Promise<FileSystemFileHandle> {
+  // Prevent path traversal outside the connected root
+  if (filePath.split(/[/\\]/).includes("..")) {
+    throw new Error(
+      "Security Error: Access denied. Path cannot contain parent directory traversal ('..').",
+    );
+  }
+
   const parts = filePath.replace(/^[./\\]+/, "").split(/[/\\]/);
   const fileName = parts.pop();
   if (!fileName) {

@@ -21,6 +21,7 @@ const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
 );
 import { Markdown } from "./Markdown";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -357,88 +358,93 @@ export function ArtifactsCanvas() {
 
       {/* Main Canvas Body */}
       <div className="relative flex-1 min-h-0 overflow-hidden bg-background">
-        {tab === "preview" && isPreviewable ? (
-          <div className="flex h-full w-full items-center justify-center overflow-auto bg-muted/15 p-2 sm:p-4">
-            {isReact && (
-              <div
-                className={cn(
-                  "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
-                  deviceWidthClass,
-                )}
-              >
-                <iframe
-                  key={iframeKey}
-                  srcDoc={buildReactSandboxHtml(localCode)}
-                  title="React Sandbox Live Preview"
-                  sandbox="allow-scripts allow-forms allow-modals"
-                  className="h-full w-full border-0"
-                />
-              </div>
-            )}
+        <ErrorBoundary
+          fallbackTitle="Artifact Rendering Error"
+          onReset={() => setIframeKey((k) => k + 1)}
+        >
+          {tab === "preview" && isPreviewable ? (
+            <div className="flex h-full w-full items-center justify-center overflow-auto bg-muted/15 p-2 sm:p-4">
+              {isReact && (
+                <div
+                  className={cn(
+                    "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
+                    deviceWidthClass,
+                  )}
+                >
+                  <iframe
+                    key={iframeKey}
+                    srcDoc={buildReactSandboxHtml(localCode)}
+                    title="React Sandbox Live Preview"
+                    sandbox="allow-scripts allow-forms allow-modals"
+                    className="h-full w-full border-0"
+                  />
+                </div>
+              )}
 
-            {isHtml && (
-              <div
-                className={cn(
-                  "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
-                  deviceWidthClass,
-                )}
-              >
+              {isHtml && (
+                <div
+                  className={cn(
+                    "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
+                    deviceWidthClass,
+                  )}
+                >
+                  <iframe
+                    key={iframeKey}
+                    srcDoc={localCode}
+                    title="Canvas Live Preview"
+                    sandbox="allow-scripts allow-forms"
+                    className="h-full w-full border-0"
+                  />
+                </div>
+              )}
+
+              {isSvg && (
                 <iframe
                   key={iframeKey}
                   srcDoc={localCode}
-                  title="Canvas Live Preview"
-                  sandbox="allow-scripts allow-forms"
-                  className="h-full w-full border-0"
+                  title="Canvas SVG Preview"
+                  sandbox=""
+                  className="h-full w-full border-0 bg-white dark:bg-zinc-950"
                 />
-              </div>
-            )}
+              )}
 
-            {isSvg && (
-              <iframe
-                key={iframeKey}
-                srcDoc={localCode}
-                title="Canvas SVG Preview"
-                sandbox=""
-                className="h-full w-full border-0 bg-white dark:bg-zinc-950"
-              />
-            )}
+              {isMermaid && (
+                <div className="h-full w-full overflow-auto p-4 flex items-center justify-center">
+                  <Suspense
+                    fallback={
+                      <div className="text-xs text-muted-foreground animate-pulse font-mono">
+                        Loading diagram renderer...
+                      </div>
+                    }
+                  >
+                    <MermaidRenderer chart={localCode} />
+                  </Suspense>
+                </div>
+              )}
 
-            {isMermaid && (
-              <div className="h-full w-full overflow-auto p-4 flex items-center justify-center">
-                <Suspense
-                  fallback={
-                    <div className="text-xs text-muted-foreground animate-pulse font-mono">
-                      Loading diagram renderer...
-                    </div>
-                  }
-                >
-                  <MermaidRenderer chart={localCode} />
-                </Suspense>
-              </div>
-            )}
-
-            {isMarkdown && (
-              <div className="h-full w-full overflow-auto p-6">
-                <Markdown content={localCode} />
-              </div>
-            )}
-          </div>
-        ) : (
-          /* Code Editor Tab */
-          <div className="flex h-full flex-col">
-            <div className="flex items-center justify-between border-b border-border/50 bg-muted/20 px-3.5 py-1.5 text-[11px] text-muted-foreground font-mono">
-              <span>Editor ({localCode.split("\n").length} lines)</span>
-              <span>Live Synced</span>
+              {isMarkdown && (
+                <div className="h-full w-full overflow-auto p-6">
+                  <Markdown content={localCode} />
+                </div>
+              )}
             </div>
-            <Textarea
-              value={localCode}
-              onChange={handleCodeChange}
-              spellCheck={false}
-              className="flex-1 w-full resize-none rounded-none border-0 bg-background/95 p-4 font-mono text-[12.5px] leading-relaxed text-foreground shadow-none focus-visible:ring-0 focus-visible:outline-none"
-              placeholder="Enter or edit code here…"
-            />
-          </div>
-        )}
+          ) : (
+            /* Code Editor Tab */
+            <div className="flex h-full flex-col">
+              <div className="flex items-center justify-between border-b border-border/50 bg-muted/20 px-3.5 py-1.5 text-[11px] text-muted-foreground font-mono">
+                <span>Editor ({localCode.split("\n").length} lines)</span>
+                <span>Live Synced</span>
+              </div>
+              <Textarea
+                value={localCode}
+                onChange={handleCodeChange}
+                spellCheck={false}
+                className="flex-1 w-full resize-none rounded-none border-0 bg-background/95 p-4 font-mono text-[12.5px] leading-relaxed text-foreground shadow-none focus-visible:ring-0 focus-visible:outline-none"
+                placeholder="Enter or edit code here…"
+              />
+            </div>
+          )}
+        </ErrorBoundary>
       </div>
     </aside>
   );

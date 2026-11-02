@@ -289,7 +289,8 @@ export const useChatStore = create<ChatState>()(
                 let next = direction === "next" ? cur + 1 : cur - 1;
                 if (next < 0) next = variants.length - 1;
                 if (next >= variants.length) next = 0;
-                const v = variants[next];
+                const v = variants[next] ?? variants[0];
+                if (!v) return m;
                 return {
                   ...m,
                   content: v.content,
