@@ -27,13 +27,15 @@ import {
   Activity,
   ArrowRight,
   Code2,
+  Laptop,
+  FolderOpen,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 const URL = "https://bhavya-ai.lovable.app/about";
 const TITLE = "About Bhavya AI — One Interface, Every Frontier AI";
 const DESC =
-  "Discover all features of Bhavya AI: multi-model chat, live web search, smart tools, model battle arena, privacy-first local storage, and the bhavya-code agentic CLI.";
+  "Discover all features of Bhavya AI: multi-model chat with 50+ models, local project workspace (PWA/Web), live web search, smart tools, model battle arena, privacy-first local storage, and the bhavya-code agentic CLI.";
 
 export const Route = createFileRoute("/about")({
   head: () => ({
@@ -103,7 +105,44 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
     ],
   },
   {
-    title: "2. Live Web Search & Grounding",
+    title: "2. Local Project Workspace (Web & PWA)",
+    badge: "Cursor & Claude UX",
+    color: "from-cyan-500/15 to-blue-500/15 text-cyan-600 dark:text-cyan-400 border-cyan-500/30",
+    description:
+      "Bridge Bhavya AI directly to your laptop's filesystem. Inspect codebases, diagnose bugs, and let AI surgically apply changes on disk.",
+    items: [
+      {
+        icon: Laptop,
+        name: "Direct Local Folder Access",
+        description:
+          "Connect any folder on your laptop using native File System Access API. Browse files and diagnose bugs with zero cloud uploads.",
+        highlight: "100% Client-Side",
+      },
+      {
+        icon: Code2,
+        name: "Surgical Code Editing",
+        description:
+          "AI patches only the exact lines requested, preserving your imports, code formatting, and architecture intact.",
+        highlight: "Surgical Patches",
+      },
+      {
+        icon: ShieldCheck,
+        name: "Sandboxed Local File Security",
+        description:
+          "Strict traversal protection prevents unauthorized file access, while React error boundaries protect against rendering crashes.",
+        highlight: "Sandboxed & Safe",
+      },
+      {
+        icon: Zap,
+        name: "Instant Dev Server Hot-Reload",
+        description:
+          "Changes write directly to your hard drive, instantly triggering Vite, Next.js, or your test suite hot-reload.",
+        highlight: "Instant Live Sync",
+      },
+    ],
+  },
+  {
+    title: "3. Live Web Search & Grounding",
     badge: "Real-Time Data",
     color: "from-sky-500/15 to-cyan-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
     description:
@@ -140,7 +179,7 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
     ],
   },
   {
-    title: "3. Built-in Smart AI Tools",
+    title: "4. Built-in Smart AI Tools",
     badge: "Automation",
     color:
       "from-purple-500/15 to-pink-500/15 text-purple-600 dark:text-purple-400 border-purple-500/30",
@@ -178,7 +217,7 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
     ],
   },
   {
-    title: "4. Productivity & Developer Superpowers",
+    title: "5. Productivity & Developer Superpowers",
     badge: "Workflow",
     color:
       "from-amber-500/15 to-orange-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30",
@@ -216,7 +255,7 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
     ],
   },
   {
-    title: "5. Privacy, Folders & Chat Search",
+    title: "6. Privacy, Folders & Chat Search",
     badge: "Control & Security",
     color:
       "from-emerald-500/15 to-teal-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30",
@@ -254,7 +293,7 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
     ],
   },
   {
-    title: "6. Bhavya Code CLI — Terminal Coding Agent",
+    title: "7. Bhavya Code CLI — Terminal Coding Agent",
     badge: "Terminal Agent",
     color:
       "from-violet-500/15 to-purple-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30",
@@ -272,8 +311,8 @@ const FEATURE_CATEGORIES: FeatureCategory[] = [
         icon: Brain,
         name: "Interactive Model Picker (/model)",
         description:
-          "Categorized terminal dropdown across 23+ models: Gemini 3.8 Flash, Groq GPT OSS 120B, Qwen 27B, NVIDIA Nemotron, DeepSeek & Ollama.",
-        highlight: "23+ Models",
+          "Categorized terminal dropdown synced with 50+ models featuring smooth 12-item sliding window scrolling and live model mirroring.",
+        highlight: "50+ Models Synced",
       },
       {
         icon: Wrench,
@@ -302,6 +341,13 @@ const COMPARISON_ROWS: [string, Cell, Cell, Cell][] = [
     "50+ (Gemini, DeepSeek, Llama, Qwen, Ollama)",
   ],
   ["Price", "$20 / month", "$20 / month", "Free Tier + Bring Your Own Key (BYOK)"],
+  [
+    "Direct Local Folder Access (Web & PWA)",
+    false,
+    false,
+    "Native File System Access API with live explorer",
+  ],
+  ["Surgical File Editing on Laptop Disk", false, false, "Direct in Web/PWA & bhavya-code CLI"],
   [
     "Terminal Coding Agent (like Claude Code)",
     false,
@@ -379,8 +425,8 @@ function AboutPage() {
 
           <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
             Say goodbye to paying $20/month per provider. Bhavya AI brings the world's best models —
-            Gemini, DeepSeek, Llama, and Qwen — together with live web search, built-in developer
-            tools, and complete privacy control.
+            Gemini, DeepSeek, Llama, and Qwen — together with local codebase editing, live web
+            search, built-in developer tools, and complete privacy control.
           </p>
 
           <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -467,6 +513,151 @@ function AboutPage() {
           </div>
         </section>
 
+        {/* Local Project Workspace Spotlight Section */}
+        <section className="mt-16 rounded-3xl border border-sky-500/30 bg-gradient-to-br from-sky-950/20 via-card to-background p-6 sm:p-9 shadow-lg backdrop-blur-md">
+          <div className="flex flex-col lg:flex-row items-center gap-8">
+            <div className="flex-1 space-y-4">
+              <div className="inline-flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-xs font-semibold text-sky-600 dark:text-sky-400">
+                <Laptop className="h-3.5 w-3.5" />
+                Browser &amp; PWA Filesystem Bridge
+              </div>
+              <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl lg:text-4xl text-foreground">
+                Local Project Workspace
+              </h2>
+              <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
+                Bring Claude Code and Cursor capabilities directly into your browser. Grant Bhavya
+                AI access to any folder on your laptop to inspect files, review codebases, and make
+                surgical line-by-line code edits saved directly to disk — with 100% privacy and zero
+                cloud uploads.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-xs font-mono font-bold">
+                    🛡️
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">
+                      100% Local &amp; Private
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Native browser File System API. Files never leave your laptop.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-xs font-mono font-bold">
+                    🎯
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Surgical AI Patches</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Replaces only target lines, preserving your imports and comments.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/15 text-violet-600 dark:text-violet-400 text-xs font-mono font-bold">
+                    ⚡
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Instant Live Sync</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Writes directly to disk; triggers Vite or Next.js hot-reload instantly.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-border/70 bg-card/60 p-3">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-mono font-bold">
+                    🔍
+                  </div>
+                  <div>
+                    <div className="text-xs font-semibold text-foreground">Dual-Pane Explorer</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      File tree, real-time search filter, and line-numbered code viewer.
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">Supported on:</span>
+                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+                  Google Chrome
+                </span>
+                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+                  Microsoft Edge
+                </span>
+                <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+                  Brave
+                </span>
+                <span className="rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-400 border border-sky-500/30 px-2 py-0.5 text-xs font-semibold">
+                  Bhavya AI PWA
+                </span>
+              </div>
+            </div>
+
+            {/* UI Mockup for Workspace */}
+            <div className="w-full lg:w-[470px] shrink-0 rounded-2xl border border-border/80 bg-[#0d1117] p-4 text-left font-mono text-xs shadow-2xl text-slate-200">
+              {/* Window Controls */}
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3 mb-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="h-3 w-3 rounded-full bg-red-500/80" />
+                  <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
+                  <div className="h-3 w-3 rounded-full bg-green-500/80" />
+                </div>
+                <div className="text-[11px] text-slate-400 font-sans font-medium flex items-center gap-1.5">
+                  <Laptop className="h-3.5 w-3.5 text-sky-400" />
+                  bhavya-ai Workspace Explorer
+                </div>
+                <span className="text-[10px] text-emerald-400 font-sans flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  196 files
+                </span>
+              </div>
+
+              {/* Mock Explorer Body */}
+              <div className="space-y-2 text-[11px]">
+                <div className="rounded-lg bg-slate-900/80 border border-slate-800 p-2 flex items-center justify-between font-sans">
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <span className="text-sky-400 font-bold">TSX</span>
+                    <span>src/lib/chatStore.ts</span>
+                  </div>
+                  <span className="text-emerald-400 text-[10px] font-semibold bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded">
+                    Surgically Patched
+                  </span>
+                </div>
+
+                <div className="rounded-lg bg-[#080c14] border border-slate-800 p-2.5 font-mono text-[10px] space-y-1 text-slate-300">
+                  <div className="text-slate-500">
+                    // Line 248: Bounds checking for variant safety
+                  </div>
+                  <div className="text-red-400/80 bg-red-950/30 px-1 py-0.5 rounded">
+                    - const v = variants[next];
+                  </div>
+                  <div className="text-emerald-400 bg-emerald-950/40 px-1 py-0.5 rounded font-semibold">
+                    + const v = variants[next] ?? variants[0];
+                  </div>
+                  <div className="text-slate-400 pt-1">
+                    Saved directly to{" "}
+                    <span className="text-white">~/bhavya-ai/src/lib/chatStore.ts</span>
+                  </div>
+                </div>
+
+                <div className="pt-1 flex items-center justify-between text-[10px] font-sans text-slate-400">
+                  <span className="text-emerald-400 flex items-center gap-1">
+                    ✓ Vite hot-reload: 18ms
+                  </span>
+                  <span className="text-slate-500">Zero cloud upload</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* Terminal Agent Spotlight Section */}
         <section className="mt-16 rounded-3xl border border-violet-500/30 bg-gradient-to-br from-violet-950/20 via-card to-background p-6 sm:p-9 shadow-lg backdrop-blur-md">
           <div className="flex flex-col lg:flex-row items-center gap-8">
@@ -484,8 +675,9 @@ function AboutPage() {
               </h2>
               <p className="text-sm sm:text-base text-muted-foreground leading-relaxed">
                 Bring the full power of Bhavya AI directly into your command line. Just like Claude
-                Code, but open, subscription-free, and powered by 23+ frontier models with
-                instantaneous model switching and interactive command palettes.
+                Code, but open, subscription-free, and powered by 50+ frontier models dynamically
+                synchronized with the web app, featuring smooth sliding window navigation and
+                sandboxed file security.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
@@ -508,9 +700,9 @@ function AboutPage() {
                     🤖
                   </div>
                   <div>
-                    <div className="text-xs font-semibold text-foreground">Model Picker</div>
+                    <div className="text-xs font-semibold text-foreground">50+ Synced Models</div>
                     <div className="text-[11px] text-muted-foreground">
-                      Switch models via interactive /model list
+                      12-item sliding window navigation across all models
                     </div>
                   </div>
                 </div>
@@ -589,7 +781,7 @@ function AboutPage() {
                   </div>
                   <div className="text-cyan-300 bg-cyan-950/40 rounded px-1.5 py-0.5">
                     ❯ 🤖 <span className="font-bold">/model</span> Switch AI Model{" "}
-                    <span className="text-slate-400">— 23+ models</span>
+                    <span className="text-slate-400">— 50+ models synced</span>
                   </div>
                   <div className="text-slate-400 px-1.5 py-0.5">
                     &nbsp; 📊 <span className="text-slate-300 font-bold">/summary</span> Project

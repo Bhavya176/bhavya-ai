@@ -1,25 +1,17 @@
 import { useState } from "react";
-import {
-  Folder,
-  FolderOpen,
-  Laptop,
-  X,
-  RefreshCw,
-  CheckCircle2,
-  ChevronRight,
-  Code2,
-} from "lucide-react";
+import { FolderOpen, Laptop, X, RefreshCw, Sparkles, Code2, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface LocalWorkspaceBarProps {
   onInsertPrompt?: (text: string) => void;
 }
 
 export function LocalWorkspaceBar({ onInsertPrompt }: LocalWorkspaceBarProps) {
-  const { folderName, isConnected, files, isScanning, lastAction, disconnectFolder } =
+  const { folderName, isConnected, files, isScanning, lastAction, rescanFiles, disconnectFolder } =
     useLocalWorkspaceStore();
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -29,56 +21,93 @@ export function LocalWorkspaceBar({ onInsertPrompt }: LocalWorkspaceBarProps) {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSelectFileForPrompt={(file) => {
-          if (onInsertPrompt) onInsertPrompt(`Please inspect and improve ${file}:\n`);
+          if (onInsertPrompt) onInsertPrompt(file);
         }}
       />
     );
   }
 
+  const isRecentAction = lastAction && Date.now() - lastAction.timestamp < 25000;
+
   return (
     <>
-      <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 mx-auto max-w-4xl w-full rounded-t-xl border border-b-0 border-violet-500/30 bg-gradient-to-r from-violet-950/40 via-card/80 to-background/90 text-xs backdrop-blur-md animate-in fade-in slide-in-from-bottom-2">
-        {/* Left: Folder Name & File Count */}
+      <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 mx-auto max-w-4xl w-full rounded-t-xl border border-b-0 border-violet-500/30 bg-gradient-to-r from-violet-950/50 via-card/90 to-indigo-950/50 text-xs backdrop-blur-xl shadow-lg transition-all animate-in fade-in slide-in-from-bottom-2">
+        {/* Left: Project Badge & Files Status */}
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-violet-500/20 text-violet-400">
-            <Laptop className="h-3.5 w-3.5" />
+          <div className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-violet-500/20 text-violet-400 border border-violet-500/30">
+            <Laptop className="h-3 w-3" />
           </div>
-          <span className="font-semibold text-foreground truncate max-w-[150px] sm:max-w-[220px]">
-            {folderName}
-          </span>
-          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500 font-medium shrink-0">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            {isScanning ? "Scanning..." : `${files.length} files`}
-          </span>
 
-          {/* Middle: Last Action Toast / Badge if recent (<15s) */}
-          {lastAction && Date.now() - lastAction.timestamp < 15000 && (
-            <span className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[10px] animate-in fade-in">
+          <button
+            onClick={() => setDialogOpen(true)}
+            className="flex items-center gap-1.5 hover:opacity-80 transition-opacity text-left min-w-0"
+            title="Click to view workspace explorer"
+          >
+            <span className="font-semibold text-foreground truncate max-w-[140px] sm:max-w-[200px]">
+              {folderName}
+            </span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-500 font-medium shrink-0">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              {isScanning ? (
+                <span className="flex items-center gap-1 text-primary">
+                  <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                  Scanning...
+                </span>
+              ) : (
+                `${files.length} files`
+              )}
+            </span>
+          </button>
+
+          {/* AI Action Indicator */}
+          {isRecentAction && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-[10px] animate-in fade-in">
               <Code2 className="h-3 w-3" />
-              {lastAction.summary}
+              <span className="truncate max-w-[220px]">{lastAction.summary}</span>
             </span>
           )}
         </div>
 
-        {/* Right: Actions */}
+        {/* Right: Quick Action Chips */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {onInsertPrompt && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px] gap-1 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 rounded-md hidden md:flex font-medium"
+              onClick={() => {
+                onInsertPrompt(
+                  "Can you please check in this project how many bugs exist and what we need to fix?\n",
+                );
+                toast.success("Audit prompt inserted into chat.");
+              }}
+              title="Ask AI to audit the connected codebase"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Audit Codebase</span>
+            </Button>
+          )}
+
           <Button
             size="sm"
             variant="ghost"
-            className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground rounded-md"
+            className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-foreground hover:bg-muted/60 rounded-md"
             onClick={() => setDialogOpen(true)}
+            title="Browse project files"
           >
-            <FolderOpen className="h-3 w-3" />
+            <FolderOpen className="h-3 w-3 text-sky-400" />
             <span>Files</span>
-            <ChevronRight className="h-3 w-3 opacity-60" />
           </Button>
 
           <Button
             size="icon"
             variant="ghost"
-            className="h-6 w-6 text-muted-foreground hover:text-destructive rounded-md"
-            onClick={disconnectFolder}
-            title="Disconnect local folder"
+            className="h-6 w-6 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md"
+            onClick={() => {
+              disconnectFolder();
+              toast.info("Local workspace disconnected.");
+            }}
+            title="Disconnect local project"
           >
             <X className="h-3.5 w-3.5" />
           </Button>
@@ -89,7 +118,7 @@ export function LocalWorkspaceBar({ onInsertPrompt }: LocalWorkspaceBarProps) {
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         onSelectFileForPrompt={(file) => {
-          if (onInsertPrompt) onInsertPrompt(`Please inspect and improve ${file}:\n`);
+          if (onInsertPrompt) onInsertPrompt(file);
         }}
       />
     </>
