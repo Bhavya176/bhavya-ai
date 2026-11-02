@@ -16,6 +16,9 @@ import {
   ExternalLink,
   BookOpen,
   Terminal,
+  FolderTree,
+  FileText,
+  HardDrive,
 } from "lucide-react";
 import type { ToolInvocation } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -89,11 +92,38 @@ const TOOL_META: Record<
     actionVerb: "Generating visuals",
     color: "text-pink-500 bg-pink-500/10 border-pink-500/20",
   },
+  list_project_files: {
+    label: "Project Explorer",
+    icon: FolderTree,
+    actionVerb: "Scanning local project",
+    color: "text-blue-500 bg-blue-500/10 border-blue-500/20",
+  },
+  read_local_file: {
+    label: "Local File Reader",
+    icon: FileText,
+    actionVerb: "Reading local file",
+    color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20",
+  },
+  patch_local_file: {
+    label: "Local File Patch",
+    icon: Code2,
+    actionVerb: "Surgically patching file",
+    color: "text-cyan-500 bg-cyan-500/10 border-cyan-500/20",
+  },
+  write_local_file: {
+    label: "Local File Writer",
+    icon: HardDrive,
+    actionVerb: "Writing file to disk",
+    color: "text-teal-500 bg-teal-500/10 border-teal-500/20",
+  },
 };
 
 function parseToolArgs(json: string): { summary: string; detailKey?: string; detailVal?: string } {
   try {
     const o = JSON.parse(json);
+    if (o.path) {
+      return { summary: String(o.path), detailKey: "File Path", detailVal: String(o.path) };
+    }
     if (o.query)
       return { summary: String(o.query), detailKey: "Query", detailVal: String(o.query) };
     if (o.url) return { summary: String(o.url), detailKey: "URL", detailVal: String(o.url) };

@@ -18,6 +18,8 @@ import {
   Database,
   Bug,
   Stethoscope,
+  Laptop,
+  FolderTree,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,6 +27,9 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ModelSelector } from "./ModelSelector";
 import { ModePicker } from "./ModePicker";
 import { SlashMenu } from "./SlashMenu";
+import { LocalWorkspaceBar } from "./LocalWorkspaceBar";
+import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
+import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useSpeechRecognition } from "@/lib/voice";
@@ -128,6 +133,9 @@ export function ChatInput({
   const [slashOpen, setSlashOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [traceDismissed, setTraceDismissed] = useState(false);
+  const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
+  const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
+  const workspaceFolderName = useLocalWorkspaceStore((s) => s.folderName);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   // When a prompt is selected from starter cards, insert into chat box and focus
@@ -238,7 +246,7 @@ export function ChatInput({
       images: images.length ? images : undefined,
       files: files.length ? files : undefined,
       webSearch,
-      tools,
+      tools: tools || isWorkspaceConnected,
       auto,
       mode,
     });
@@ -257,7 +265,7 @@ export function ChatInput({
     onSend(buildPostMortemPrompt(raw, detectedError), {
       files: files.length ? files : undefined,
       webSearch,
-      tools,
+      tools: tools || isWorkspaceConnected,
       auto,
       mode: "debug",
     });
@@ -398,6 +406,10 @@ export function ChatInput({
           </span>
         </div>
       )}
+
+      <LocalWorkspaceBar
+        onInsertPrompt={(text) => setValue((prev) => (prev ? `${prev}\n${text}` : text))}
+      />
 
       <div
         className={cn(
@@ -663,6 +675,64 @@ export function ChatInput({
                 </TooltipContent>
               </Tooltip>
 
+              {/* Local Project Workspace Button */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
+                      isWorkspaceConnected
+                        ? "bg-violet-500/15 text-violet-600 dark:text-violet-400 font-semibold hover:bg-violet-500/20 shadow-2xs border border-violet-500/30"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => setWorkspaceDialogOpen(true)}
+                  >
+                    <Laptop className="h-3.5 w-3.5" />
+                    <span className="max-w-[100px] truncate">
+                      {isWorkspaceConnected ? workspaceFolderName : "Project"}
+                    </span>
+                    {isWorkspaceConnected && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-xs text-violet-600 dark:text-violet-400">
+                        <Laptop className="h-3.5 w-3.5" />
+                        Local Project Workspace
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide",
+                          isWorkspaceConnected
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {isWorkspaceConnected ? "CONNECTED" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Connect a project folder on your laptop so Bhavya AI can directly inspect,
+                      read, and edit code files on disk.
+                    </p>
+                    <div className="rounded-md bg-muted/60 p-1.5 text-[10px] text-muted-foreground leading-tight">
+                      <span className="font-semibold text-foreground">💡 When to use: </span>
+                      Refactoring, bug fixing, or asking AI to edit your codebase directly.
+                    </div>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+
               {/* 3. Auto Model Routing Tooltip */}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -828,6 +898,12 @@ export function ChatInput({
       <p className="mt-1.5 text-center text-[11px] text-muted-foreground/70">
         AI may produce inaccurate information. Press Shift+Enter for newline.
       </p>
+
+      <LocalWorkspaceDialog
+        open={workspaceDialogOpen}
+        onOpenChange={setWorkspaceDialogOpen}
+        onSelectFileForPrompt={(text) => setValue((prev) => (prev ? `${prev}\n${text}` : text))}
+      />
     </div>
   );
 }

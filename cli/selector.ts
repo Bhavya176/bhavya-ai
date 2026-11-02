@@ -101,47 +101,64 @@ export async function promptInteractiveModelSelect(
   );
   if (selectedIndex === -1) selectedIndex = 0;
 
-  const groups: ProviderGroup[] = [
-    { provider: "groq", header: "⚡ GROQ (Ultra-fast LPU)", items: [] },
-    { provider: "gemini", header: "✨ GOOGLE GEMINI", items: [] },
-    { provider: "nvidia", header: "🟢 NVIDIA NIM", items: [] },
-    { provider: "openrouter", header: "🌐 OPENROUTER", items: [] },
-    { provider: "ollama", header: "💻 OLLAMA (Local & Cloud)", items: [] },
-  ];
-
-  for (const m of models) {
-    const g = groups.find((grp) => grp.provider === m.provider);
-    if (g) g.items.push(m);
-    else groups[groups.length - 1].items.push(m);
-  }
+  const PAGE_SIZE = 12;
+  const total = models.length;
 
   function buildRenderLines(): string[] {
     const lines: string[] = [];
     lines.push(
-      `${c.cyan}${c.bold}Select Model${c.reset} ${c.dim}(Use ↑/↓ arrows to navigate, Enter to select, Esc to cancel):${c.reset}`,
+      `${c.cyan}${c.bold}Select AI Model${c.reset} ${c.dim}(Use ↑/↓ arrows, Enter to select, Esc to cancel) — ${total} models:${c.reset}`,
     );
 
-    let flatIndex = 0;
-    for (const g of groups) {
-      if (g.items.length === 0) continue;
-      lines.push(`${c.bold}${c.yellow}${g.header}${c.reset}`);
-      for (const item of g.items) {
-        const isFocused = flatIndex === selectedIndex;
-        const isActive = item.provider === currentProvider && item.id === currentModel;
-        const pointer = isFocused ? `${c.cyan}${c.bold}❯${c.reset}` : " ";
-        const radio = isActive
-          ? `${c.green}●${c.reset}`
-          : isFocused
-            ? `${c.cyan}○${c.reset}`
-            : `${c.dim}○${c.reset}`;
-        const name = isFocused
-          ? `${c.cyan}${c.bold}${item.label}${c.reset} ${c.dim}(${item.id})${c.reset}`
-          : `${item.label} ${c.dim}(${item.id})${c.reset}`;
-        const activeBadge = isActive ? ` ${c.green}${c.dim}[active]${c.reset}` : "";
+    let start = Math.max(0, selectedIndex - Math.floor(PAGE_SIZE / 2));
+    let end = start + PAGE_SIZE;
+    if (end > total) {
+      end = total;
+      start = Math.max(0, end - PAGE_SIZE);
+    }
 
-        lines.push(` ${pointer} ${radio} ${name}${activeBadge}`);
-        flatIndex++;
-      }
+    if (start > 0) {
+      lines.push(`${c.dim}  ▲ ... ${start} more models above${c.reset}`);
+    } else {
+      lines.push("");
+    }
+
+    for (let idx = start; idx < end; idx++) {
+      const item = models[idx];
+      const isFocused = idx === selectedIndex;
+      const isActive = item.provider === currentProvider && item.id === currentModel;
+      const pointer = isFocused ? `${c.cyan}${c.bold}❯${c.reset}` : " ";
+      const radio = isActive
+        ? `${c.green}●${c.reset}`
+        : isFocused
+          ? `${c.cyan}○${c.reset}`
+          : `${c.dim}○${c.reset}`;
+
+      const providerColor =
+        item.provider === "groq"
+          ? c.yellow
+          : item.provider === "gemini"
+            ? c.cyan
+            : item.provider === "nvidia"
+              ? c.green
+              : item.provider === "openrouter"
+                ? "\x1b[35m"
+                : c.gray;
+
+      const providerBadge = `${providerColor}[${item.provider}]${c.reset}`;
+
+      const name = isFocused
+        ? `${c.cyan}${c.bold}${item.label}${c.reset} ${c.dim}(${item.id})${c.reset}`
+        : `${item.label} ${c.dim}(${item.id})${c.reset}`;
+      const activeBadge = isActive ? ` ${c.green}${c.bold}[active]${c.reset}` : "";
+
+      lines.push(` ${pointer} ${radio} ${name} ${providerBadge}${activeBadge}`);
+    }
+
+    if (end < total) {
+      lines.push(`${c.dim}  ▼ ... ${total - end} more models below${c.reset}`);
+    } else {
+      lines.push("");
     }
 
     return lines;

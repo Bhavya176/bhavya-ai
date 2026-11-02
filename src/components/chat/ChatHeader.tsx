@@ -8,12 +8,14 @@ import {
   Keyboard,
   Ghost,
   Search,
+  Laptop,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { AgentPicker } from "./AgentPicker";
 import { ModelSelector } from "./ModelSelector";
 import { useChatStore } from "@/lib/chatStore";
+import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import type { Conversation } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 
@@ -119,6 +121,17 @@ export function ChatHeader({
             <span className="hidden sm:inline">Temporary</span>
           </Button>
         )}
+
+        {useLocalWorkspaceStore.getState().isConnected &&
+          useLocalWorkspaceStore.getState().folderName && (
+            <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 animate-in fade-in">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              <Laptop className="h-3.5 w-3.5" />
+              <span className="max-w-[120px] truncate">
+                {useLocalWorkspaceStore.getState().folderName}
+              </span>
+            </div>
+          )}
       </div>
 
       <Button

@@ -6,6 +6,7 @@
 import { runJavaScriptSandboxed } from "./jsRunner";
 import { webSearch } from "./webSearch";
 import { supabase } from "@/integrations/supabase/client";
+import { useLocalWorkspaceStore } from "./localWorkspaceStore";
 import type { MessageImage } from "./types";
 
 export interface ToolDefinition {
@@ -173,6 +174,85 @@ export const TOOL_DEFS: ToolDefinition[] = [
               "Optional IANA timezone name, e.g. 'Asia/Kolkata', 'America/New_York', 'UTC'. Defaults to user local timezone.",
           },
         },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_project_files",
+      description:
+        "List all source files and relative paths in the user's connected local project folder. Use this when the user asks you to explore, examine, or understand the project structure.",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_local_file",
+      description:
+        "Read the complete text contents of a file directly from the user's connected local project folder on their laptop (e.g. 'src/App.tsx' or 'package.json'). Always read a file before modifying it.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "Relative path of the file to read, e.g. 'src/App.tsx'.",
+          },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "patch_local_file",
+      description:
+        "Surgically replace a specific block of text in an existing file on the user's laptop with updated code. 'target' must match the exact existing string (including whitespace and indentation), and 'replacement' is the new replacement code.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "Relative path of the file to patch, e.g. 'src/App.tsx'.",
+          },
+          target: {
+            type: "string",
+            description: "Exact existing string/code block to replace.",
+          },
+          replacement: {
+            type: "string",
+            description: "New code to replace the target with.",
+          },
+        },
+        required: ["path", "target", "replacement"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_local_file",
+      description:
+        "Create a new file or completely overwrite an existing file directly on the user's laptop in their connected project folder.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description:
+              "Relative path of the file to create or overwrite, e.g. 'src/components/NewFeature.tsx'.",
+          },
+          content: {
+            type: "string",
+            description: "The complete content to write into the file.",
+          },
+        },
+        required: ["path", "content"],
       },
     },
   },
@@ -499,6 +579,109 @@ export async function executeTool(
         output: JSON.stringify({ utcDate: now.toUTCString(), isoTimestamp: now.toISOString() }),
         display: `🕒 ${now.toUTCString()}`,
       };
+    }
+  }
+
+  // --- LOCAL WORKSPACE (File System Access API) TOOLS ---
+
+  if (name === "list_project_files") {
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Please ask the user to click the 'Local Project' button in the toolbar to select their folder first.",
+      };
+    }
+    await store.rescanFiles();
+    const files = store.files;
+    return {
+      ok: true,
+      output: JSON.stringify(
+        {
+          project: store.folderName,
+          totalFiles: files.length,
+          files: files.slice(0, 500),
+        },
+        null,
+        2,
+      ),
+      display: `📁 ${store.folderName} · ${files.length} files scanned`,
+    };
+  }
+
+  if (name === "read_local_file") {
+    const filePath = String(args.path || "").trim();
+    if (!filePath) return { ok: false, output: "Missing 'path'." };
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
+      };
+    }
+    try {
+      const content = await store.readFile(filePath);
+      const lines = content.split("\n").length;
+      return {
+        ok: true,
+        output: content,
+        display: `📄 read ${filePath} (${lines} lines)`,
+      };
+    } catch (e) {
+      return { ok: false, output: `Failed to read ${filePath}: ${(e as Error).message}` };
+    }
+  }
+
+  if (name === "patch_local_file") {
+    const filePath = String(args.path || "").trim();
+    const target = typeof args.target === "string" ? args.target : "";
+    const replacement = typeof args.replacement === "string" ? args.replacement : "";
+    if (!filePath) return { ok: false, output: "Missing 'path'." };
+    if (!target) return { ok: false, output: "Missing 'target' string to replace." };
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
+      };
+    }
+    try {
+      const res = await store.patchFile(filePath, target, replacement);
+      return {
+        ok: true,
+        output: `Successfully patched ${res.path} directly on disk (${res.beforeLines} → ${res.afterLines} lines).`,
+        display: `⚡ patched ${filePath} (${res.beforeLines} → ${res.afterLines} lines)`,
+      };
+    } catch (e) {
+      return { ok: false, output: `Patch failed: ${(e as Error).message}` };
+    }
+  }
+
+  if (name === "write_local_file") {
+    const filePath = String(args.path || "").trim();
+    const content = typeof args.content === "string" ? args.content : "";
+    if (!filePath) return { ok: false, output: "Missing 'path'." };
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
+      };
+    }
+    try {
+      const res = await store.writeFile(filePath, content);
+      const lines = content.split("\n").length;
+      return {
+        ok: true,
+        output: `Successfully wrote ${res.bytes} bytes to ${res.path} directly on disk.`,
+        display: `💾 saved ${filePath} (${lines} lines)`,
+      };
+    } catch (e) {
+      return { ok: false, output: `Write failed: ${(e as Error).message}` };
     }
   }
 

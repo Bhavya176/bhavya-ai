@@ -10,6 +10,7 @@ import { ChatHeader } from "./ChatHeader";
 import { ChatHero } from "./ChatHero";
 import { AmbientBackground } from "./AmbientBackground";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
+import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 
 // Lazy-loaded dialogs & heavy panels
 const ArtifactsCanvas = lazy(() =>
@@ -314,6 +315,24 @@ export function ChatApp() {
       const mem = buildMemoryPrompt(memoryFacts);
       if (mem) parts.push(mem);
     }
+
+    const ws = useLocalWorkspaceStore.getState();
+    const isWorkspaceActive = ws.isConnected && !!ws.folderName;
+    if (isWorkspaceActive) {
+      const sampleFiles = ws.files.slice(0, 35).join(", ");
+      parts.push(
+        `[LOCAL WORKSPACE CONNECTED]\n` +
+          `User's local laptop project folder '${ws.folderName}' is connected via File System Access API (${ws.files.length} files detected).\n` +
+          `Sample files: ${sampleFiles}${ws.files.length > 35 ? "..." : ""}\n` +
+          `You have direct file tools to inspect and modify this local codebase:\n` +
+          `- 'list_project_files': Get complete workspace file tree\n` +
+          `- 'read_local_file': Read any file in the workspace\n` +
+          `- 'patch_local_file': Surgically edit code lines with exact target string and replacement\n` +
+          `- 'write_local_file': Create or overwrite a file\n` +
+          `Always read a file before modifying it. When modifying code, prefer 'patch_local_file' with exact whitespace matching to avoid rewriting full files.`,
+      );
+    }
+
     const finalSystem = parts.join("\n\n") || undefined;
     const finalTemp =
       conv.temperature ??
@@ -329,7 +348,7 @@ export function ChatApp() {
       maxTokens: conv.maxTokens ?? defaultMaxTokens,
       apiKey: apiKeys[m.provider],
       searchContext,
-      enableTools,
+      enableTools: enableTools || isWorkspaceActive,
       signal: ctrl.signal,
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
       onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),

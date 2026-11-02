@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
+import { MODELS as APP_MODELS } from "../src/lib/models.js";
 
 export interface CliConfig {
   provider: "groq" | "gemini" | "openrouter" | "nvidia" | "ollama";
@@ -18,155 +19,32 @@ export interface CliModelEntry {
   description: string;
 }
 
-export const POPULAR_CLI_MODELS: CliModelEntry[] = [
-  // --- GROQ ---
-  {
-    id: "openai/gpt-oss-120b",
-    label: "GPT OSS 120B",
-    provider: "groq",
-    description: "Flagship 120B reasoning & code (Groq LPU: ultra-fast)",
-  },
-  {
-    id: "qwen/qwen3.8-27b",
-    label: "Qwen 3.8 27B",
-    provider: "groq",
-    description: "Multimodal coding & tool use (Groq)",
-  },
-  {
-    id: "openai/gpt-oss-20b",
-    label: "GPT OSS 20B",
-    provider: "groq",
-    description: "Lightweight fast reasoning model (Groq)",
-  },
-  {
-    id: "allam-2-7b",
-    label: "ALLaM 2 7B",
-    provider: "groq",
-    description: "Fast bilingual reasoning model (Groq)",
-  },
-  {
-    id: "minimaxai/minimax-m2.7",
-    label: "MiniMax M2.7",
-    provider: "groq",
-    description: "Agentic reasoning model (Groq)",
-  },
+const PROVIDER_SORT_ORDER: Record<string, number> = {
+  groq: 1,
+  gemini: 2,
+  nvidia: 3,
+  openrouter: 4,
+  ollama: 5,
+};
 
-  // --- GOOGLE GEMINI ---
-  {
-    id: "gemini-3.8-flash",
-    label: "Gemini 3.8 Flash",
-    provider: "gemini",
-    description: "Google multimodal model (fast & 1M context)",
-  },
-  {
-    id: "gemini-3.1-pro-preview",
-    label: "Gemini 3.1 Pro (Preview)",
-    provider: "gemini",
-    description: "Advanced reasoning and deep coding model",
-  },
-  {
-    id: "gemini-3.5-flash-lite",
-    label: "Gemini 3.5 Flash Lite",
-    provider: "gemini",
-    description: "Ultra-fast lightweight Google model",
-  },
-  {
-    id: "gemma-4-31b-it",
-    label: "Gemma 4 31B",
-    provider: "gemini",
-    description: "Google multimodal open model",
-  },
-
-  // --- NVIDIA NIM ---
-  {
-    id: "nvidia/llama-3.1-nemotron-70b-instruct",
-    label: "Llama 3.1 Nemotron 70B",
-    provider: "nvidia",
-    description: "NVIDIA flagship high-accuracy model",
-  },
-  {
-    id: "nvidia/nemotron-3-super-120b-a12b",
-    label: "Nemotron 3 Super 120B",
-    provider: "nvidia",
-    description: "Large agentic reasoning model (NIM)",
-  },
-  {
-    id: "deepseek-ai/deepseek-v4.1-flash",
-    label: "DeepSeek V4.1 Flash",
-    provider: "nvidia",
-    description: "Multimodal reasoning model (NIM)",
-  },
-  {
-    id: "google/gemma-4-31b-it",
-    label: "Gemma 4 31B (NIM)",
-    provider: "nvidia",
-    description: "Multimodal reasoning model (NIM)",
-  },
-  {
-    id: "poolside/laguna-xs-2.1",
-    label: "Laguna XS 2.1",
-    provider: "nvidia",
-    description: "Agentic coding and reasoning model (NIM)",
-  },
-
-  // --- OPENROUTER ---
-  {
-    id: "openrouter/free",
-    label: "OpenRouter Free (Auto)",
-    provider: "openrouter",
-    description: "Smart Router — auto selects best active free model",
-  },
-  {
-    id: "meta-llama/llama-3.3-70b-instruct:free",
-    label: "Llama 3.3 70B (Free)",
-    provider: "openrouter",
-    description: "Meta open 70B model via OpenRouter",
-  },
-  {
-    id: "qwen/qwen3.8-27b:free",
-    label: "Qwen 3.8 27B (Free)",
-    provider: "openrouter",
-    description: "OpenRouter free coding model",
-  },
-  {
-    id: "deepseek/deepseek-r1",
-    label: "DeepSeek R1",
-    provider: "openrouter",
-    description: "DeepSeek top-tier reasoning model",
-  },
-  {
-    id: "deepseek/deepseek-chat",
-    label: "DeepSeek V3",
-    provider: "openrouter",
-    description: "DeepSeek general chat & coding flagship",
-  },
-  {
-    id: "qwen/qwen-2.5-coder-32b-instruct",
-    label: "Qwen 2.5 Coder 32B",
-    provider: "openrouter",
-    description: "Specialized coding LLM via OpenRouter",
-  },
-
-  // --- OLLAMA ---
-  {
-    id: "gpt-oss:120b",
-    label: "GPT OSS 120B",
-    provider: "ollama",
-    description: "Ollama Cloud / Local reasoning model",
-  },
-  {
-    id: "qwen2.5-coder:latest",
-    label: "Qwen 2.5 Coder",
-    provider: "ollama",
-    description: "Ollama local coding model",
-  },
-  {
-    id: "gemma4:31b",
-    label: "Gemma 4 31B",
-    provider: "ollama",
-    description: "Run locally via Ollama",
-  },
-];
+/**
+ * Single Source of Truth:
+ * Automatically synced with Bhavya AI web app (src/lib/models.ts).
+ * Any model added or removed in Bhavya AI is instantly reflected in bhavya-code CLI.
+ */
+export const POPULAR_CLI_MODELS: CliModelEntry[] = APP_MODELS.filter((m) => !m.isImage)
+  .map((m) => ({
+    id: m.modelId,
+    label: m.label,
+    provider: m.provider as CliConfig["provider"],
+    description: m.description || `${m.label} (${m.provider})`,
+  }))
+  .sort((a, b) => {
+    const orderA = PROVIDER_SORT_ORDER[a.provider] ?? 99;
+    const orderB = PROVIDER_SORT_ORDER[b.provider] ?? 99;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.label.localeCompare(b.label);
+  });
 
 function parseEnvFile(filePath: string): Record<string, string> {
   const result: Record<string, string> = {};
