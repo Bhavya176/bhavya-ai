@@ -86,7 +86,7 @@ const inboundMessageSchema = z.object({
     )
     .max(4)
     .optional(),
-  tool_calls: z.array(toolCallSchema).max(8).optional(),
+  tool_calls: z.array(toolCallSchema).max(32).optional(),
   tool_call_id: z.string().max(200).optional(),
   name: z.string().max(100).optional(),
 });
@@ -97,7 +97,7 @@ const chatBodySchema = z.object({
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
   maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
-  systemPrompt: z.string().max(16_000).optional(),
+  systemPrompt: z.string().max(64_000).optional(),
   searchContext: z.string().max(40_000).optional(),
   tools: z
     .array(
@@ -110,7 +110,7 @@ const chatBodySchema = z.object({
         }),
       }),
     )
-    .max(8)
+    .max(32)
     .optional(),
 });
 

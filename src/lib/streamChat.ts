@@ -131,7 +131,9 @@ async function streamRound(
     let errMsg = `Request failed (${resp?.status ?? 500})`;
     try {
       const j = await resp?.json();
-      if (j?.error) errMsg = j.error;
+      if (j?.error) {
+        errMsg = j.details ? `${j.error}: ${j.details}` : j.error;
+      }
     } catch {
       /* ignore */
     }
