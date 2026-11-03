@@ -8,30 +8,57 @@ import type { ModelHealth } from "./useModelHealth";
 const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   // OpenRouter Free models
   "openrouter/free": [
+    "openrouter/gemma-4-31b",
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/flint",
     "openrouter/nemotron-3.5-lightning",
-    "openrouter/qwen-3.8-27b",
-    "openrouter/gemma-4-31b",
-    "openrouter/nemotron-3-ultra",
-  ],
-  "openrouter/qwen-3.8-27b": [
-    "openrouter/nemotron-3.5-lightning",
-    "openrouter/free",
-    "openrouter/gemma-4-31b",
-  ],
-  "openrouter/nemotron-3.5-lightning": [
-    "openrouter/free",
-    "openrouter/qwen-3.8-27b",
-    "openrouter/gemma-4-31b",
   ],
   "openrouter/gemma-4-31b": [
+    "openrouter/gemma-4-26b",
+    "openrouter/nemotron-3.5-super-vl",
     "openrouter/free",
-    "openrouter/nemotron-3.5-lightning",
-    "openrouter/qwen-3.8-27b",
+  ],
+  "openrouter/gemma-4-26b": [
+    "openrouter/gemma-4-31b",
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/free",
   ],
   "openrouter/nemotron-3-ultra": [
+    "openrouter/nemotron-3.5-super-vl",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
-    "openrouter/qwen-3.8-27b",
+  ],
+  "openrouter/cohere-north-mini": [
+    "openrouter/flint",
+    "openrouter/free",
+  ],
+  "openrouter/inkling": [
+    "openrouter/inkling-small",
+    "openrouter/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "openrouter/nemotron-3.5-super-vl": [
+    "openrouter/nemotron-3.5-lightning",
+    "openrouter/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "openrouter/nemotron-3.5-lightning": [
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "openrouter/flint": [
+    "openrouter/cohere-north-mini",
+    "openrouter/free",
+  ],
+  "openrouter/xing-4": [
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/free",
+    "openrouter/flint",
+  ],
+  "openrouter/dots-3-note": [
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/free",
   ],
 
   // Groq models
@@ -64,18 +91,23 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
 
   // NVIDIA NIM models
+  "nvidia/mistral-large-4": [
+    "nvidia/nemotron-3-ultra-550b",
+    "nvidia/nemotron-3.5-super-vl-120b",
+    "openrouter/free",
+  ],
   "nvidia/nemotron-3-ultra-550b": [
-    "nvidia/nemotron-3-super-120b",
+    "nvidia/nemotron-3.5-super-vl-120b",
     "nvidia/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "nvidia/nemotron-3-super-120b": [
+  "nvidia/nemotron-3.5-super-vl-120b": [
     "nvidia/nemotron-3-ultra-550b",
     "nvidia/nemotron-3.5-lightning",
     "openrouter/free",
   ],
   "nvidia/nemotron-3.5-lightning": [
-    "nvidia/nemotron-3-super-120b",
+    "nvidia/nemotron-3.5-super-vl-120b",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
@@ -147,7 +179,7 @@ export function getFallbackModel(
     ...sameProviderCandidates,
     "openrouter/free",
     "openrouter/nemotron-3.5-lightning",
-    "openrouter/qwen-3.8-27b",
+    "openrouter/nemotron-3.5-super-vl",
   ];
 
   for (const cid of candidateIds) {

@@ -113,7 +113,7 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
     return {
       provider: "nvidia",
       apiKey: nvidiaKey,
-      model: getEnv("BHAVYA_MODEL") || "nvidia/llama-3.1-nemotron-70b-instruct",
+      model: getEnv("BHAVYA_MODEL") || "nvidia/nemotron-3-ultra-550b-a55b",
       cwd: targetDir,
     };
   }
@@ -167,7 +167,7 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
     return {
       provider: "nvidia",
       apiKey: nvidiaKey,
-      model: getEnv("BHAVYA_MODEL") || "nvidia/llama-3.1-nemotron-70b-instruct",
+      model: getEnv("BHAVYA_MODEL") || "nvidia/nemotron-3-ultra-550b-a55b",
       cwd: targetDir,
     };
   }

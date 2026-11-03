@@ -180,6 +180,9 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
       id.includes("tts") ||
       id.includes("stt") ||
       id.includes("audio") ||
+      id.includes("voice") ||
+      desc.includes("text-to-speech") ||
+      desc.includes("behavior scoring") ||
       desc.includes("music generation") ||
       desc.includes("song") ||
       desc.includes("guardrail")

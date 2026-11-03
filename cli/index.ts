@@ -354,7 +354,7 @@ ${c.bold}Available Providers:${c.reset}
   - ${c.cyan}groq${c.reset}        (Llama 3.3 70B - Recommended, Ultra-fast)
   - ${c.cyan}gemini${c.reset}      (Gemini 2.5 Flash)
   - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
-  - ${c.cyan}nvidia${c.reset}      (Nemotron 70B)
+  - ${c.cyan}nvidia${c.reset}      (Nemotron 3 Ultra 550B)
   - ${c.cyan}ollama${c.reset}      (Local or Cloud)
 
 Usage: ${c.cyan}/provider groq${c.reset}

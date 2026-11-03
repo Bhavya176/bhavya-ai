@@ -53,6 +53,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       "gemini/gemini-3.6-flash",
       "gemini/gemini-3.5-flash",
       "nvidia/llama-3.2-11b-vision",
+      "openrouter/gemma-4-31b",
       "openrouter/free",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal vision" };
@@ -66,6 +67,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (codingIntent) {
     const m = pick(models, [
       "openrouter/qwen-2.5-coder-32b",
+      "openrouter/flint",
       "openrouter/cohere-north-mini",
       "openrouter/deepseek-v3",
       "gemini/gemini-3.8-flash",
@@ -96,7 +98,8 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
       "gemini/gemini-3.8-flash",
       "gemini/gemini-3.5-flash-lite",
       "gemini/gemini-3.1-flash-lite",
-      "openrouter/ling-flash",
+      "openrouter/lfm-2.5-2.6b",
+      "openrouter/nemotron-3.5-lightning",
       "groq/gpt-oss-20b",
       "openrouter/free",
     ]);
