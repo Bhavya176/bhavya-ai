@@ -114,8 +114,11 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
 
   // OrcaRouter
   "orcarouter/free": ["openrouter/free", "groq/gpt-oss-120b", "nvidia/nemotron-3-ultra-550b"],
-  "orcarouter/deepseek-v4.1-flash": ["orcarouter/deepseek-v4-flash", "openrouter/deepseek-v3", "openrouter/free"],
-  "orcarouter/deepseek-v4-flash": ["orcarouter/deepseek-v4.1-flash", "openrouter/deepseek-v3", "openrouter/free"],
+  "orcarouter/deepseek-v4.1-flash": ["orcarouter/deepseek-v4-flash", "orcarouter/tencent-hy4-preview", "openrouter/free"],
+  "orcarouter/deepseek-v4-flash": ["orcarouter/deepseek-v4.1-flash", "orcarouter/glm-5.3-flash", "openrouter/free"],
+  "orcarouter/tencent-hy3": ["orcarouter/tencent-hy4-preview", "orcarouter/deepseek-v4.1-flash", "openrouter/free"],
+  "orcarouter/tencent-hy4-preview": ["orcarouter/tencent-hy3", "orcarouter/deepseek-v4.1-flash", "openrouter/free"],
+  "orcarouter/glm-5.3-flash": ["orcarouter/deepseek-v4-flash", "orcarouter/free", "openrouter/free"],
 };
 
 /**

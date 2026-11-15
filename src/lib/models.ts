@@ -481,6 +481,30 @@ export const MODELS: ModelDef[] = [
     description: "Fast, high-throughput free model for coding and general chat",
     badge: "Free",
   },
+  {
+    id: "orcarouter/tencent-hy3",
+    label: "Tencent Hunyuan 3 (free)",
+    provider: "orcarouter",
+    modelId: "tencent/hy3-free",
+    description: "295B MoE (21B active) with 256K context for coding, agent workflows & reasoning",
+    badge: "Free",
+  },
+  {
+    id: "orcarouter/tencent-hy4-preview",
+    label: "Tencent Hunyuan 4 Preview (free)",
+    provider: "orcarouter",
+    modelId: "tencent/hy4-preview-free",
+    description: "770B MoE (49B active) next-gen flagship with computer-use & advanced agent capabilities",
+    badge: "Free",
+  },
+  {
+    id: "orcarouter/glm-5.3-flash",
+    label: "GLM 5.3 Flash (free)",
+    provider: "orcarouter",
+    modelId: "z-ai/glm-5.3-flash-free",
+    description: "High-throughput, low-latency reasoning model by Zhipu AI for everyday chat & summaries",
+    badge: "Free",
+  },
 ];
 
 export const DEFAULT_MODEL_ID = "gemini/gemini-3.8-flash";

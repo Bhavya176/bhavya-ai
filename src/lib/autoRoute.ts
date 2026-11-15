@@ -67,6 +67,8 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   if (codingIntent) {
     const m = pick(models, [
       "openrouter/qwen-2.5-coder-32b",
+      "orcarouter/deepseek-v4.1-flash",
+      "orcarouter/tencent-hy3",
       "openrouter/flint",
       "openrouter/cohere-north-mini",
       "openrouter/deepseek-v3",
@@ -83,6 +85,7 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
     ) || tokens > 120;
   if (reasoningIntent) {
     const m = pick(models, [
+      "orcarouter/tencent-hy4-preview",
       "openrouter/deepseek-r1",
       "gemini/gemini-3.1-pro-preview",
       "gemini/gemini-3.8-flash",
@@ -95,12 +98,14 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   // 5) Short question → fastest/cheapest
   if (tokens <= 25) {
     const m = pick(models, [
+      "orcarouter/glm-5.3-flash",
       "gemini/gemini-3.8-flash",
       "gemini/gemini-3.5-flash-lite",
       "gemini/gemini-3.1-flash-lite",
       "openrouter/lfm-2.5-2.6b",
       "openrouter/nemotron-3.5-lightning",
       "groq/gpt-oss-20b",
+      "orcarouter/free",
       "openrouter/free",
     ]);
     if (m) return { modelId: m.id, reason: "short query → fast model" };
