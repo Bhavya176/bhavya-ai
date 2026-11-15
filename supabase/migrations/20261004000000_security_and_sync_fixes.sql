@@ -4,7 +4,7 @@ ALTER TABLE public.user_api_keys
 
 ALTER TABLE public.user_api_keys
   ADD CONSTRAINT user_api_keys_provider_check
-  CHECK (provider IN ('openrouter', 'groq', 'nvidia', 'gemini', 'ollama'));
+  CHECK (provider IN ('openrouter', 'groq', 'nvidia', 'gemini', 'orcarouter'));
 
 -- Preserve rich chat content instead of silently dropping it on cloud sync.
 ALTER TABLE public.messages

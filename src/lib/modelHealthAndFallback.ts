@@ -112,14 +112,10 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/free",
   ],
 
-  // Ollama
-  "ollama/gemma4-31b": ["nvidia/gemma-4-31b", "openrouter/gemma-4-31b", "openrouter/free"],
-  "ollama/gpt-oss-120b": ["groq/gpt-oss-120b", "nvidia/nemotron-3-ultra-550b", "openrouter/free"],
-  "ollama/gpt-oss-20b": ["groq/gpt-oss-20b", "nvidia/gpt-oss-20b", "openrouter/free"],
-  "ollama/nemotron-3-ultra": ["nvidia/nemotron-3-ultra-550b", "openrouter/nemotron-3-ultra", "openrouter/free"],
-  "ollama/nemotron-3-super": ["nvidia/nemotron-3.5-super-vl-120b", "openrouter/nemotron-3.5-super-vl", "openrouter/free"],
-  "ollama/nemotron-3-nano-30b": ["nvidia/nemotron-3-nano-omni-30b", "openrouter/nemotron-3-nano-omni", "openrouter/free"],
-  "ollama/beam:cloud": ["groq/gpt-oss-120b", "openrouter/free"],
+  // OrcaRouter
+  "orcarouter/free": ["openrouter/free", "groq/gpt-oss-120b", "nvidia/nemotron-3-ultra-550b"],
+  "orcarouter/deepseek-v4.1-flash": ["orcarouter/deepseek-v4-flash", "openrouter/deepseek-v3", "openrouter/free"],
+  "orcarouter/deepseek-v4-flash": ["orcarouter/deepseek-v4.1-flash", "openrouter/deepseek-v3", "openrouter/free"],
 };
 
 /**

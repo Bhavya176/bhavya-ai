@@ -28,7 +28,7 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
   {
     command: "/model",
     label: "Switch AI Model",
-    description: "Interactive model picker (Gemini, Groq, NVIDIA, DeepSeek, Ollama)",
+    description: "Interactive model picker (Gemini, Groq, NVIDIA, DeepSeek, OrcaRouter)",
     icon: "🤖",
   },
   {

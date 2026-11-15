@@ -338,7 +338,7 @@ const COMPARISON_ROWS: [string, Cell, Cell, Cell][] = [
     "Available Models",
     "OpenAI GPT only",
     "Claude only",
-    "50+ (Gemini, DeepSeek, Llama, Qwen, Ollama)",
+    "50+ (Gemini, DeepSeek, Llama, Qwen, OrcaRouter)",
   ],
   ["Price", "$20 / month", "$20 / month", "Free Tier + Bring Your Own Key (BYOK)"],
   [

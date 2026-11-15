@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { MODELS as APP_MODELS } from "../src/lib/models.js";
 
 export interface CliConfig {
-  provider: "groq" | "gemini" | "openrouter" | "nvidia" | "ollama";
+  provider: "groq" | "gemini" | "openrouter" | "nvidia" | "orcarouter";
   apiKey: string;
   baseUrl?: string;
   model: string;
@@ -24,7 +24,7 @@ const PROVIDER_SORT_ORDER: Record<string, number> = {
   gemini: 2,
   nvidia: 3,
   openrouter: 4,
-  ollama: 5,
+  orcarouter: 5,
 };
 
 /**
@@ -87,9 +87,9 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
   const geminiKey = getEnv("GEMINI_API_KEY");
   const openRouterKey = getEnv("OPENROUTER_API_KEY");
   const nvidiaKey = getEnv("NVIDIA_API_KEY");
-  const ollamaKey = getEnv("OLLAMA_API_KEY");
-  const defaultOllamaBaseUrl = ollamaKey ? "https://ollama.com/v1" : "http://localhost:11434/v1";
-  const ollamaBaseUrl = getEnv("OLLAMA_BASE_URL") || getEnv("OLLAMA_HOST") || defaultOllamaBaseUrl;
+  const orcaRouterKey = getEnv("ORCAROUTER_API_KEY");
+  const orcaRouterBaseUrl =
+    getEnv("ORCAROUTER_BASE_URL") || "https://api.orcarouter.ai/v1";
   const preferredProvider = getEnv("BHAVYA_PROVIDER")?.toLowerCase();
 
   // Preferred provider if explicitly set in BHAVYA_PROVIDER
@@ -125,12 +125,12 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
       cwd: targetDir,
     };
   }
-  if (preferredProvider === "ollama") {
+  if (preferredProvider === "orcarouter" && orcaRouterKey) {
     return {
-      provider: "ollama",
-      apiKey: ollamaKey || "local",
-      baseUrl: ollamaBaseUrl,
-      model: getEnv("BHAVYA_MODEL") || (ollamaKey ? "gpt-oss:120b" : "qwen2.5-coder:latest"),
+      provider: "orcarouter",
+      apiKey: orcaRouterKey,
+      baseUrl: orcaRouterBaseUrl,
+      model: getEnv("BHAVYA_MODEL") || "orcarouter/free",
       cwd: targetDir,
     };
   }
@@ -172,12 +172,12 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
     };
   }
 
-  if (ollamaKey) {
+  if (orcaRouterKey) {
     return {
-      provider: "ollama",
-      apiKey: ollamaKey,
-      baseUrl: ollamaBaseUrl,
-      model: getEnv("BHAVYA_MODEL") || "gpt-oss:120b",
+      provider: "orcarouter",
+      apiKey: orcaRouterKey,
+      baseUrl: orcaRouterBaseUrl,
+      model: getEnv("BHAVYA_MODEL") || "orcarouter/free",
       cwd: targetDir,
     };
   }
@@ -206,6 +206,9 @@ export function detectProviderFromKey(key: string): {
   }
   if (trimmed.startsWith("sk-or-")) {
     return { provider: "openrouter", envVar: "OPENROUTER_API_KEY" };
+  }
+  if (trimmed.startsWith("sk-orca-") || trimmed.startsWith("orca-")) {
+    return { provider: "orcarouter", envVar: "ORCAROUTER_API_KEY" };
   }
   return { provider: "groq", envVar: "GROQ_API_KEY" };
 }

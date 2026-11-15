@@ -44,7 +44,7 @@ interface SettingsDialogProps {
   defaultTab?: "keys" | "defaults" | "appearance" | "storage";
 }
 
-const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "ollama"];
+const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "orcarouter"];
 
 export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState(defaultTab);

@@ -64,7 +64,7 @@ ${c.cyan}${c.bold}╔═══════════════════�
     { key: "gemini", header: "✨ GOOGLE GEMINI" },
     { key: "nvidia", header: "🟢 NVIDIA NIM" },
     { key: "openrouter", header: "🌐 OPENROUTER" },
-    { key: "ollama", header: "💻 OLLAMA (Local & Cloud)" },
+    { key: "orcarouter", header: "🐋 ORCAROUTER (Smart Router & Free Tiers)" },
   ];
 
   providers.forEach((p) => {
@@ -276,7 +276,7 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
   }
 
   if (oneShotPrompt) {
-    if (!config.apiKey && config.provider !== "ollama") {
+    if (!config.apiKey) {
       console.error(
         `${c.red}Error: No API key configured for ${config.provider}.${c.reset}\n` +
           `Sign in with ${c.cyan}bhavya-code /login${c.reset} or set ${config.provider.toUpperCase()}_API_KEY.`,
@@ -310,7 +310,7 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
 
   const rl = readline.createInterface({ input, output });
 
-  if (!config.apiKey && config.provider !== "ollama") {
+  if (!config.apiKey) {
     console.log(`\n${c.yellow}⚠️ No API key detected.${c.reset}`);
     console.log(
       `${c.dim}Tip: Type ${c.cyan}/login${c.dim} to sign in with your Bhavya AI account and sync your keys, or type ${c.cyan}/key${c.dim} to paste one.${c.reset}`,
@@ -393,20 +393,20 @@ ${c.bold}Available Providers:${c.reset}
   - ${c.cyan}gemini${c.reset}      (Gemini 2.5 Flash)
   - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
   - ${c.cyan}nvidia${c.reset}      (Nemotron 3 Ultra 550B)
-  - ${c.cyan}ollama${c.reset}      (Local or Cloud)
+  - ${c.cyan}orcarouter${c.reset}  (Smart Router & Free models)
 
 Usage: ${c.cyan}/provider groq${c.reset}
 `);
         continue;
       }
-      if (["groq", "gemini", "nvidia", "openrouter", "ollama"].includes(chosen)) {
+      if (["groq", "gemini", "nvidia", "openrouter", "orcarouter"].includes(chosen)) {
         saveGlobalKey("BHAVYA_PROVIDER", chosen);
         config = loadConfig(cwd);
         session = new AgentSession(config);
         console.log(`\n${c.green}✓ Switched provider to ${chosen} (${config.model})!${c.reset}\n`);
       } else {
         console.log(
-          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, or ollama.${c.reset}\n`,
+          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, or orcarouter.${c.reset}\n`,
         );
       }
       continue;

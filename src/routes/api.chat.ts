@@ -18,7 +18,7 @@ import {
   recordLlmTelemetry,
 } from "@/lib/llmObservability";
 
-type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
+type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter";
 
 type ContentPart =
   | { type: "text"; text: string }
@@ -105,7 +105,7 @@ const inboundMessageSchema = z.object({
 });
 
 const chatBodySchema = z.object({
-  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "ollama"]),
+  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter"]),
   modelId: z.string().min(1).max(200).regex(/^[a-zA-Z0-9_\-\.\:\/]+$/),
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
@@ -137,6 +137,14 @@ const serverModelIds = new Set(
         model.badge === "Free" ||
         model.modelId.endsWith(":free") ||
         model.modelId === "openrouter/free"
+      );
+    }
+    if (model.provider === "orcarouter") {
+      return (
+        model.badge === "100% Free" ||
+        model.badge === "Free" ||
+        model.modelId.endsWith("-free") ||
+        model.modelId === "orcarouter/free"
       );
     }
     return true;
@@ -171,13 +179,12 @@ const PROVIDER_CONFIG: Record<
     label: "Google Gemini",
     userKeyAllowed: true,
   },
-  ollama: {
-    // Use OpenAI-compatible endpoint so streaming + max_tokens work uniformly.
-    // The native /api/chat endpoint ignores `max_tokens` and defaults
-    // `num_predict` to a small value, truncating long answers.
-    url: process.env.OLLAMA_BASE_URL || "https://ollama.com/v1/chat/completions",
-    envVar: "OLLAMA_API_KEY",
-    label: "Ollama",
+  orcarouter: {
+    url: process.env.ORCAROUTER_BASE_URL
+      ? `${process.env.ORCAROUTER_BASE_URL.replace(/\/+$/, "")}/chat/completions`
+      : "https://api.orcarouter.ai/v1/chat/completions",
+    envVar: "ORCAROUTER_API_KEY",
+    label: "OrcaRouter",
     userKeyAllowed: true,
   },
 };
@@ -546,7 +553,7 @@ export const Route = createFileRoute("/api/chat")({
             }
             return jsonResponse(
               {
-                error: `${cfg.label} usage credits exhausted. ${detail || "Add credits at https://ollama.com/plans or switch to free models (Gemini, Groq, NVIDIA NIM, OpenRouter)."}`.trim(),
+                error: `${cfg.label} usage credits exhausted. ${detail || "Add credits or switch to free models (Gemini, Groq, NVIDIA NIM, OpenRouter, OrcaRouter)."}`.trim(),
               },
               402,
             );
@@ -580,8 +587,8 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
-        // Ollama now uses the OpenAI-compatible endpoint, so its stream is
-        // already standard SSE — no custom parsing needed.
+        // All providers use OpenAI-compatible endpoints, so streams are
+        // standard SSE — no custom parsing needed.
 
         // Wrap upstream body in a safe ReadableStream so client cancellations/aborts
         // are handled cleanly without unhandled AbortError exceptions in Node/srvx.

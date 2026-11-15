@@ -1,7 +1,7 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "ollama";
+export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -19,7 +19,7 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   groq: "Groq",
   nvidia: "NVIDIA NIM",
   gemini: "Google Gemini",
-  ollama: "Ollama",
+  orcarouter: "OrcaRouter",
 };
 
 export const PROVIDER_KEY_HELP: Record<
@@ -38,7 +38,11 @@ export const PROVIDER_KEY_HELP: Record<
     envVar: "GEMINI_API_KEY",
     needsUserKey: true,
   },
-  ollama: { url: "https://ollama.com/settings/keys", envVar: "OLLAMA_API_KEY", needsUserKey: true },
+  orcarouter: {
+    url: "https://www.orcarouter.ai/console/api-keys",
+    envVar: "ORCAROUTER_API_KEY",
+    needsUserKey: true,
+  },
 };
 
 export const MODELS: ModelDef[] = [
@@ -452,55 +456,30 @@ export const MODELS: ModelDef[] = [
     badge: "Gemini",
   },
 
-  // ---- Ollama local models ----
+  // ---- OrcaRouter models ----
   {
-    id: "ollama/gemma4-31b",
-    label: "Gemma 4 31B",
-    provider: "ollama",
-    modelId: "gemma4:31b",
-    description: "Run locally via Ollama",
+    id: "orcarouter/free",
+    label: "OrcaRouter Free (Auto)",
+    provider: "orcarouter",
+    modelId: "orcarouter/free",
+    description: "Smart Router — auto-routes across active free models by prompt complexity",
+    badge: "100% Free",
   },
   {
-    id: "ollama/beam:cloud",
-    label: "Beam:Cloud",
-    provider: "ollama",
-    modelId: "beam:cloud",
-    description: "Run locally via Ollama",
+    id: "orcarouter/deepseek-v4.1-flash",
+    label: "DeepSeek V4.1 Flash (free)",
+    provider: "orcarouter",
+    modelId: "deepseek/deepseek-v4.1-flash-free",
+    description: "1M context multimodal MoE with visual comprehension and fast reasoning",
+    badge: "Free",
   },
   {
-    id: "ollama/gpt-oss-120b",
-    label: "GPT OSS 120B",
-    provider: "ollama",
-    modelId: "gpt-oss:120b",
-    description: "Run locally via Ollama",
-  },
-  {
-    id: "ollama/gpt-oss-20b",
-    label: "GPT OSS 20B",
-    provider: "ollama",
-    modelId: "gpt-oss:20b",
-    description: "Run locally via Ollama",
-  },
-  {
-    id: "ollama/nemotron-3-nano-30b",
-    label: "Nemotron 3 Nano 30B",
-    provider: "ollama",
-    modelId: "nemotron-3-nano:30b",
-    description: "Run locally via Ollama",
-  },
-  {
-    id: "ollama/nemotron-3-super",
-    label: "Nemotron 3 Super",
-    provider: "ollama",
-    modelId: "nemotron-3-super",
-    description: "Run locally via Ollama",
-  },
-  {
-    id: "ollama/nemotron-3-ultra",
-    label: "Nemotron 3 Ultra",
-    provider: "ollama",
-    modelId: "nemotron-3-ultra",
-    description: "Run locally via Ollama",
+    id: "orcarouter/deepseek-v4-flash",
+    label: "DeepSeek V4 Flash (free)",
+    provider: "orcarouter",
+    modelId: "deepseek/deepseek-v4-flash-free",
+    description: "Fast, high-throughput free model for coding and general chat",
+    badge: "Free",
   },
 ];
 
@@ -509,13 +488,13 @@ export const DEFAULT_MODEL_ID = "gemini/gemini-3.8-flash";
 export function getModel(id: string): ModelDef {
   const found = MODELS.find((m) => m.id === id);
   if (found) return found;
-  // Unknown id (e.g. a dynamic OpenRouter/Groq/NVIDIA model not in the static
+  // Unknown id (e.g. a dynamic OpenRouter/Groq/NVIDIA/OrcaRouter model not in the static
   // list, or an old usage row for a since-removed model). Derive a sensible
   // label from the id instead of falling back to MODELS[0], which would
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
   const provider =
-    (["openrouter", "groq", "nvidia", "gemini", "ollama"] as Provider[]).find(
+    (["openrouter", "groq", "nvidia", "gemini", "orcarouter"] as Provider[]).find(
       (p) => p === providerSlug,
     ) ?? "openrouter";
   const tail = rest.join("/") || id;

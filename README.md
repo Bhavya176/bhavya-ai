@@ -27,7 +27,7 @@ Integrate multiple FREE models via APIs:
 
 - Hugging Face Inference API
 
-- Local model support via Ollama (optional)
+- OrcaRouter support (smart router & free tiers)
 
 Allow users to:
 

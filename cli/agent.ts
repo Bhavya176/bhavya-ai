@@ -110,24 +110,21 @@ export class AgentSession {
             "Content-Type": "application/json",
           },
         };
-      case "ollama": {
-        const base = (this.config.baseUrl || "http://localhost:11434/v1").replace(/\/+$/, "");
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-        };
-        if (this.config.apiKey && this.config.apiKey !== "local") {
-          headers["Authorization"] = `Bearer ${this.config.apiKey}`;
-        }
+      case "orcarouter": {
+        const base = (this.config.baseUrl || "https://api.orcarouter.ai/v1").replace(/\/+$/, "");
         return {
           url: `${base}/chat/completions`,
-          headers,
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+          },
         };
       }
     }
   }
 
   public async runTurn(userPrompt: string, onStatus?: (status: string) => void): Promise<string> {
-    if (!this.config.apiKey && this.config.provider !== "ollama") {
+    if (!this.config.apiKey) {
       throw new Error(
         `Missing API key for provider '${this.config.provider}'. Please set ${this.config.provider.toUpperCase()}_API_KEY in your .env or environment.`,
       );

@@ -161,8 +161,8 @@ form.addEventListener("submit", async (e) => {
     provider = "openrouter";
   } else if (selectedModel.includes("nemotron") || selectedModel.includes("nvidia")) {
     provider = "nvidia";
-  } else if (selectedModel.includes("ollama")) {
-    provider = "ollama";
+  } else if (selectedModel.includes("orcarouter")) {
+    provider = "orcarouter";
   }
 
   // Retrieve optional stored user API key or session token

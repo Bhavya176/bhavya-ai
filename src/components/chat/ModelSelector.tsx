@@ -42,12 +42,12 @@ interface CategoryConfig {
 
 const CATEGORIES: CategoryConfig[] = [
   {
-    id: "ollama",
-    label: "Ollama",
-    icon: "🦙",
+    id: "orcarouter",
+    label: "OrcaRouter",
+    icon: "🐋",
     badgeStyle: "bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/30",
-    description: "Run open models locally or on a private server (100% offline & free)",
-    tag: "Local & Private",
+    description: "Intelligent LLM router with zero markup & free tiers",
+    tag: "Smart Router",
   },
   {
     id: "gemini",
@@ -96,9 +96,9 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  // Default active category to the current model's provider, or Ollama if none
+  // Default active category to the current model's provider, or OrcaRouter if none
   const [activeCategory, setActiveCategory] = useState<Provider>(() => {
-    return current?.provider ?? "ollama";
+    return current?.provider ?? "orcarouter";
   });
 
   const visible = useMemo(
@@ -131,7 +131,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
   // Model counts per category for the tabs
   const categoryCounts = useMemo(() => {
     const counts: Record<Provider, number> = {
-      ollama: 0,
+      orcarouter: 0,
       gemini: 0,
       groq: 0,
       openrouter: 0,
@@ -182,7 +182,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
 
   const renderContent = () => (
     <>
-      {/* 1. TOP CATEGORY TABS (Ollama, Gemini, Groq, OpenRouter, NVIDIA) */}
+      {/* 1. TOP CATEGORY TABS (OrcaRouter, Gemini, Groq, OpenRouter, NVIDIA) */}
       <div
         className="grid grid-cols-5 p-1.5 gap-1 bg-muted/40 border-b border-border/70 select-none"
         onKeyDown={(e) => e.stopPropagation()}
@@ -289,7 +289,7 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground bg-muted px-2 py-0.5 rounded-full">
-              {activeCategory === "ollama" ? "Local / BYOK" : "BYOK"}
+              {activeCategory === "orcarouter" ? "Free / BYOK" : "BYOK"}
             </span>
           )}
         </div>
