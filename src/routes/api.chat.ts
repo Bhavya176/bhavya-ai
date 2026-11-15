@@ -72,7 +72,20 @@ const inboundMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
   content: z.string().max(120_000).nullish().default(""),
   images: z
-    .array(z.object({ dataUrl: z.string().max(4_000_000) }))
+    .array(
+      z.object({
+        dataUrl: z
+          .string()
+          .max(4_000_000)
+          .refine(
+            (u) =>
+              u.startsWith("data:image/") ||
+              u.startsWith("https://") ||
+              u.startsWith("http://"),
+            { message: "Invalid image URL format" },
+          ),
+      }),
+    )
     .max(4)
     .optional(),
   files: z
@@ -244,9 +257,14 @@ export const Route = createFileRoute("/api/chat")({
         } = body;
 
         const cfg = PROVIDER_CONFIG[provider];
-        const userKey = cfg.userKeyAllowed
+        const rawUserKey = cfg.userKeyAllowed
           ? request.headers.get("x-user-api-key")?.trim() || ""
           : "";
+        // Sanitize user-provided key: reject if unreasonably long or containing illegal characters/newlines
+        const userKey =
+          rawUserKey.length <= 500 && /^[\w\-.:+=/]+$/.test(rawUserKey)
+            ? rawUserKey
+            : "";
 
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents

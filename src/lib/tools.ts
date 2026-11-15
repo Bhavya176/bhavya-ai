@@ -336,7 +336,12 @@ export async function executeTool(
 
   let args: Record<string, unknown> = {};
   try {
-    args = rawArgs ? JSON.parse(rawArgs) : {};
+    const parsed = rawArgs ? JSON.parse(rawArgs) : {};
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      args = parsed as Record<string, unknown>;
+    } else {
+      args = {};
+    }
   } catch {
     return { ok: false, output: "Invalid JSON arguments." };
   }
@@ -622,12 +627,17 @@ export async function executeTool(
       };
     }
     try {
-      const content = await store.readFile(filePath);
+      let content = await store.readFile(filePath);
+      let truncated = false;
+      if (content.length > 250_000) {
+        content = content.slice(0, 250_000) + "\n\n...(file truncated at 250,000 characters)...";
+        truncated = true;
+      }
       const lines = content.split("\n").length;
       return {
         ok: true,
         output: content,
-        display: `📄 read ${filePath} (${lines} lines)`,
+        display: `📄 read ${filePath} (${lines} lines${truncated ? " · truncated" : ""})`,
       };
     } catch (e) {
       return { ok: false, output: `Failed to read ${filePath}: ${(e as Error).message}` };

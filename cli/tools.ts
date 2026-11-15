@@ -383,6 +383,19 @@ export async function executeCliTool(
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Error: File not found at '${relPath}'` };
         }
+        const stat = fs.statSync(fullPath);
+        if (stat.isDirectory()) {
+          return {
+            success: false,
+            output: `Error: '${relPath}' is a directory, not a file. Use 'list_dir' instead.`,
+          };
+        }
+        if (stat.size > 5 * 1024 * 1024) {
+          return {
+            success: false,
+            output: `Error: File '${relPath}' is too large (${(stat.size / 1024 / 1024).toFixed(1)}MB > 5MB limit).`,
+          };
+        }
         const content = fs.readFileSync(fullPath, "utf8");
         const lines = content.split("\n");
         const total = lines.length;
@@ -617,22 +630,22 @@ export async function executeCliTool(
             cmd,
             { cwd, env: safeEnv, timeout: 60000, maxBuffer: 5 * 1024 * 1024 },
             (err, stdout, stderr) => {
-            const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
-            const cleanOut = stripAnsi(stdout || "").trim();
-            const cleanErr = stripAnsi(stderr || "").trim();
+              const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
+              const cleanOut = stripAnsi(stdout || "").trim();
+              const cleanErr = stripAnsi(stderr || "").trim();
 
-            const combined = [cleanOut, cleanErr ? `STDERR:\n${cleanErr}` : ""]
-              .filter(Boolean)
-              .join("\n\n");
+              const combined = [cleanOut, cleanErr ? `STDERR:\n${cleanErr}` : ""]
+                .filter(Boolean)
+                .join("\n\n");
 
-            const truncated = truncateOutput(combined || "(no output)");
-            const exitCode = err ? (err.code ?? 1) : 0;
+              const truncated = truncateOutput(combined || "(no output)");
+              const exitCode = err ? (err.code ?? 1) : 0;
 
-            resolve({
-              success: exitCode === 0,
-              output: `Exit code: ${exitCode} (${elapsed}s)\n${truncated}`,
+              resolve({
+                success: exitCode === 0,
+                output: `Exit code: ${exitCode} (${elapsed}s)\n${truncated}`,
+              });
             });
-          });
         });
       }
 

@@ -66,7 +66,13 @@ function mergeToolCallDelta(
 ) {
   for (const d of delta) {
     const idx = typeof d.index === "number" ? d.index : 0;
-    if (!acc[idx]) acc[idx] = { id: "", name: "", argsJson: "" };
+    if (!acc[idx]) {
+      acc[idx] = {
+        id: d.id || `call_${Math.random().toString(36).slice(2, 10)}`,
+        name: "",
+        argsJson: "",
+      };
+    }
     if (d.id) acc[idx].id = d.id;
     if (d.function?.name) acc[idx].name = d.function.name;
     if (typeof d.function?.arguments === "string") {
@@ -196,7 +202,15 @@ async function streamRound(
   const handleLine = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return false;
-    if (trimmed.startsWith(":")) return false;
+    // Skip SSE comments and metadata fields (event, id, retry)
+    if (
+      trimmed.startsWith(":") ||
+      trimmed.startsWith("event:") ||
+      trimmed.startsWith("id:") ||
+      trimmed.startsWith("retry:")
+    ) {
+      return false;
+    }
 
     // SSE framing: "data: <json>" and terminator "data: [DONE]"
     if (trimmed.startsWith("data:")) {
@@ -395,7 +409,7 @@ function buildMessagesForRound(
         role: "assistant",
         content: m.content,
         tool_calls: m.tool_calls.map((tc) => ({
-          id: tc.id,
+          id: tc.id || `call_${Math.random().toString(36).slice(2, 10)}`,
           type: "function" as const,
           function: { name: tc.name, arguments: tc.argsJson },
         })),

@@ -297,7 +297,8 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       );
     }
 
-    const newContent = originalContent.replace(target, replacement);
+    // Use a replacer function () => replacement to avoid special character ($1, $&, etc.) interpolation
+    const newContent = originalContent.replace(target, () => replacement);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const writable = await (fileHandle as any).createWritable();
