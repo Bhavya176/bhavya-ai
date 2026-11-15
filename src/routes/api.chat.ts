@@ -339,31 +339,32 @@ export const Route = createFileRoute("/api/chat")({
           const today = new Date().toISOString().slice(0, 10);
           const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
           const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-          if (!sbUrl || !sbKey) {
-            return jsonResponse({ error: "Server usage controls are not configured" }, 503);
-          }
-          try {
-            const adminSb = createClient(sbUrl, sbKey, {
-              auth: { persistSession: false, autoRefreshToken: false },
-            });
+          if (sbUrl && sbKey) {
+            try {
+              const adminSb = createClient(sbUrl, sbKey, {
+                auth: { persistSession: false, autoRefreshToken: false },
+              });
 
-            const { data: count, error: rpcErr } = await adminSb.rpc("increment_chat_usage", {
-              p_user_id: userId,
-              p_date: today,
-              p_limit: DAILY_LIMIT,
-            });
-            if (rpcErr) throw rpcErr;
-            if (count === null) {
-              return jsonResponse(
-                {
-                  error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
-                },
-                429,
-              );
+              const { data: count, error: rpcErr } = await adminSb.rpc("increment_chat_usage", {
+                p_user_id: userId,
+                p_date: today,
+                p_limit: DAILY_LIMIT,
+              });
+              if (rpcErr) throw rpcErr;
+              if (count === null) {
+                return jsonResponse(
+                  {
+                    error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
+                  },
+                  429,
+                );
+              }
+            } catch (err) {
+              console.error("[chat] rate limit check failed:", err);
+              if (process.env.NODE_ENV === "production") {
+                return jsonResponse({ error: "Usage controls are temporarily unavailable" }, 503);
+              }
             }
-          } catch (err) {
-            console.error("[chat] rate limit check failed:", err);
-            return jsonResponse({ error: "Usage controls are temporarily unavailable" }, 503);
           }
         }
 
