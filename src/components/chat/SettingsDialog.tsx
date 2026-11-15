@@ -129,7 +129,7 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Get Free API Keys in 1 Minute
               </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <a
                   href="https://aistudio.google.com/apikey"
                   target="_blank"
@@ -174,6 +174,30 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
                     </div>
                     <p className="text-[11px] text-muted-foreground truncate">
                       Llama 3.3 70B at 800+ tokens/sec
+                    </p>
+                  </div>
+                </a>
+
+                <a
+                  href="https://www.orcarouter.ai/console/api-keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex items-start gap-2.5 rounded-lg border border-border/70 bg-card/60 p-3 hover:border-primary/40 hover:bg-card transition-all"
+                >
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-teal-500/15 text-teal-600 dark:text-teal-400 font-bold text-xs">
+                    🐋
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
+                        OrcaRouter
+                      </span>
+                      <span className="text-[9px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-1.5 py-0.2 rounded">
+                        Free Models
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Free DeepSeek, Hunyuan & GLM
                     </p>
                   </div>
                 </a>

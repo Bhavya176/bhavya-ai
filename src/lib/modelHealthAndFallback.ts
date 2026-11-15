@@ -125,6 +125,21 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
  * Checks if an error is an outage, rate limit, quota exhaustion, or server failure.
  */
 export function isOutageOrRateLimitError(error?: string, status?: number): boolean {
+  if (error) {
+    const lower = error.toLowerCase();
+    // Missing credentials or user key errors are not upstream server outages.
+    // Display them directly to the user so they know to configure their key in Settings.
+    if (
+      lower.includes("requires an api key") ||
+      lower.includes("not configured") ||
+      lower.includes("missing") ||
+      lower.includes("sign in to use the server") ||
+      lower.includes("rejected the api key")
+    ) {
+      return false;
+    }
+  }
+
   if (
     status &&
     (status === 402 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504)

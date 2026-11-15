@@ -7,6 +7,9 @@
 //  - injection of a web-search "context" block as a leading system message,
 //    when the client passes `searchContext`.
 
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -275,11 +278,12 @@ export const Route = createFileRoute("/api/chat")({
 
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
-        // anonymous traffic from draining server LLM credits.
+        // anonymous traffic from draining server LLM credits in production.
         let userId: string | null = null;
+        const isDev = process.env.NODE_ENV !== "production";
         if (!userKey) {
           userId = await getAuthenticatedUserId(request);
-          if (!userId) {
+          if (!userId && !isDev) {
             return jsonResponse(
               {
                 error:
@@ -291,7 +295,21 @@ export const Route = createFileRoute("/api/chat")({
           }
         }
 
-        const apiKey = userKey || process.env[cfg.envVar] || "";
+        let devEnvKey = "";
+        if (isDev) {
+          try {
+            const homePath = path.join(os.homedir(), ".bhavya-code.env");
+            if (fs.existsSync(homePath)) {
+              const raw = fs.readFileSync(homePath, "utf8");
+              const m = raw.match(new RegExp(`^${cfg.envVar}=["']?([^"'\r\n]+)["']?`, "m"));
+              if (m?.[1]) devEnvKey = m[1].trim();
+            }
+          } catch {
+            /* ignore dev read error */
+          }
+        }
+
+        const apiKey = userKey || process.env[cfg.envVar] || devEnvKey || "";
 
         if (!apiKey) {
           return jsonResponse(
