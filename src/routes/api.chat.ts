@@ -175,7 +175,7 @@ const PROVIDER_CONFIG: Record<
     // Use OpenAI-compatible endpoint so streaming + max_tokens work uniformly.
     // The native /api/chat endpoint ignores `max_tokens` and defaults
     // `num_predict` to a small value, truncating long answers.
-    url: "https://ollama.com/v1/chat/completions",
+    url: process.env.OLLAMA_BASE_URL || "https://ollama.com/v1/chat/completions",
     envVar: "OLLAMA_API_KEY",
     label: "Ollama",
     userKeyAllowed: true,
@@ -537,7 +537,19 @@ export const Route = createFileRoute("/api/chat")({
             );
           }
           if (upstream.status === 402) {
-            return jsonResponse({ error: `${cfg.label} credits exhausted.` }, 402);
+            let detail = "";
+            try {
+              const parsed = JSON.parse(errText);
+              detail = parsed?.error?.message || "";
+            } catch {
+              /* ignore */
+            }
+            return jsonResponse(
+              {
+                error: `${cfg.label} usage credits exhausted. ${detail || "Add credits at https://ollama.com/plans or switch to free models (Gemini, Groq, NVIDIA NIM, OpenRouter)."}`.trim(),
+              },
+              402,
+            );
           }
           if (upstream.status === 401) {
             return jsonResponse(

@@ -112,10 +112,14 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/free",
   ],
 
-  // Ollama (local)
-  "ollama/gemma4-31b": ["ollama/gpt-oss-20b", "openrouter/free"],
-  "ollama/gpt-oss-120b": ["ollama/gpt-oss-20b", "openrouter/free"],
-  "ollama/gpt-oss-20b": ["ollama/gemma4-31b", "openrouter/free"],
+  // Ollama
+  "ollama/gemma4-31b": ["nvidia/gemma-4-31b", "openrouter/gemma-4-31b", "openrouter/free"],
+  "ollama/gpt-oss-120b": ["groq/gpt-oss-120b", "nvidia/nemotron-3-ultra-550b", "openrouter/free"],
+  "ollama/gpt-oss-20b": ["groq/gpt-oss-20b", "nvidia/gpt-oss-20b", "openrouter/free"],
+  "ollama/nemotron-3-ultra": ["nvidia/nemotron-3-ultra-550b", "openrouter/nemotron-3-ultra", "openrouter/free"],
+  "ollama/nemotron-3-super": ["nvidia/nemotron-3.5-super-vl-120b", "openrouter/nemotron-3.5-super-vl", "openrouter/free"],
+  "ollama/nemotron-3-nano-30b": ["nvidia/nemotron-3-nano-omni-30b", "openrouter/nemotron-3-nano-omni", "openrouter/free"],
+  "ollama/beam:cloud": ["groq/gpt-oss-120b", "openrouter/free"],
 };
 
 /**
@@ -124,7 +128,7 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
 export function isOutageOrRateLimitError(error?: string, status?: number): boolean {
   if (
     status &&
-    (status === 429 || status === 500 || status === 502 || status === 503 || status === 504)
+    (status === 402 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504)
   ) {
     return true;
   }
@@ -133,7 +137,10 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
   return (
     lower.includes("rate limit") ||
     lower.includes("quota") ||
+    lower.includes("credits") ||
+    lower.includes("payment") ||
     lower.includes("too many requests") ||
+    lower.includes("402") ||
     lower.includes("429") ||
     lower.includes("500") ||
     lower.includes("502") ||
