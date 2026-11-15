@@ -119,9 +119,26 @@ function isBlockedHost(host: string, portStr?: string): boolean {
     h.startsWith("fe80:") ||
     h.startsWith("fc00:") ||
     h.startsWith("fd") ||
-    h.startsWith("::ffff:")
+    h.startsWith("::ffff:") ||
+    h.startsWith("ff")
   ) {
     return true;
+  }
+
+  // Handle IPv4-compatible IPv6 addresses (e.g. ::7f00:1 or ::a9fe:a9fe or ::127.0.0.1)
+  const v4CompatMatch =
+    h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i) ||
+    h.match(/^::(\d+\.\d+\.\d+\.\d+)$/i);
+  if (v4CompatMatch) {
+    let ipv4Parts: number[];
+    if (v4CompatMatch[1].includes(".")) {
+      ipv4Parts = v4CompatMatch[1].split(".").map(Number);
+    } else {
+      const hi = parseInt(v4CompatMatch[1], 16);
+      const lo = parseInt(v4CompatMatch[2], 16);
+      ipv4Parts = [(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255];
+    }
+    if (isPrivateIPv4(ipv4Parts)) return true;
   }
 
   // Parse IPv4 (standard, decimal integer, hex, octal)
@@ -234,11 +251,31 @@ export const Route = createFileRoute("/api/fetch-url")({
           return jsonResponse({ error: "Blocked host" }, 400);
         }
 
+        // Asynchronously resolve DNS to prevent DNS rebinding or domain mapping to private IPs
+        try {
+          const dns = await import("node:dns/promises");
+          const addresses = await dns.lookup(parsed.hostname, { all: true });
+          for (const addr of addresses) {
+            if (addr.family === 4) {
+              const parts = addr.address.split(".").map(Number);
+              if (isPrivateIPv4(parts)) {
+                return jsonResponse({ error: "Blocked internal IP address" }, 400);
+              }
+            } else if (addr.family === 6) {
+              if (isBlockedHost(addr.address)) {
+                return jsonResponse({ error: "Blocked internal IP address" }, 400);
+              }
+            }
+          }
+        } catch {
+          return jsonResponse({ error: "Unable to resolve target host" }, 400);
+        }
+
         const maxChars = Math.max(500, Math.min(20000, body.maxChars ?? 8000));
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
 
         try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 12000);
           const resp = await fetch(parsed.toString(), {
             method: "GET",
             redirect: "manual",
@@ -250,7 +287,6 @@ export const Route = createFileRoute("/api/fetch-url")({
                 "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5",
             },
           });
-          clearTimeout(timeout);
 
           if (resp.status >= 300 && resp.status < 400) {
             return jsonResponse({ error: "Redirects are not supported" }, 400);
@@ -288,6 +324,8 @@ export const Route = createFileRoute("/api/fetch-url")({
         } catch (err) {
           console.error("[fetch-url] error:", err);
           return jsonResponse({ error: "Fetch failed" }, 502);
+        } finally {
+          clearTimeout(timeout);
         }
       },
     },

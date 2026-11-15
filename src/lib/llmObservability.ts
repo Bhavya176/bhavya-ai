@@ -31,8 +31,9 @@ export function injectObservabilityHeaders(
   const result: Record<string, string> = { ...headers };
 
   // 1. Helicone Integration (Industry standard zero-latency proxy)
+  // Only inject Helicone credentials when the request is routed through Helicone proxy
   const heliconeKey = process.env.HELICONE_API_KEY;
-  if (heliconeKey) {
+  if (heliconeKey && config.provider === "openrouter") {
     result["Helicone-Auth"] = `Bearer ${heliconeKey.trim()}`;
     result["Helicone-User-Id"] = config.userId || "anonymous";
     result["Helicone-Property-App"] = "Bhavya-AI";

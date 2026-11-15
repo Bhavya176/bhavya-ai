@@ -283,16 +283,42 @@ export const useChatStore = create<ChatState>()(
               ...c,
               messages: c.messages.map((m) => {
                 if (m.id !== messageId) return m;
-                const variants = m.variants ?? [];
-                if (variants.length === 0) return m;
-                const cur = m.variantIndex ?? 0;
-                let next = direction === "next" ? cur + 1 : cur - 1;
-                if (next < 0) next = variants.length - 1;
-                if (next >= variants.length) next = 0;
-                const v = variants[next] ?? variants[0];
+                const rawVariants = m.variants ?? [];
+
+                // Snapshot current active message state
+                const currentVersion: MessageVersion = {
+                  content: m.content,
+                  reasoning: m.reasoning,
+                  modelId: m.modelId,
+                  modelLabel: m.modelLabel,
+                  generatedImages: m.generatedImages,
+                  createdAt: m.createdAt,
+                };
+
+                // Ensure the current active response is always included in the variants list
+                let allVariants = [...rawVariants];
+                const exists = allVariants.some(
+                  (v) => v.content === currentVersion.content && v.modelId === currentVersion.modelId,
+                );
+                if (!exists && currentVersion.content) {
+                  allVariants = [currentVersion, ...allVariants];
+                }
+
+                if (allVariants.length === 0) return m;
+
+                const curIndex = allVariants.findIndex(
+                  (v) => v.content === m.content && v.modelId === m.modelId,
+                );
+                const safeCur = curIndex >= 0 ? curIndex : (m.variantIndex ?? 0);
+                let next = direction === "next" ? safeCur + 1 : safeCur - 1;
+                if (next < 0) next = allVariants.length - 1;
+                if (next >= allVariants.length) next = 0;
+
+                const v = allVariants[next];
                 if (!v) return m;
                 return {
                   ...m,
+                  variants: allVariants,
                   content: v.content,
                   reasoning: v.reasoning,
                   modelId: v.modelId,
@@ -335,13 +361,15 @@ export const useChatStore = create<ChatState>()(
     {
       name: "chatgpt-clone-store-v1",
       storage: createJSONStorage(() => indexedDbStorage),
-      partialize: (state) => ({
-        ...state,
-        conversations: state.conversations.filter((c) => !c.isTemporary),
-        activeId: state.conversations.find((c) => c.id === state.activeId)?.isTemporary
-          ? (state.conversations.find((c) => !c.isTemporary)?.id ?? null)
-          : state.activeId,
-      }),
+      partialize: (state) => {
+        const persistedConversations = state.conversations.filter((c) => !c.isTemporary);
+        const activeExists = persistedConversations.some((c) => c.id === state.activeId);
+        return {
+          ...state,
+          conversations: persistedConversations,
+          activeId: activeExists ? state.activeId : (persistedConversations[0]?.id ?? null),
+        };
+      },
     },
   ),
 );

@@ -89,6 +89,44 @@ ${c.cyan}${c.bold}╔═══════════════════�
   );
 }
 
+function promptPassword(promptText: string): Promise<string> {
+  return new Promise((resolve) => {
+    process.stdout.write(promptText);
+    const stdin = process.stdin;
+    const isTTY = Boolean(stdin.isTTY);
+    if (isTTY) stdin.setRawMode(true);
+    stdin.resume();
+    let pass = "";
+
+    const onData = (chunk: Buffer) => {
+      const str = chunk.toString();
+      for (const char of str) {
+        if (char === "\r" || char === "\n" || char === "\u0004") {
+          if (isTTY) stdin.setRawMode(false);
+          stdin.pause();
+          stdin.removeListener("data", onData);
+          process.stdout.write("\n");
+          resolve(pass);
+          return;
+        } else if (char === "\u0003") {
+          // Ctrl+C
+          process.exit(1);
+        } else if (char === "\u007f" || char === "\b") {
+          // Backspace
+          if (pass.length > 0) {
+            pass = pass.slice(0, -1);
+            process.stdout.write("\b \b");
+          }
+        } else {
+          pass += char;
+          process.stdout.write("*");
+        }
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
 async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Promise<boolean> {
   console.log(`\n${c.cyan}${c.bold}Sign in with your Bhavya AI web credentials:${c.reset}`);
   let email = "";
@@ -99,7 +137,7 @@ async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Prom
       console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
       return false;
     }
-    password = await rl.question(`${c.cyan}Password:${c.reset} `);
+    password = await promptPassword(`${c.cyan}Password:${c.reset} `);
     if (!password) {
       console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
       return false;

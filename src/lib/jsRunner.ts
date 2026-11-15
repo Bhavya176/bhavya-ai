@@ -19,9 +19,32 @@ self.onmessage = async (ev) => {
     try { return JSON.stringify(v); } catch { return String(v); }
   }
 
-  // Block dangerous globals.
-  const blocked = ["fetch","XMLHttpRequest","WebSocket","importScripts","Worker","postMessage"];
-  // We can't fully delete them, but we shadow them in the eval scope below.
+  // Save real postMessage reference before neutralizing globals
+  const realPostMessage = self.postMessage.bind(self);
+
+  // Permanently neutralize dangerous globals on self and prototype
+  const dangerous = [
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "importScripts",
+    "Worker",
+    "indexedDB",
+    "caches",
+    "BroadcastChannel",
+    "SharedWorker",
+    "postMessage"
+  ];
+  for (const prop of dangerous) {
+    try {
+      Object.defineProperty(self, prop, { value: undefined, writable: false, configurable: false });
+    } catch {}
+    try {
+      if (typeof WorkerGlobalScope !== "undefined" && WorkerGlobalScope.prototype) {
+        Object.defineProperty(WorkerGlobalScope.prototype, prop, { value: undefined, writable: false, configurable: false });
+      }
+    } catch {}
+  }
 
   let result;
   let error = null;
@@ -29,17 +52,17 @@ self.onmessage = async (ev) => {
   try {
     // Wrap as async to allow await + return last expression.
     const fn = new Function(
-      "console","fetch","XMLHttpRequest","WebSocket","importScripts","Worker",
+      "console","fetch","XMLHttpRequest","WebSocket","importScripts","Worker","indexedDB","postMessage",
       "return (async () => { " + code + " \\n })();"
     );
     result = await Promise.race([
-      fn(proxyConsole, undefined, undefined, undefined, undefined, undefined),
+      fn(proxyConsole, undefined, undefined, undefined, undefined, undefined, undefined, undefined),
       new Promise((_, rej) => setTimeout(() => rej(new Error("Timeout after " + timeoutMs + "ms")), timeoutMs)),
     ]);
   } catch (e) {
     error = (e && e.message) ? e.message : String(e);
   }
-  self.postMessage({
+  realPostMessage({
     logs,
     result: stringify(result),
     error,

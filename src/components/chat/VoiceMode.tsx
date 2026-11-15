@@ -296,15 +296,15 @@ export function VoiceMode({
     },
   );
 
-  // Auto-listen when in idle state
+  // Auto-listen when in idle state without active errors
   useEffect(() => {
-    if (phase === "idle" && srOk && !muted) {
+    if (phase === "idle" && srOk && !muted && !error) {
       setPhase("listening");
       setTranscript("");
       latestTranscriptRef.current = "";
       startSR(voiceLang);
     }
-  }, [phase, srOk, muted, startSR, voiceLang]);
+  }, [phase, srOk, muted, error, startSR, voiceLang]);
 
   const handleInterruptOrToggle = () => {
     if (silenceTimerRef.current) {
@@ -313,6 +313,7 @@ export function VoiceMode({
     }
 
     if (phase === "speaking") {
+      abortRef.current?.abort();
       cancelTTS();
       setPhase("listening");
       setTranscript("");

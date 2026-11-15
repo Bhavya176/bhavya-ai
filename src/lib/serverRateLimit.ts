@@ -17,9 +17,13 @@ function purgeExpired(now: number) {
   }
   // Hard cap to prevent unbounded growth in high-traffic flood attacks
   if (entries.size > 2000) {
+    // Only evict entries that are already reset or have lowest usage, never active throttled callers
+    const sorted = Array.from(entries.entries()).sort((a, b) => a[1].resetAt - b[1].resetAt);
     let excess = entries.size - 1000;
-    for (const key of entries.keys()) {
+    for (const [key, entry] of sorted) {
       if (excess-- <= 0) break;
+      // Do not evict actively rate-limited entries whose window has not expired
+      if (entry.resetAt > now && entry.count >= 20) continue;
       entries.delete(key);
     }
   }

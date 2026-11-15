@@ -51,15 +51,15 @@ async function handler({ request }: { request: Request }) {
   // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
   // or strictly in local development (when no secret is configured).
   const isDev = process.env.NODE_ENV === "development";
-  const isAuthorized =
-    (Boolean(secret) && provided === secret) || Boolean(authUser) || (!secret && isDev);
+  const hasValidSecret = Boolean(secret) && provided === secret;
+  const isAuthorized = hasValidSecret || Boolean(authUser) || (!secret && isDev);
 
   if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
   }
 
   const since = Date.now() - lastRunAt;
-  if (since < COOLDOWN_MS && !provided) {
+  if (since < COOLDOWN_MS && !hasValidSecret) {
     return Response.json(
       { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
       { status: 429 },
@@ -228,7 +228,9 @@ async function fetchGroqModels(): Promise<RegistryRow[]> {
     clearTimeout(timeout);
   }
 
-  if (!res.ok) return [];
+  if (!res.ok) {
+    throw new Error(`Groq models endpoint responded with status ${res.status}`);
+  }
   const body = (await res.json().catch(() => ({}))) as { data?: GroqModel[] };
   const models = body.data ?? [];
   const now = new Date().toISOString();

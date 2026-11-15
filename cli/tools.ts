@@ -319,7 +319,20 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
 function isSafeWorkspacePath(cwd: string, targetPath: string): boolean {
   const resolvedTarget = path.resolve(cwd, targetPath);
   const resolvedCwd = path.resolve(cwd);
-  return resolvedTarget === resolvedCwd || resolvedTarget.startsWith(resolvedCwd + path.sep);
+  if (resolvedTarget !== resolvedCwd && !resolvedTarget.startsWith(resolvedCwd + path.sep)) {
+    return false;
+  }
+  // Check for symlinks pointing outside the workspace boundary
+  try {
+    if (fs.existsSync(resolvedTarget)) {
+      const realTarget = fs.realpathSync(resolvedTarget);
+      const realCwd = fs.realpathSync(resolvedCwd);
+      return realTarget === realCwd || realTarget.startsWith(realCwd + path.sep);
+    }
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 const DANGEROUS_COMMAND_PATTERNS = [
@@ -330,6 +343,21 @@ const DANGEROUS_COMMAND_PATTERNS = [
   /:()\s*{\s*:\s*\|\s*:\s*&\s*};\s*:/,
   />\s*(\/dev\/sd|\/dev\/disk|\/dev\/nvme)/i,
 ];
+
+function matchesGlob(name: string, pat: string): boolean {
+  if (!pat) return true;
+  const cleanPat = pat.toLowerCase();
+  const cleanName = name.toLowerCase();
+  if (cleanPat.includes("*")) {
+    const escaped = cleanPat.replace(/[-/\\^$+?.()|[\]{}]/g, "\\$&").replace(/\*/g, ".*");
+    try {
+      return new RegExp("^" + escaped + "$").test(cleanName) || new RegExp(escaped).test(cleanName);
+    } catch {
+      return cleanName.includes(cleanPat);
+    }
+  }
+  return cleanName.includes(cleanPat);
+}
 
 export async function executeCliTool(
   name: string,
@@ -438,11 +466,12 @@ export async function executeCliTool(
         }
 
         // Apply replacement (handling normalized version if exact match failed on line breaks)
+        // Use a replacer function () => newText to avoid special character ($1, $&, etc.) interpolation
         let updated: string;
         if (current.includes(oldText)) {
-          updated = current.replace(oldText, newText);
+          updated = current.replace(oldText, () => newText);
         } else {
-          updated = normalizedCurrent.replace(normalizedOld, newText);
+          updated = normalizedCurrent.replace(normalizedOld, () => newText);
         }
 
         fs.writeFileSync(fullPath, updated, "utf8");
@@ -475,8 +504,8 @@ export async function executeCliTool(
               if (entry.isDirectory()) {
                 walk(full);
               } else if (
-                entry.name.toLowerCase().includes(pattern) ||
-                rel.toLowerCase().includes(pattern)
+                matchesGlob(entry.name, pattern) ||
+                matchesGlob(rel, pattern)
               ) {
                 matches.push(rel);
               }
@@ -500,33 +529,68 @@ export async function executeCliTool(
 
       case "search_files": {
         const query = String(args.query || "").trim();
-        const pattern = String(args.file_pattern || "").trim();
+        const pattern = String(args.file_pattern || "").trim().toLowerCase();
         if (!query) return { success: false, output: "Search query cannot be empty." };
 
-        const escapedQuery = query.replace(/"/g, '\\"');
-        const includeArg = pattern ? `--include="${pattern}"` : "";
-        const cmd = `grep -rnI --exclude-dir={node_modules,.git,dist,build,.next,.turbo,coverage,.vinxi} ${includeArg} "${escapedQuery}" . | head -n 35`;
+        const matches: string[] = [];
+        const maxMatches = 35;
 
-        return new Promise((resolve) => {
-          exec(cmd, { cwd, maxBuffer: 1024 * 1024, timeout: 15000 }, (error, stdout, stderr) => {
-            const raw = stdout || stderr || "";
-            const clean = stripAnsi(raw).trim();
-            if (!clean || (error && !stdout)) {
-              return resolve({ success: true, output: `No matches found for query: "${query}"` });
+        // Native safe recursive file search without invoking shell interpolation
+        function searchWalk(dir: string) {
+          if (matches.length >= maxMatches) return;
+          try {
+            const entries = fs.readdirSync(dir, { withFileTypes: true });
+            for (const entry of entries) {
+              if (matches.length >= maxMatches) break;
+              if (IGNORE_PATTERNS.includes(entry.name)) continue;
+
+              const full = path.join(dir, entry.name);
+              const rel = path.relative(cwd, full);
+
+              if (entry.isDirectory()) {
+                searchWalk(full);
+              } else if (entry.isFile()) {
+                if (
+                  pattern &&
+                  !matchesGlob(entry.name, pattern) &&
+                  !matchesGlob(rel, pattern)
+                ) {
+                  continue;
+                }
+                try {
+                  const stat = fs.statSync(full);
+                  if (stat.size > 2 * 1024 * 1024) continue; // Skip files > 2MB
+                  const content = fs.readFileSync(full, "utf8");
+                  if (content.includes(query)) {
+                    const lines = content.split("\n");
+                    for (let idx = 0; idx < lines.length; idx++) {
+                      if (lines[idx].includes(query)) {
+                        const linePreview = lines[idx].trim().slice(0, 180);
+                        matches.push(`${rel}:${idx + 1}: ${linePreview}`);
+                        if (matches.length >= maxMatches) break;
+                      }
+                    }
+                  }
+                } catch {
+                  /* ignore unreadable or binary files */
+                }
+              }
             }
+          } catch {
+            /* ignore inaccessible dirs */
+          }
+        }
 
-            // Shorten lines if individual lines are massive
-            const formatted = clean
-              .split("\n")
-              .map((line) => (line.length > 200 ? `${line.slice(0, 200)}...` : line))
-              .join("\n");
+        searchWalk(cwd);
 
-            resolve({
-              success: true,
-              output: `Search Results (top matches):\n${formatted}`,
-            });
-          });
-        });
+        if (matches.length === 0) {
+          return { success: true, output: `No matches found for query: "${query}"` };
+        }
+
+        return {
+          success: true,
+          output: `Search Results (${matches.length} matches):\n${matches.map((m) => `  ${m}`).join("\n")}`,
+        };
       }
 
       case "run_command": {
@@ -544,8 +608,15 @@ export async function executeCliTool(
         }
 
         const startTime = Date.now();
+        const safeEnv = { ...process.env };
+        delete safeEnv.SUPABASE_SERVICE_ROLE_KEY;
+        delete safeEnv.HOOK_REFRESH_SECRET;
+
         return new Promise((resolve) => {
-          exec(cmd, { cwd, timeout: 60000, maxBuffer: 5 * 1024 * 1024 }, (err, stdout, stderr) => {
+          exec(
+            cmd,
+            { cwd, env: safeEnv, timeout: 60000, maxBuffer: 5 * 1024 * 1024 },
+            (err, stdout, stderr) => {
             const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
             const cleanOut = stripAnsi(stdout || "").trim();
             const cleanErr = stripAnsi(stderr || "").trim();

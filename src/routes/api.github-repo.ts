@@ -138,9 +138,27 @@ async function fetchTextFile(
       },
     );
     if (!r.ok) return null;
-    const text = await r.text();
-    const truncated = text.length > maxChars;
-    return { path, content: truncated ? text.slice(0, maxChars) : text, truncated };
+    const reader = r.body?.getReader();
+    if (!reader) return null;
+    const maxBytes = Math.min(maxChars * 4, 500_000);
+    const chunks: Uint8Array[] = [];
+    let bytesRead = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        bytesRead += value.byteLength;
+        chunks.push(value);
+        if (bytesRead >= maxBytes) {
+          reader.cancel().catch(() => {});
+          break;
+        }
+      }
+    }
+    const fullBuffer = Buffer.concat(chunks.map((c) => Buffer.from(c)));
+    const text = new TextDecoder().decode(fullBuffer);
+    const truncated = text.length > maxChars || bytesRead >= maxBytes;
+    return { path, content: text.slice(0, maxChars), truncated };
   } catch {
     return null;
   } finally {
@@ -201,7 +219,20 @@ export const Route = createFileRoute("/api/github-repo")({
             );
           }
 
-          const meta = (await metaRes.json()) as GitHubRepository;
+          const meta = (await metaRes.json()) as GitHubRepository & {
+            private?: boolean;
+            visibility?: string;
+          };
+
+          // Protect private repositories: do not expose private repo contents or tree
+          // even if the server GitHub token has access to private repositories.
+          if (meta.private || (meta.visibility && meta.visibility !== "public")) {
+            return jsonResponse(
+              { error: `Repository ${owner}/${repo} not found or is private.` },
+              404,
+            );
+          }
+
           const branch = String(meta.default_branch || "main");
 
           if (action === "file") {

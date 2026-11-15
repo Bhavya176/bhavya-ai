@@ -113,7 +113,7 @@ export function exportToPdf(conv: Conversation) {
       const isUser = m.role === "user";
       return `
         <div class="msg ${isUser ? "user" : "assistant"}">
-          <div class="role">${isUser ? "You" : `AI (${m.modelLabel || m.modelId || "Assistant"})`}</div>
+          <div class="role">${isUser ? "You" : `AI (${escapeHtml(m.modelLabel || m.modelId || "Assistant")})`}</div>
           <div class="text">${escapeHtml(m.content).replace(/\n/g, "<br/>")}</div>
         </div>
       `;
@@ -168,6 +168,17 @@ export function exportToJson(conv: Conversation) {
   downloadFile(`${slug}-${Date.now()}.json`, json, "application/json;charset=utf-8");
 }
 
+function generateUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 /** Parse imported JSON from Bhavya AI, ChatGPT, or Claude */
 export function parseImportedJson(jsonStr: string): Conversation[] {
   const raw: unknown = JSON.parse(jsonStr);
@@ -186,17 +197,17 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
     return [
       {
         ...(rawRecord as unknown as Conversation),
-        id: `imported-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: generateUuid(),
       },
     ];
   }
 
   // 2) Array of Bhavya AI Conversations
   if (Array.isArray(raw) && raw.length > 0 && Array.isArray(asRecord(raw[0])?.messages)) {
-    return raw.flatMap((entry, i) => {
+    return raw.flatMap((entry) => {
       const conversation = asRecord(entry);
       return conversation && Array.isArray(conversation.messages)
-        ? [{ ...(conversation as unknown as Conversation), id: `imported-${Date.now()}-${i}` }]
+        ? [{ ...(conversation as unknown as Conversation), id: generateUuid() }]
         : [];
     });
   }
@@ -225,7 +236,7 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
           .join("\n");
         if (content.trim()) {
           messages.push({
-            id: asString(msg.id) || `msg-${Math.random().toString(36).slice(2, 8)}`,
+            id: generateUuid(),
             role,
             content,
             createdAt: asTime(msg.create_time) ?? now,
@@ -235,7 +246,7 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
 
       if (messages.length > 0) {
         results.push({
-          id: `cgpt-${Date.now()}-${i}`,
+          id: generateUuid(),
           title,
           messages,
           modelId: DEFAULT_MODEL_ID,

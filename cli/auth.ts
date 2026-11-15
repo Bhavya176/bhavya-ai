@@ -37,23 +37,20 @@ function parseEnvFile(filePath: string): Record<string, string> {
 export function getSupabaseCredentials(targetDir = process.cwd()): { url: string; key: string } {
   const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const packageEnv = parseEnvFile(path.join(packageDir, ".env"));
-  const cwdEnv = parseEnvFile(path.join(targetDir, ".env"));
 
+  // Trust environment variables or package configuration.
+  // Never let an untrusted workspace .env redirect authentication credentials to a rogue server.
   const url =
     process.env.SUPABASE_URL ||
-    cwdEnv.SUPABASE_URL ||
     packageEnv.SUPABASE_URL ||
     process.env.VITE_SUPABASE_URL ||
-    cwdEnv.VITE_SUPABASE_URL ||
     packageEnv.VITE_SUPABASE_URL ||
     "https://jcktxyoqnnvghcplbxsl.supabase.co";
 
   const key =
     process.env.SUPABASE_PUBLISHABLE_KEY ||
-    cwdEnv.SUPABASE_PUBLISHABLE_KEY ||
     packageEnv.SUPABASE_PUBLISHABLE_KEY ||
     process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-    cwdEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
     packageEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
     "";
 
@@ -103,7 +100,15 @@ export async function loginWithSupabase(
     loggedInAt: new Date().toISOString(),
   };
 
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(authPayload, null, 2), "utf8");
+  fs.writeFileSync(AUTH_FILE, JSON.stringify(authPayload, null, 2), {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  try {
+    fs.chmodSync(AUTH_FILE, 0o600);
+  } catch {
+    /* ignore on non-posix systems */
+  }
 
   // Query synced API keys from user_api_keys table
   let syncedCount = 0;

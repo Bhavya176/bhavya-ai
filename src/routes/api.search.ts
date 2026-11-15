@@ -166,7 +166,8 @@ export const Route = createFileRoute("/api/search")({
         const userId = await getAuthenticatedUserId(request);
         const clientIp =
           request.headers.get("cf-connecting-ip") ||
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+          request.headers.get("x-real-ip") ||
+          request.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ||
           "anonymous";
 
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;

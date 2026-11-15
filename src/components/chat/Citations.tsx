@@ -3,8 +3,18 @@ import { ExternalLink, Globe, Sparkles, Check, Copy, ChevronDown, ChevronUp } fr
 import { Button } from "@/components/ui/button";
 import type { Citation } from "@/lib/types";
 
+function isSafeUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 function faviconFor(url: string): string {
   try {
+    if (!isSafeUrl(url)) return "";
     const u = new URL(url);
     return `https://www.google.com/s2/favicons?domain=${u.hostname}&sz=64`;
   } catch {
@@ -14,6 +24,7 @@ function faviconFor(url: string): string {
 
 function hostFor(url: string): string {
   try {
+    if (!isSafeUrl(url)) return url;
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
     return url;
@@ -24,10 +35,11 @@ export function Citations({ items }: { items: Citation[] }) {
   const [expanded, setExpanded] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
 
-  if (!items || items.length === 0) return null;
+  const safeItems = (items || []).filter((c) => c && isSafeUrl(c.url));
+  if (safeItems.length === 0) return null;
 
   const openAll = () => {
-    for (const c of items) window.open(c.url, "_blank", "noopener,noreferrer");
+    for (const c of safeItems) window.open(c.url, "_blank", "noopener,noreferrer");
   };
 
   const copyLink = async (e: React.MouseEvent, url: string) => {
@@ -42,7 +54,7 @@ export function Citations({ items }: { items: Citation[] }) {
     }
   };
 
-  const visible = expanded ? items : items.slice(0, 4);
+  const visible = expanded ? safeItems : safeItems.slice(0, 4);
 
   return (
     <div className="mt-3.5 rounded-2xl border border-border/80 bg-muted/25 p-3.5 shadow-2xs backdrop-blur-xs">

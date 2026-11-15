@@ -222,20 +222,31 @@ async function streamRound(
           choice?.delta?.content ?? choice?.delta?.text ?? choice?.message?.content ?? choice?.text;
 
         if (content) {
-          if (content.includes("<think>")) {
-            inThinkTag = true;
-            const [before, after] = content.split("<think>");
-            if (before) pushDelta(before);
-            if (after && onReasoning) pushReasoning(after);
-          } else if (content.includes("</think>")) {
-            inThinkTag = false;
-            const [thinkPart, resultPart] = content.split("</think>");
-            if (thinkPart && onReasoning) pushReasoning(thinkPart);
-            if (resultPart) pushDelta(resultPart);
-          } else if (inThinkTag) {
-            if (onReasoning) pushReasoning(content);
-          } else {
-            pushDelta(content);
+          let remaining = content;
+          while (remaining.length > 0) {
+            if (!inThinkTag) {
+              const idx = remaining.indexOf("<think>");
+              if (idx !== -1) {
+                const before = remaining.slice(0, idx);
+                if (before) pushDelta(before);
+                inThinkTag = true;
+                remaining = remaining.slice(idx + 7);
+              } else {
+                pushDelta(remaining);
+                remaining = "";
+              }
+            } else {
+              const idx = remaining.indexOf("</think>");
+              if (idx !== -1) {
+                const thinkPart = remaining.slice(0, idx);
+                if (thinkPart && onReasoning) pushReasoning(thinkPart);
+                inThinkTag = false;
+                remaining = remaining.slice(idx + 8);
+              } else {
+                if (onReasoning) pushReasoning(remaining);
+                remaining = "";
+              }
+            }
           }
         }
 
@@ -339,12 +350,20 @@ async function streamRound(
     }
   } catch (err) {
     flushBatched();
+    try {
+      resp.body?.cancel().catch(() => {});
+    } catch {}
     if ((err as Error).name === "AbortError")
       return { ok: false, error: "Cancelled", toolCalls: toolAcc };
     const msg = (err as Error).message || "Stream interrupted";
     return { ok: false, error: msg, toolCalls: toolAcc };
   } finally {
     flushBatched();
+    try {
+      reader.releaseLock();
+    } catch {
+      /* ignore */
+    }
   }
 
   return { ok: true, finishReason, toolCalls: toolAcc };

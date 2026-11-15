@@ -49,7 +49,8 @@ const EXTENSION_MAP: Record<string, string> = {
  * React/TSX/JSX code live with Tailwind CSS, Lucide icons, and error handling.
  */
 function buildReactSandboxHtml(code: string): string {
-  const escapedCode = JSON.stringify(code);
+  // Escape any </script> tags to prevent script breakout in the inline Babel script
+  const escapedCode = JSON.stringify(code).replace(/<\/script>/gi, "<\\/script>");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -375,7 +376,7 @@ export function ArtifactsCanvas() {
                     key={iframeKey}
                     srcDoc={buildReactSandboxHtml(localCode)}
                     title="React Sandbox Live Preview"
-                    sandbox="allow-scripts allow-forms allow-modals"
+                    sandbox="allow-scripts"
                     className="h-full w-full border-0"
                   />
                 </div>
@@ -392,7 +393,7 @@ export function ArtifactsCanvas() {
                     key={iframeKey}
                     srcDoc={localCode}
                     title="Canvas Live Preview"
-                    sandbox="allow-scripts allow-forms"
+                    sandbox="allow-scripts"
                     className="h-full w-full border-0"
                   />
                 </div>

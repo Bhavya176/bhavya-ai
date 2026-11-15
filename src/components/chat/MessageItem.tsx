@@ -197,23 +197,31 @@ export const MessageItem = memo(function MessageItem({
             {cleanContent && <Markdown content={cleanContent} streaming={isStreaming && isLast} />}
             {message.generatedImages && message.generatedImages.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
-                {message.generatedImages.map((img, i) => (
-                  <a
-                    key={i}
-                    href={img.dataUrl}
-                    download={`generated-${message.id}-${i}.png`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block overflow-hidden rounded-xl border border-border hover:opacity-90 transition-opacity"
-                    title="Click to open / right-click to save"
-                  >
-                    <img
-                      src={img.dataUrl}
-                      alt={`Generated image ${i + 1}`}
-                      className="max-h-[480px] max-w-full object-contain bg-muted"
-                    />
-                  </a>
-                ))}
+                {message.generatedImages
+                  .filter(
+                    (img) =>
+                      img?.dataUrl &&
+                      (img.dataUrl.startsWith("data:image/") ||
+                        img.dataUrl.startsWith("https://") ||
+                        img.dataUrl.startsWith("http://")),
+                  )
+                  .map((img, i) => (
+                    <a
+                      key={i}
+                      href={img.dataUrl}
+                      download={`generated-${message.id}-${i}.png`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block overflow-hidden rounded-xl border border-border hover:opacity-90 transition-opacity"
+                      title="Click to open / right-click to save"
+                    >
+                      <img
+                        src={img.dataUrl}
+                        alt={`Generated image ${i + 1}`}
+                        className="max-h-[480px] max-w-full object-contain bg-muted"
+                      />
+                    </a>
+                  ))}
               </div>
             )}
             {!cleanContent &&

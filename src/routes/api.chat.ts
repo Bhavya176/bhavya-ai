@@ -70,7 +70,7 @@ const toolCallSchema = z.object({
 
 const inboundMessageSchema = z.object({
   role: z.enum(["system", "user", "assistant", "tool"]),
-  content: z.string().max(120_000).default(""),
+  content: z.string().max(120_000).nullish().default(""),
   images: z
     .array(z.object({ dataUrl: z.string().max(4_000_000) }))
     .max(4)
@@ -93,7 +93,7 @@ const inboundMessageSchema = z.object({
 
 const chatBodySchema = z.object({
   provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "ollama"]),
-  modelId: z.string().min(1).max(200),
+  modelId: z.string().min(1).max(200).regex(/^[a-zA-Z0-9_\-\.\:\/]+$/),
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
   maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
@@ -114,7 +114,21 @@ const chatBodySchema = z.object({
     .optional(),
 });
 
-const serverModelIds = new Set(MODELS.map((model) => `${model.provider}:${model.modelId}`));
+// Whitelist only free / curated server models for server key usage to prevent
+// unauthorized consumption of server credits on BYOK paid models.
+const serverModelIds = new Set(
+  MODELS.filter((model) => {
+    if (model.provider === "openrouter") {
+      return (
+        model.badge === "100% Free" ||
+        model.badge === "Free" ||
+        model.modelId.endsWith(":free") ||
+        model.modelId === "openrouter/free"
+      );
+    }
+    return true;
+  }).map((model) => `${model.provider}:${model.modelId}`),
+);
 
 const PROVIDER_CONFIG: Record<
   Provider,
@@ -411,9 +425,17 @@ export const Route = createFileRoute("/api/chat")({
             const match = peek.match(/use this slug instead:\s*([-a-zA-Z0-9_./]+)/i);
             if (match && match[1]) {
               const suggestedSlug = match[1].trim();
-              console.log(`[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`);
-              const retryBody = { ...upstreamBody, model: suggestedSlug };
-              upstream = await doFetch(retryBody);
+              // Prevent server key bypass: only retry with suggested slug if user has their own key
+              // OR if the suggested slug is explicitly in the server whitelist.
+              if (!userKey && !serverModelIds.has(`${provider}:${suggestedSlug}`)) {
+                console.warn(
+                  `[chat] Suggested slug '${suggestedSlug}' is not in serverModelIds whitelist; skipping server-key retry.`,
+                );
+              } else {
+                console.log(`[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`);
+                const retryBody = { ...upstreamBody, model: suggestedSlug };
+                upstream = await doFetch(retryBody);
+              }
             }
           }
 
@@ -509,7 +531,7 @@ export const Route = createFileRoute("/api/chat")({
               401,
             );
           }
-          // Try to extract a useful upstream message
+          // Try to extract a useful upstream message, ensuring sensitive keys/tokens are sanitized
           let detail = "";
           try {
             const parsed = JSON.parse(errText);
@@ -518,6 +540,10 @@ export const Route = createFileRoute("/api/chat")({
           } catch {
             detail = errText.slice(0, 300);
           }
+          // Sanitize any bearer tokens, authorization headers or private URLs from error text
+          detail = detail
+            .replace(/bearer\s+[a-z0-9_\-\.]+/gi, "Bearer [REDACTED]")
+            .replace(/key=[a-z0-9_\-]+/gi, "key=[REDACTED]");
           return jsonResponse(
             { error: `${cfg.label} error ${upstream.status}${detail ? `: ${detail}` : ""}` },
             upstream.status,

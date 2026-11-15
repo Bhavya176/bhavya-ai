@@ -53,6 +53,7 @@ function UsagePage() {
       return;
     }
     setLoading(true);
+    setErr(null);
     fetchUsage(days)
       .then(setRows)
       .catch((e) => setErr(e?.message ?? "Failed to load usage"))

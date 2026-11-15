@@ -160,6 +160,7 @@ export function getFallbackModel(
   allModels: ModelDef[],
   apiKeys: Partial<Record<Provider, string>>,
   health?: ModelHealth | null,
+  excludedModelIds?: Set<string>,
 ): ModelDef | null {
   const modelMap = new Map(allModels.map((m) => [m.id, m]));
   const failedDef = modelMap.get(failedModelId);
@@ -183,7 +184,7 @@ export function getFallbackModel(
   ];
 
   for (const cid of candidateIds) {
-    if (cid === failedModelId) continue;
+    if (cid === failedModelId || excludedModelIds?.has(cid)) continue;
     const candidate = modelMap.get(cid);
     if (!candidate) continue;
 

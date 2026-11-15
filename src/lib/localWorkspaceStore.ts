@@ -83,6 +83,28 @@ async function resolveFileHandle(
     throw new Error("Invalid file path specified.");
   }
 
+  // Block access to sensitive credential and system files
+  const SENSITIVE_NAMES = new Set([
+    ".env",
+    ".git",
+    ".ssh",
+    "id_rsa",
+    "id_ed25519",
+    ".npmrc",
+    ".aws",
+    ".bhavya-code.env",
+    ".bhavya-code.auth.json",
+  ]);
+  for (const part of [...parts, fileName]) {
+    const lower = part.toLowerCase();
+    if (
+      SENSITIVE_NAMES.has(lower) ||
+      (lower.startsWith(".env") && !lower.endsWith(".example"))
+    ) {
+      throw new Error(`Security Error: Access to sensitive file '${part}' is prohibited.`);
+    }
+  }
+
   let currentDir = rootHandle;
   for (const part of parts) {
     if (!part || part === ".") continue;

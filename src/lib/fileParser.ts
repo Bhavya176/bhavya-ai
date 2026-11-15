@@ -91,14 +91,25 @@ export function parseCSVText(
   return { headers, rows };
 }
 
+function escapeTableCell(cell: string): string {
+  return String(cell ?? "")
+    .replace(/\|/g, "\\|")
+    .replace(/\r?\n/g, " ")
+    .trim();
+}
+
 /** Convert table data to Markdown table string for LLM context. */
 export function tableToMarkdown(headers: string[], rows: string[][], maxRows = 100): string {
   if (headers.length === 0) return "";
-  const headerLine = `| ${headers.join(" | ")} |`;
-  const separatorLine = `| ${headers.map(() => "---").join(" | ")} |`;
+  const cleanHeaders = headers.map(escapeTableCell);
+  const headerLine = `| ${cleanHeaders.join(" | ")} |`;
+  const separatorLine = `| ${cleanHeaders.map(() => "---").join(" | ")} |`;
   const dataRows = rows
     .slice(0, maxRows)
-    .map((row) => `| ${headers.map((_, i) => (row[i] !== undefined ? row[i] : "")).join(" | ")} |`);
+    .map(
+      (row) =>
+        `| ${headers.map((_, i) => escapeTableCell(row[i] !== undefined ? row[i] : "")).join(" | ")} |`,
+    );
 
   let md = `${headerLine}\n${separatorLine}\n${dataRows.join("\n")}`;
   if (rows.length > maxRows) {

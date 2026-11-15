@@ -395,7 +395,7 @@ export function useCloudSync() {
             } catch (err) {
               console.warn("[cloudSync] Conversation upsert failed:", err);
             }
-          }, 1200);
+          }, 400);
           debounceTimers.current.set(convKey, t);
         }
 
@@ -433,13 +433,34 @@ export function useCloudSync() {
             const key = `msg:${m.id}`;
             const existing = debounceTimers.current.get(key);
             if (existing) clearTimeout(existing);
-            const t = setTimeout(() => {
+            const t = setTimeout(async () => {
               debounceTimers.current.delete(key);
-              const currentMsg = useChatStore
-                .getState()
-                .conversations.find((x) => x.id === c.id)
-                ?.messages.find((x) => x.id === m.id);
+              const currentConv = useChatStore.getState().conversations.find((x) => x.id === c.id);
+              const currentMsg = currentConv?.messages.find((x) => x.id === m.id);
               if (!currentMsg) return;
+
+              // If new, ensure parent conversation is committed first to prevent foreign key errors
+              if (isNew && currentConv) {
+                try {
+                  await supabase.from("conversations").upsert(
+                    {
+                      id: currentConv.id,
+                      user_id: uid,
+                      title: currentConv.title,
+                      model_id: currentConv.modelId,
+                      system_prompt: currentConv.systemPrompt ?? null,
+                      temperature: currentConv.temperature ?? null,
+                      max_tokens: currentConv.maxTokens ?? null,
+                      created_at: new Date(currentConv.createdAt).toISOString(),
+                      updated_at: new Date(currentConv.updatedAt).toISOString(),
+                    },
+                    { onConflict: "id" },
+                  );
+                } catch {
+                  /* fallback, safeUpsertMessages will proceed */
+                }
+              }
+
               const row = {
                 id: currentMsg.id,
                 conversation_id: c.id,

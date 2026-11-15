@@ -218,6 +218,14 @@ export function saveGlobalKey(envVar: string, keyValue: string): string {
   }
   const lines = content.split("\n").filter((l) => !l.startsWith(`${envVar}=`));
   lines.push(`${envVar}="${keyValue.trim()}"`);
-  fs.writeFileSync(filePath, lines.filter(Boolean).join("\n") + "\n", "utf8");
+  fs.writeFileSync(filePath, lines.filter(Boolean).join("\n") + "\n", {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    /* ignore on non-posix systems */
+  }
   return filePath;
 }

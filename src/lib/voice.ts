@@ -362,7 +362,10 @@ export function useSpeechSynthesis() {
           : onEndOrOptions || {};
 
       const cleanText = cleanTextForSpeech(text);
-      if (!cleanText) return;
+      if (!cleanText) {
+        options.onEndCallback?.();
+        return;
+      }
 
       const u = new SpeechSynthesisUtterance(cleanText);
       u.rate = options.rate ?? 1.1; // Default slightly crisper natural pace
