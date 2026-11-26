@@ -3,7 +3,6 @@
 // Called by daily scheduler or triggered on-demand from Settings.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
 
 interface ORModel {
   id: string;
@@ -46,13 +45,12 @@ let lastRunAt = 0;
 async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
-  const authUser = await getAuthenticatedUserId(request).catch(() => null);
 
   // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
   // or strictly in local development (when no secret is configured).
   const isDev = process.env.NODE_ENV === "development";
   const hasValidSecret = Boolean(secret) && provided === secret;
-  const isAuthorized = hasValidSecret || Boolean(authUser) || (!secret && isDev);
+  const isAuthorized = hasValidSecret || (!secret && isDev);
 
   if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });

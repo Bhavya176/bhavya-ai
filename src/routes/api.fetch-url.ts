@@ -211,6 +211,7 @@ export const Route = createFileRoute("/api/fetch-url")({
     handlers: {
       POST: async ({ request }) => {
         const userId = await getAuthenticatedUserId(request);
+        if (!userId) return jsonResponse({ error: "Please sign in to fetch webpages" }, 401);
         const clientIp =
           request.headers.get("cf-connecting-ip") ||
           request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
