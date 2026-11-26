@@ -4,7 +4,8 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
+import { isBlockedHost, isPrivateIPv4 } from "@/lib/ssrfGuard";
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -56,136 +57,6 @@ function htmlToText(html: string): { title: string; description: string; text: s
   return { title, description, text };
 }
 
-function isPrivateIPv4(ipParts: number[]): boolean {
-  if (ipParts.length !== 4) return true;
-  const [a, b, c] = ipParts;
-  if (ipParts.some((p) => isNaN(p) || p < 0 || p > 255)) return true;
-
-  // 0.0.0.0/8 (Broadcast/Current network)
-  if (a === 0) return true;
-  // 10.0.0.0/8 (Private network)
-  if (a === 10) return true;
-  // 100.64.0.0/10 (Shared Address Space / CGNAT)
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  // 127.0.0.0/8 (Loopback)
-  if (a === 127) return true;
-  // 169.254.0.0/16 (Link-local & Cloud Metadata)
-  if (a === 169 && b === 254) return true;
-  // 172.16.0.0/12 (Private network: 172.16.0.0 - 172.31.255.255)
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  // 192.0.0.0/24 (IETF Protocol Assignments)
-  if (a === 192 && b === 0 && c === 0) return true;
-  // 192.0.2.0/24 (TEST-NET-1)
-  if (a === 192 && b === 0 && c === 2) return true;
-  // 192.168.0.0/16 (Private network)
-  if (a === 192 && b === 168) return true;
-  // 198.18.0.0/15 (Network benchmark tests)
-  if (a === 198 && (b === 18 || b === 19)) return true;
-  // 198.51.100.0/24 (TEST-NET-2)
-  if (a === 198 && b === 51 && c === 100) return true;
-  // 203.0.113.0/24 (TEST-NET-3)
-  if (a === 203 && b === 0 && c === 113) return true;
-  // 224.0.0.0/4 (Multicast) & 240.0.0.0/4 (Reserved)
-  if (a >= 224) return true;
-
-  return false;
-}
-
-function parseNumericHostToIPv4(host: string): number[] | null {
-  // Single integer (e.g. 2130706433 or 0x7f000001)
-  if (/^(0x[0-9a-fA-F]+|\d+)$/.test(host)) {
-    const num = Number(host);
-    if (!isNaN(num) && num >= 0 && num <= 0xffffffff) {
-      return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255];
-    }
-  }
-  // Standard dotted notation (including octal/hex components)
-  const parts = host.split(".");
-  if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))) {
-    return parts.map((p) => Number(p));
-  }
-  return null;
-}
-
-function isBlockedHost(host: string, portStr?: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, ""); // strip IPv6 brackets
-
-  if (!h || h === "localhost" || h === "0.0.0.0") return true;
-
-  // Block IPv6 Loopback, Link-local, Unique-local, and IPv4-mapped addresses
-  if (
-    h === "::1" ||
-    h === "::" ||
-    h.startsWith("fe80:") ||
-    h.startsWith("fc00:") ||
-    h.startsWith("fd") ||
-    h.startsWith("::ffff:") ||
-    h.startsWith("ff")
-  ) {
-    return true;
-  }
-
-  // Handle IPv4-compatible IPv6 addresses (e.g. ::7f00:1 or ::a9fe:a9fe or ::127.0.0.1)
-  const v4CompatMatch =
-    h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i) ||
-    h.match(/^::(\d+\.\d+\.\d+\.\d+)$/i);
-  if (v4CompatMatch) {
-    let ipv4Parts: number[];
-    if (v4CompatMatch[1].includes(".")) {
-      ipv4Parts = v4CompatMatch[1].split(".").map(Number);
-    } else {
-      const hi = parseInt(v4CompatMatch[1], 16);
-      const lo = parseInt(v4CompatMatch[2], 16);
-      ipv4Parts = [(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255];
-    }
-    if (isPrivateIPv4(ipv4Parts)) return true;
-  }
-
-  // Parse IPv4 (standard, decimal integer, hex, octal)
-  const ipv4 = parseNumericHostToIPv4(h);
-  if (ipv4 && isPrivateIPv4(ipv4)) {
-    return true;
-  }
-
-  // Block private network suffixes and DNS rebinding / wildcard domains
-  const blockedSuffixes = [
-    ".local",
-    ".internal",
-    ".lan",
-    ".home",
-    ".corp",
-    ".localdomain",
-    ".arpa",
-    ".nip.io",
-    ".sslip.io",
-    ".xip.io",
-    ".localtest.me",
-    ".localhost.direct",
-  ];
-  if (blockedSuffixes.some((s) => h === s.slice(1) || h.endsWith(s))) {
-    return true;
-  }
-
-  // Block cloud metadata services
-  if (h === "metadata.google.internal" || h === "metadata.internal" || h === "instance-data") {
-    return true;
-  }
-
-  // Block sensitive internal service ports
-  if (portStr) {
-    const port = parseInt(portStr, 10);
-    const blockedPorts = [
-      21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000,
-      9200, 11211, 27017,
-    ];
-    if (blockedPorts.includes(port)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 async function readTextLimited(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
@@ -211,11 +82,10 @@ export const Route = createFileRoute("/api/fetch-url")({
     handlers: {
       POST: async ({ request }) => {
         const userId = await getAuthenticatedUserId(request);
-        if (!userId) return jsonResponse({ error: "Please sign in to fetch webpages" }, 401);
-        const clientIp =
-          request.headers.get("cf-connecting-ip") ||
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-          "anonymous";
+        if (!userId && process.env.NODE_ENV === "production") {
+          return jsonResponse({ error: "Sign in to fetch web pages" }, 401);
+        }
+        const clientIp = getClientIp(request);
 
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
         const maxRate = userId ? 20 : 10;
@@ -252,24 +122,32 @@ export const Route = createFileRoute("/api/fetch-url")({
           return jsonResponse({ error: "Blocked host" }, 400);
         }
 
-        // Asynchronously resolve DNS to prevent DNS rebinding or domain mapping to private IPs
+        // Asynchronously resolve DNS to prevent domain mapping to private IPs.
+        // Fall back gracefully when `node:dns/promises` is unavailable (e.g. Cloudflare Workers).
+        let dnsModule: typeof import("node:dns/promises") | null = null;
         try {
-          const dns = await import("node:dns/promises");
-          const addresses = await dns.lookup(parsed.hostname, { all: true });
-          for (const addr of addresses) {
-            if (addr.family === 4) {
-              const parts = addr.address.split(".").map(Number);
-              if (isPrivateIPv4(parts)) {
-                return jsonResponse({ error: "Blocked internal IP address" }, 400);
-              }
-            } else if (addr.family === 6) {
-              if (isBlockedHost(addr.address)) {
-                return jsonResponse({ error: "Blocked internal IP address" }, 400);
+          dnsModule = await import("node:dns/promises");
+        } catch {
+          dnsModule = null;
+        }
+        if (dnsModule && typeof dnsModule.lookup === "function") {
+          try {
+            const addresses = await dnsModule.lookup(parsed.hostname, { all: true });
+            for (const addr of addresses) {
+              if (addr.family === 4) {
+                const parts = addr.address.split(".").map(Number);
+                if (isPrivateIPv4(parts)) {
+                  return jsonResponse({ error: "Blocked internal IP address" }, 400);
+                }
+              } else if (addr.family === 6) {
+                if (isBlockedHost(addr.address)) {
+                  return jsonResponse({ error: "Blocked internal IP address" }, 400);
+                }
               }
             }
+          } catch {
+            return jsonResponse({ error: "Unable to resolve target host" }, 400);
           }
-        } catch {
-          return jsonResponse({ error: "Unable to resolve target host" }, 400);
         }
 
         const maxChars = Math.max(500, Math.min(20000, body.maxChars ?? 8000));

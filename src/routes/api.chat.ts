@@ -15,6 +15,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS } from "@/lib/models";
 import { getAuthenticatedUserId } from "@/lib/serverAuth";
+import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
 import {
   injectObservabilityHeaders,
   getObservabilityUrl,
@@ -82,9 +83,7 @@ const inboundMessageSchema = z.object({
           .max(4_000_000)
           .refine(
             (u) =>
-              u.startsWith("data:image/") ||
-              u.startsWith("https://") ||
-              u.startsWith("http://"),
+              u.startsWith("data:image/") || u.startsWith("https://") || u.startsWith("http://"),
             { message: "Invalid image URL format" },
           ),
       }),
@@ -109,7 +108,11 @@ const inboundMessageSchema = z.object({
 
 const chatBodySchema = z.object({
   provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter"]),
-  modelId: z.string().min(1).max(200).regex(/^[a-zA-Z0-9_\-\.\:\/]+$/),
+  modelId: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[a-zA-Z0-9_.:/-]+$/),
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
   maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
@@ -153,6 +156,61 @@ const serverModelIds = new Set(
     return true;
   }).map((model) => `${model.provider}:${model.modelId}`),
 );
+
+const dynamicModelCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+async function isServerModelAllowed(provider: Provider, modelId: string): Promise<boolean> {
+  const key = `${provider}:${modelId}`;
+  if (serverModelIds.has(key)) return true;
+
+  // OpenRouter :free slugs are strictly zero-cost on OpenRouter's API.
+  if (provider === "openrouter" && (modelId === "openrouter/free" || modelId.endsWith(":free"))) {
+    return true;
+  }
+
+  // Check dynamically synced free models in Supabase `model_availability`
+  if (provider !== "openrouter" && provider !== "groq" && provider !== "nvidia") {
+    return false;
+  }
+
+  const cached = dynamicModelCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.allowed;
+  }
+
+  const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const sbKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+  if (!sbUrl || !sbKey) return false;
+
+  try {
+    const sb = createClient(sbUrl, sbKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const fullModelId = `${provider}/${modelId}`;
+    const { data, error } = await sb
+      .from("model_availability")
+      .select("enabled,badge")
+      .eq("model_id", fullModelId)
+      .eq("enabled", true)
+      .maybeSingle();
+
+    const allowed =
+      !error &&
+      Boolean(data?.enabled) &&
+      (provider !== "openrouter" ||
+        data?.badge === "Free" ||
+        data?.badge === "100% Free" ||
+        modelId.endsWith(":free"));
+
+    dynamicModelCache.set(key, { allowed, expiresAt: Date.now() + 5 * 60_000 });
+    return allowed;
+  } catch {
+    return false;
+  }
+}
 
 const PROVIDER_CONFIG: Record<
   Provider,
@@ -272,9 +330,7 @@ export const Route = createFileRoute("/api/chat")({
           : "";
         // Sanitize user-provided key: reject if unreasonably long or containing illegal characters/newlines
         const userKey =
-          rawUserKey.length <= 500 && /^[\w\-.:+=/]+$/.test(rawUserKey)
-            ? rawUserKey
-            : "";
+          rawUserKey.length <= 500 && /^[\w\-.:+=/]+$/.test(rawUserKey) ? rawUserKey : "";
 
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
@@ -323,23 +379,39 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
-        // Server-owned credentials are only for the curated catalog. A caller
+        // Server-owned credentials are only for curated/dynamic free models. A caller
         // cannot turn this endpoint into a proxy for paid or unknown models.
-        if (!userKey && !serverModelIds.has(`${provider}:${modelId}`)) {
+        if (!userKey && !(await isServerModelAllowed(provider, modelId))) {
           return jsonResponse(
             { error: "This model is not available with the server API key" },
             403,
           );
         }
 
-        // Rate limiting: protect server API credits for authenticated users
-        // using the server's key. Users who supply their own API key are exempt.
+        // Rate limiting: protect server API credits for callers using the server's key.
+        // Users who supply their own API key are exempt from the server credit cap.
         const DAILY_LIMIT = 100;
-        if (!userKey && userId) {
+        if (!userKey) {
+          const clientIp = getClientIp(request);
+          const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
+          const burst = takeRateLimit("chat-burst", rateKey, 30, 60_000);
+          if (!burst.allowed) {
+            return new Response(
+              JSON.stringify({ error: "Too many chat requests. Please wait a moment." }),
+              {
+                status: 429,
+                headers: {
+                  "Content-Type": "application/json",
+                  "Retry-After": String(burst.retryAfterSeconds),
+                },
+              },
+            );
+          }
+
           const today = new Date().toISOString().slice(0, 10);
           const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
           const sbKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-          if (sbUrl && sbKey) {
+          if (userId && sbUrl && sbKey) {
             try {
               const adminSb = createClient(sbUrl, sbKey, {
                 auth: { persistSession: false, autoRefreshToken: false },
@@ -364,6 +436,22 @@ export const Route = createFileRoute("/api/chat")({
               if (process.env.NODE_ENV === "production") {
                 return jsonResponse({ error: "Usage controls are temporarily unavailable" }, 503);
               }
+            }
+          } else {
+            // Always-on in-memory daily backstop when SUPABASE_SERVICE_ROLE_KEY is absent
+            const daily = takeRateLimit(
+              "chat-daily",
+              `${rateKey}:${today}`,
+              DAILY_LIMIT,
+              24 * 60 * 60_000,
+            );
+            if (!daily.allowed) {
+              return jsonResponse(
+                {
+                  error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
+                },
+                429,
+              );
             }
           }
         }
@@ -490,7 +578,9 @@ export const Route = createFileRoute("/api/chat")({
                   `[chat] Suggested slug '${suggestedSlug}' is not in serverModelIds whitelist; skipping server-key retry.`,
                 );
               } else {
-                console.log(`[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`);
+                console.log(
+                  `[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`,
+                );
                 const retryBody = { ...upstreamBody, model: suggestedSlug };
                 upstream = await doFetch(retryBody);
               }
@@ -586,7 +676,8 @@ export const Route = createFileRoute("/api/chat")({
             }
             return jsonResponse(
               {
-                error: `${cfg.label} usage credits exhausted. ${detail || "Add credits or switch to free models (Gemini, Groq, NVIDIA NIM, OpenRouter, OrcaRouter)."}`.trim(),
+                error:
+                  `${cfg.label} usage credits exhausted. ${detail || "Add credits or switch to free models (Gemini, Groq, NVIDIA NIM, OpenRouter, OrcaRouter)."}`.trim(),
               },
               402,
             );
@@ -612,8 +703,8 @@ export const Route = createFileRoute("/api/chat")({
           }
           // Sanitize any bearer tokens, authorization headers or private URLs from error text
           detail = detail
-            .replace(/bearer\s+[a-z0-9_\-\.]+/gi, "Bearer [REDACTED]")
-            .replace(/key=[a-z0-9_\-]+/gi, "key=[REDACTED]");
+            .replace(/bearer\s+[a-z0-9_.-]+/gi, "Bearer [REDACTED]")
+            .replace(/key=[a-z0-9_-]+/gi, "key=[REDACTED]");
           return jsonResponse(
             { error: `${cfg.label} error ${upstream.status}${detail ? `: ${detail}` : ""}` },
             upstream.status,

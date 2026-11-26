@@ -37,7 +37,14 @@ import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
 import { parseFileAttachment } from "@/lib/fileParser";
 import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
-import type { MessageImage, MessageFile } from "@/lib/types";
+import {
+  estimatePromptFootprint,
+  formatCompactTokens,
+  getRemainingCooldownSec,
+  useProviderQuotaStore,
+} from "@/lib/providerQuota";
+import { PROVIDER_LABELS, type Provider } from "@/lib/models";
+import type { ChatMessage, MessageImage, MessageFile } from "@/lib/types";
 import type { ModeId } from "@/lib/modes";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -45,6 +52,7 @@ import { optimizeImageFile } from "@/lib/imageOptimizer";
 
 interface ChatInputProps {
   modelId: string;
+  history?: ChatMessage[];
   onModelChange: (id: string) => void;
   onSend: (
     content: string,
@@ -69,7 +77,8 @@ interface ChatInputProps {
   onClearInsertedText?: () => void;
 }
 
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
+const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB raw photo cap before downscaling
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB optimized payload limit
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
 const TEXT_FILE_EXTS = [
   ".txt",
@@ -103,6 +112,9 @@ const TEXT_FILE_EXTS = [
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const result = await optimizeImageFile(file);
+  if (result.sizeBytes > MAX_IMAGE_BYTES) {
+    throw new Error("IMAGE_TOO_LARGE_AFTER_OPTIMIZE");
+  }
   return { dataUrl: result.dataUrl, mimeType: result.mimeType, name: result.name };
 }
 
@@ -112,6 +124,7 @@ async function fileToMessageFile(file: File): Promise<MessageFile> {
 
 export function ChatInput({
   modelId,
+  history = [],
   onModelChange,
   onSend,
   onStop,
@@ -192,6 +205,43 @@ export function ChatInput({
   };
   const isImageMode = !!model.isImage;
   const isEditMode = isImageMode && images.length > 0;
+
+  const cooldowns = useProviderQuotaStore((s) => s.cooldowns);
+  const clearCooldown = useProviderQuotaStore((s) => s.clearCooldown);
+  const [quotaTick, setQuotaTick] = useState(() => Date.now());
+  const hasAnyCooldown = Object.values(cooldowns).some(
+    (entry) => getRemainingCooldownSec(entry, quotaTick) > 0,
+  );
+  useEffect(() => {
+    if (!hasAnyCooldown) return;
+    const t = setInterval(() => setQuotaTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasAnyCooldown]);
+
+  const activeCooldowns = (
+    Object.entries(cooldowns) as Array<[Provider, (typeof cooldowns)[Provider]]>
+  )
+    .map(([provider, entry]) => ({
+      provider,
+      remainingSec: getRemainingCooldownSec(entry, quotaTick),
+    }))
+    .filter((item) => item.remainingSec > 0);
+
+  const attachedChars = useMemo(
+    () => files.reduce((sum, f) => sum + (f.extractedText || "").length, 0),
+    [files],
+  );
+  const footprint = useMemo(
+    () =>
+      estimatePromptFootprint({
+        draft: value,
+        history,
+        imagesCount: images.length,
+        attachedTextChars: attachedChars,
+        model,
+      }),
+    [value, history, images.length, attachedChars, model],
+  );
 
   const textBeforeVoiceRef = useRef("");
   const {
@@ -286,14 +336,18 @@ export function ChatInput({
 
     for (const f of Array.from(fileList)) {
       if (f.type.startsWith("image/")) {
-        if (f.size > MAX_IMAGE_BYTES) {
-          toast.error(`${f.name} is over 4 MB`);
+        if (f.size > MAX_RAW_IMAGE_BYTES) {
+          toast.error(`${f.name} is over 25 MB`);
           continue;
         }
         try {
           nextImages.push(await fileToImage(f));
-        } catch {
-          toast.error(`Could not read ${f.name}`);
+        } catch (err) {
+          if (err instanceof Error && err.message === "IMAGE_TOO_LARGE_AFTER_OPTIMIZE") {
+            toast.error(`${f.name} is still over 4 MB after compression`);
+          } else {
+            toast.error(`Could not read ${f.name}`);
+          }
         }
       } else {
         if (f.size > MAX_FILE_BYTES) {
@@ -510,7 +564,7 @@ export function ChatInput({
           }
           rows={1}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !slashOpen) {
+            if (e.key === "Enter" && !e.shiftKey && !slashOpen && !e.nativeEvent.isComposing) {
               e.preventDefault();
               submit();
             }
@@ -895,9 +949,34 @@ export function ChatInput({
         </div>
       </div>
 
-      <p className="mt-1.5 text-center text-[11px] text-muted-foreground/70">
-        AI may produce inaccurate information. Press Shift+Enter for newline.
-      </p>
+      <div className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/75">
+        <span>AI may produce inaccurate information. Press Shift+Enter for newline.</span>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[10px]",
+            footprint.contextPercent > 90
+              ? "border-destructive/40 text-destructive"
+              : footprint.contextPercent > 75
+                ? "border-amber-500/40 text-amber-500"
+                : "text-muted-foreground",
+          )}
+          title={`Estimated input context: ${footprint.estimatedInputTokens.toLocaleString()} / ${footprint.contextLimit.toLocaleString()} tokens`}
+        >
+          ~{formatCompactTokens(footprint.estimatedInputTokens)} tok (
+          {footprint.contextPercent.toFixed(0)}%) · {footprint.costLabel}
+        </span>
+        {activeCooldowns.map((cd) => (
+          <button
+            key={cd.provider}
+            type="button"
+            onClick={() => clearCooldown(cd.provider)}
+            className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-500 hover:bg-amber-500/20"
+            title="Provider cooldown active after 429 rate limit — click to clear"
+          >
+            ⏳ {PROVIDER_LABELS[cd.provider]} {cd.remainingSec}s
+          </button>
+        ))}
+      </div>
 
       <LocalWorkspaceDialog
         open={workspaceDialogOpen}

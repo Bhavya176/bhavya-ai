@@ -3,7 +3,7 @@
 // provided as a server-side env fallback). Returns { b64_json } as JSON.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
 import { getAuthenticatedUserId } from "@/lib/serverAuth";
 
 function json(body: unknown, status = 200) {
@@ -25,10 +25,7 @@ export const Route = createFileRoute("/api/generate-image")({
             401,
           );
         }
-        const clientIp =
-          request.headers.get("cf-connecting-ip") ||
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-          "anonymous";
+        const clientIp = getClientIp(request);
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
         const rate = takeRateLimit("generate-image", rateKey, 10, 60_000);
         if (!rate.allowed) return json({ error: "Image generation rate limit reached" }, 429);

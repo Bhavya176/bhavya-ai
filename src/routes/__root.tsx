@@ -82,7 +82,11 @@ export const Route = createRootRoute({
         content:
           "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c",
       },
-      { name: "twitter:image", content: "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c" },
+      {
+        name: "twitter:image",
+        content:
+          "https://storage.googleapis.com/gpt-engineer-file-uploads/attachments/og-images/af779204-1a66-498e-9f63-2642d64bb62c",
+      },
       { httpEquiv: "X-Content-Type-Options", content: "nosniff" },
       { httpEquiv: "X-Frame-Options", content: "SAMEORIGIN" },
       { name: "referrer", content: "strict-origin-when-cross-origin" },

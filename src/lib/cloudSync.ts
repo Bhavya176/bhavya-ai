@@ -1,30 +1,23 @@
 // Cloud sync: keeps the local Zustand chat store and settings store in sync
 // with Supabase whenever the user is signed in. While signed out, everything
-// stays in localStorage exactly like before.
-//
-// On sign-in:
-//   1. If the cloud has any conversations, replace local with cloud.
-//      (Local-only chats are merged once via "first-login migration" below.)
-//   2. If cloud is empty AND local has chats, push local chats up (one-time
-//      migration so people don't lose work when they finally sign in).
-//   3. Same logic for API keys (cloud → local, with first-login migration).
-//
-// While signed in:
-//   - Every chatStore mutation that affects persisted data is mirrored to
-//     Supabase via best-effort upserts (debounced for messages-while-streaming).
-//   - Every settings mutation (api keys, defaults) is mirrored.
-//
-// On sign-out:
-//   - Local store is cleared so the next user doesn't see leftover data.
+// stays local to the browser.
 
 import { useEffect, useRef } from "react";
+import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./auth";
 import { useChatStore } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
+import {
+  decryptCloudApiKeys,
+  encryptApiKey,
+  isEncryptedKeyPayload,
+  useKeyVaultStore,
+} from "./keyVault";
 import type {
   ChatMessage,
   Conversation,
+  Folder,
   MessageFile,
   MessageImage,
   Citation,
@@ -34,6 +27,8 @@ import type {
 import type { Provider } from "./models";
 
 const MIGRATED_FLAG_KEY = "bhavya-ai-cloud-migrated-v1";
+const MAX_PULLED_CONVERSATIONS = 100;
+const MESSAGE_QUERY_CHUNK_SIZE = 40;
 
 interface DbConversation {
   id: string;
@@ -43,6 +38,9 @@ interface DbConversation {
   system_prompt: string | null;
   temperature: number | null;
   max_tokens: number | null;
+  pinned_at?: string | null;
+  folder_id?: string | null;
+  agent_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -65,13 +63,42 @@ interface DbMessage {
   citations: Citation[] | null;
 }
 
+interface DbFolder {
+  id: string;
+  user_id: string;
+  name: string;
+  emoji: string;
+  created_at: string;
+}
+
 interface DbApiKey {
   user_id: string;
   provider: Provider;
   api_key: string;
 }
 
-function dbConvToLocal(c: DbConversation, msgs: DbMessage[]): Conversation {
+let remoteHasRichColumns: boolean | null = null;
+let remoteHasConvMetaColumns: boolean | null = null;
+let remoteHasFoldersTable: boolean | null = null;
+
+function isSchemaMissingError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === "PGRST204" ||
+    error.code === "PGRST205" ||
+    error.code === "42P01" ||
+    error.code === "42703" ||
+    Boolean(error.message?.includes("column")) ||
+    Boolean(error.message?.includes("schema cache")) ||
+    Boolean(error.message?.includes("does not exist"))
+  );
+}
+
+function dbConvToLocal(
+  c: DbConversation,
+  msgs: DbMessage[],
+  fallbackLocal?: Conversation,
+): Conversation {
   return {
     id: c.id,
     title: c.title,
@@ -79,6 +106,23 @@ function dbConvToLocal(c: DbConversation, msgs: DbMessage[]): Conversation {
     systemPrompt: c.system_prompt ?? undefined,
     temperature: c.temperature ?? undefined,
     maxTokens: c.max_tokens ?? undefined,
+    pinnedAt: c.pinned_at
+      ? new Date(c.pinned_at).getTime()
+      : remoteHasConvMetaColumns === false
+        ? fallbackLocal?.pinnedAt
+        : undefined,
+    folderId:
+      c.folder_id !== undefined
+        ? c.folder_id
+        : remoteHasConvMetaColumns === false
+          ? fallbackLocal?.folderId
+          : undefined,
+    agentId:
+      c.agent_id !== undefined
+        ? c.agent_id
+        : remoteHasConvMetaColumns === false
+          ? fallbackLocal?.agentId
+          : undefined,
     createdAt: new Date(c.created_at).getTime(),
     updatedAt: new Date(c.updated_at).getTime(),
     messages: msgs
@@ -103,39 +147,171 @@ function dbConvToLocal(c: DbConversation, msgs: DbMessage[]): Conversation {
   };
 }
 
-async function pullCloud(userId: string): Promise<{
-  conversations: Conversation[];
-  apiKeys: Partial<Record<Provider, string>>;
-}> {
-  const [convRes, msgRes, keyRes] = await Promise.all([
-    supabase.from("conversations").select("*").order("updated_at", { ascending: false }),
-    supabase.from("messages").select("*").eq("user_id", userId),
-    supabase.from("user_api_keys").select("*").eq("user_id", userId),
-  ]);
-
-  if (convRes.error || msgRes.error || keyRes.error) {
-    throw new Error(
-      convRes.error?.message ??
-        msgRes.error?.message ??
-        keyRes.error?.message ??
-        "Cloud sync failed",
-    );
-  }
-
-  const convs = (convRes.data ?? []) as DbConversation[];
-  const msgs = (msgRes.data ?? []) as DbMessage[];
-  const keys = (keyRes.data ?? []) as DbApiKey[];
-
-  const apiKeys: Partial<Record<Provider, string>> = {};
-  for (const k of keys) apiKeys[k.provider] = k.api_key;
-
+function toBaseConvRow(c: Conversation, userId: string) {
   return {
-    conversations: convs.map((c) => dbConvToLocal(c, msgs)),
-    apiKeys,
+    id: c.id,
+    user_id: userId,
+    title: c.title,
+    model_id: c.modelId,
+    system_prompt: c.systemPrompt ?? null,
+    temperature: c.temperature ?? null,
+    max_tokens: c.maxTokens ?? null,
+    created_at: new Date(c.createdAt).toISOString(),
+    updated_at: new Date(c.updatedAt).toISOString(),
   };
 }
 
-let remoteHasRichColumns: boolean | null = null;
+function toFullConvRow(c: Conversation, userId: string) {
+  return {
+    ...toBaseConvRow(c, userId),
+    pinned_at: c.pinnedAt ? new Date(c.pinnedAt).toISOString() : null,
+    folder_id: c.folderId ?? null,
+    agent_id: c.agentId ?? null,
+  };
+}
+
+async function safeUpsertConversations(convs: Conversation[], userId: string) {
+  if (convs.length === 0) return;
+
+  if (remoteHasConvMetaColumns === false) {
+    const baseRows = convs.map((c) => toBaseConvRow(c, userId));
+    const { error } = await supabase
+      .from("conversations")
+      .upsert(baseRows as never, { onConflict: "id" });
+    if (error) console.warn("[cloudSync] base conversation sync error:", error.message);
+    return;
+  }
+
+  const fullRows = convs.map((c) => toFullConvRow(c, userId));
+  const res = await supabase.from("conversations").upsert(fullRows as never, { onConflict: "id" });
+  if (res.error) {
+    if (isSchemaMissingError(res.error)) {
+      remoteHasConvMetaColumns = false;
+      const baseRows = convs.map((c) => toBaseConvRow(c, userId));
+      const fallback = await supabase
+        .from("conversations")
+        .upsert(baseRows as never, { onConflict: "id" });
+      if (fallback.error) {
+        console.warn("[cloudSync] fallback conversation sync error:", fallback.error.message);
+      }
+      return;
+    }
+    console.warn("[cloudSync] conversation sync error:", res.error.message);
+  } else {
+    remoteHasConvMetaColumns = true;
+  }
+}
+
+async function safeUpsertFolders(folders: Folder[], userId: string) {
+  if (folders.length === 0 || remoteHasFoldersTable === false) return;
+  const rows = folders.map((f) => ({
+    id: f.id,
+    user_id: userId,
+    name: f.name,
+    emoji: f.emoji,
+    created_at: new Date(f.createdAt).toISOString(),
+  }));
+  const { error } = await supabase
+    .from("folders" as never)
+    .upsert(rows as never, { onConflict: "id" });
+  if (error) {
+    if (isSchemaMissingError(error)) {
+      remoteHasFoldersTable = false;
+      return;
+    }
+    console.warn("[cloudSync] folder sync error:", error.message);
+  } else {
+    remoteHasFoldersTable = true;
+  }
+}
+
+async function pullCloud(
+  userId: string,
+  includeApiKeys: boolean,
+  existingLocalConvs: Conversation[],
+  existingLocalFolders: Folder[],
+): Promise<{
+  conversations: Conversation[];
+  folders: Folder[];
+  apiKeys?: Partial<Record<Provider, string>>;
+}> {
+  const convRes = await supabase
+    .from("conversations")
+    .select("*")
+    .eq("user_id", userId)
+    .order("updated_at", { ascending: false })
+    .limit(MAX_PULLED_CONVERSATIONS);
+
+  if (convRes.error) {
+    throw new Error(convRes.error.message || "Cloud sync failed");
+  }
+
+  const convs = (convRes.data ?? []) as DbConversation[];
+  if (convs.length > 0 && ("pinned_at" in convs[0] || "folder_id" in convs[0])) {
+    remoteHasConvMetaColumns = true;
+  }
+
+  // Fetch messages only for the bounded set of pulled conversations in chunks.
+  const convIds = convs.map((c) => c.id);
+  const msgs: DbMessage[] = [];
+  for (let i = 0; i < convIds.length; i += MESSAGE_QUERY_CHUNK_SIZE) {
+    const chunk = convIds.slice(i, i + MESSAGE_QUERY_CHUNK_SIZE);
+    const msgRes = await supabase
+      .from("messages")
+      .select("*")
+      .eq("user_id", userId)
+      .in("conversation_id", chunk)
+      .order("created_at", { ascending: true });
+    if (msgRes.error) {
+      throw new Error(msgRes.error.message || "Failed to load synced messages");
+    }
+    if (msgRes.data) msgs.push(...(msgRes.data as DbMessage[]));
+  }
+
+  // Pull folders if the folders table exists remotely
+  let folders: Folder[] = existingLocalFolders;
+  if (remoteHasFoldersTable !== false) {
+    const folderRes = await supabase
+      .from("folders" as never)
+      .select("*")
+      .eq("user_id", userId)
+      .order("created_at", { ascending: true });
+    if (folderRes.error) {
+      if (isSchemaMissingError(folderRes.error)) {
+        remoteHasFoldersTable = false;
+      } else {
+        console.warn("[cloudSync] folder pull warning:", folderRes.error.message);
+      }
+    } else {
+      remoteHasFoldersTable = true;
+      folders = ((folderRes.data ?? []) as DbFolder[]).map((f) => ({
+        id: f.id,
+        name: f.name,
+        emoji: f.emoji || "📁",
+        createdAt: new Date(f.created_at).getTime(),
+      }));
+    }
+  }
+
+  let apiKeys: Partial<Record<Provider, string>> | undefined;
+  if (includeApiKeys) {
+    const keyRes = await supabase.from("user_api_keys").select("*").eq("user_id", userId);
+    if (keyRes.error) {
+      throw new Error(keyRes.error.message || "Failed to load synced API keys");
+    }
+    apiKeys = {};
+    for (const k of (keyRes.data ?? []) as DbApiKey[]) {
+      apiKeys[k.provider] = k.api_key;
+    }
+  }
+
+  const localMap = new Map(existingLocalConvs.map((c) => [c.id, c]));
+  return {
+    conversations: convs.map((c) => dbConvToLocal(c, msgs, localMap.get(c.id))),
+    folders,
+    apiKeys,
+  };
+}
 
 function toBaseMessageRow(row: Record<string, unknown>) {
   return {
@@ -166,12 +342,7 @@ async function safeUpsertMessages(rows: Array<Record<string, unknown>>) {
 
   const res = await supabase.from("messages").upsert(rows as never, { onConflict: "id" });
   if (res.error) {
-    const isColumnError =
-      res.error.code === "PGRST204" ||
-      res.error.message?.includes("column") ||
-      res.error.message?.includes("schema cache");
-
-    if (isColumnError) {
+    if (isSchemaMissingError(res.error)) {
       remoteHasRichColumns = false;
       const baseRows = rows.map(toBaseMessageRow);
       const fallback = await supabase
@@ -188,25 +359,49 @@ async function safeUpsertMessages(rows: Array<Record<string, unknown>>) {
   }
 }
 
+async function buildApiKeyUpsertRows(
+  userId: string,
+  apiKeys: Partial<Record<Provider, string>>,
+  e2eeEnabled: boolean,
+  passphrase: string | null,
+): Promise<Array<{ user_id: string; provider: Provider; api_key: string }> | null> {
+  const entries = Object.entries(apiKeys).filter(([, v]) => !!v) as Array<[Provider, string]>;
+  if (entries.length === 0) return [];
+  if (e2eeEnabled && !passphrase) {
+    // Vault is locked; never upload plaintext when E2EE is enabled.
+    return null;
+  }
+  const rows: Array<{ user_id: string; provider: Provider; api_key: string }> = [];
+  for (const [provider, rawKey] of entries) {
+    const encoded =
+      e2eeEnabled && passphrase
+        ? isEncryptedKeyPayload(rawKey)
+          ? rawKey
+          : await encryptApiKey(rawKey, passphrase)
+        : rawKey;
+    rows.push({
+      user_id: userId,
+      provider,
+      api_key: encoded,
+    });
+  }
+  return rows;
+}
+
 async function pushAllLocal(
   userId: string,
   conversations: Conversation[],
+  folders: Folder[],
   apiKeys: Partial<Record<Provider, string>>,
+  syncApiKeys: boolean,
+  e2eeVaultEnabled = false,
+  vaultPassphrase: string | null = null,
 ): Promise<void> {
+  await safeUpsertFolders(folders, userId);
+
   const eligibleConvs = conversations.filter((c) => !c.isTemporary);
   if (eligibleConvs.length > 0) {
-    const convRows = eligibleConvs.map((c) => ({
-      id: c.id,
-      user_id: userId,
-      title: c.title,
-      model_id: c.modelId,
-      system_prompt: c.systemPrompt ?? null,
-      temperature: c.temperature ?? null,
-      max_tokens: c.maxTokens ?? null,
-      created_at: new Date(c.createdAt).toISOString(),
-      updated_at: new Date(c.updatedAt).toISOString(),
-    }));
-    await supabase.from("conversations").upsert(convRows, { onConflict: "id" });
+    await safeUpsertConversations(eligibleConvs, userId);
 
     const msgRows = eligibleConvs.flatMap((c) =>
       c.messages.map((m) => ({
@@ -232,92 +427,177 @@ async function pushAllLocal(
     }
   }
 
-  const keyRows = Object.entries(apiKeys)
-    .filter(([, v]) => !!v)
-    .map(([provider, api_key]) => ({
-      user_id: userId,
-      provider: provider as Provider,
-      api_key: api_key as string,
-    }));
-  if (keyRows.length > 0) {
-    await supabase.from("user_api_keys").upsert(keyRows, { onConflict: "user_id,provider" });
+  if (syncApiKeys) {
+    const keyRows = await buildApiKeyUpsertRows(userId, apiKeys, e2eeVaultEnabled, vaultPassphrase);
+    if (keyRows && keyRows.length > 0) {
+      await supabase.from("user_api_keys").upsert(keyRows, { onConflict: "user_id,provider" });
+    }
   }
 }
 
 /**
+ * Unlocks cloud-encrypted keys using `passphrase`, merges them with any local
+ * keys, enables Zero-Trust E2EE Vault mode, and re-encrypts & pushes all keys.
+ */
+export async function unlockAndSyncVaultKeys(
+  userId: string,
+  passphrase: string,
+): Promise<{ unlockedCount: number; syncedCount: number }> {
+  const cleanPass = passphrase;
+  if (!cleanPass) throw new Error("Enter your Vault passphrase.");
+
+  const { data, error } = await supabase.from("user_api_keys").select("*").eq("user_id", userId);
+  if (error) throw new Error(error.message || "Failed to fetch cloud API keys.");
+
+  const rawCloud: Partial<Record<Provider, string>> = {};
+  for (const row of (data ?? []) as DbApiKey[]) {
+    rawCloud[row.provider] = row.api_key;
+  }
+
+  const { plaintextKeys, lockedCount, wrongPassphrase } = await decryptCloudApiKeys(
+    rawCloud,
+    cleanPass,
+  );
+  if (wrongPassphrase || lockedCount > 0) {
+    throw new Error("Incorrect Vault passphrase for encrypted cloud keys.");
+  }
+
+  const localKeys = useSettingsStore.getState().apiKeys;
+  const merged: Partial<Record<Provider, string>> = { ...plaintextKeys };
+  for (const [k, v] of Object.entries(localKeys)) {
+    if (v && !merged[k as Provider]) merged[k as Provider] = v;
+  }
+
+  const rows = await buildApiKeyUpsertRows(userId, merged, true, cleanPass);
+  if (rows && rows.length > 0) {
+    const upsertRes = await supabase
+      .from("user_api_keys")
+      .upsert(rows, { onConflict: "user_id,provider" });
+    if (upsertRes.error) throw new Error(upsertRes.error.message);
+  }
+
+  useKeyVaultStore.getState().setPassphrase(cleanPass);
+  useKeyVaultStore.getState().setLockedCloudKeys({});
+  useSettingsStore.setState({
+    apiKeys: merged,
+    syncApiKeys: true,
+    e2eeVaultEnabled: true,
+  });
+
+  return {
+    unlockedCount: Object.keys(plaintextKeys).length,
+    syncedCount: rows?.length ?? 0,
+  };
+}
+
+/**
  * Top-level hook: mounts inside <CloudSyncBridge /> in __root.
- * Handles initial pull/push and per-mutation mirroring.
+ * Handles initial pull/push, storage mode switches, and per-mutation mirroring.
  */
 export function useCloudSync() {
   const { user } = useAuth();
+  const storageLocation = useSettingsStore((s) => s.chatStorageLocation);
+  const syncApiKeys = useSettingsStore((s) => s.syncApiKeys);
   const userIdRef = useRef<string | null>(null);
   const initializedRef = useRef(false);
   const debounceTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  // Handle sign-in / sign-out transitions.
+  // Handle sign-in / sign-out transitions and local <-> cloud storage switches.
   useEffect(() => {
     const prev = userIdRef.current;
     const curr = user?.id ?? null;
     userIdRef.current = curr;
 
     if (prev && !curr) {
-      // Signed out → wipe local so next user starts clean.
+      // Signed out → wipe local chats, keys, and in-memory vault passphrase.
       useChatStore.getState().clearAll();
-      // We intentionally keep localStorage settings (defaults + locally-stored
-      // keys) so a user who logs out and back in to the same account doesn't
-      // lose their unsaved local config.
+      useSettingsStore.getState().clearAllKeys();
+      useKeyVaultStore.getState().clearVault();
       initializedRef.current = false;
       return;
     }
 
     if (!curr) return;
 
-    // Signed in (initial or switched user) → pull cloud, optionally migrate.
+    if (storageLocation === "local") {
+      initializedRef.current = false;
+      return;
+    }
+
+    // Signed in (initial, switched user, or switched from local back to cloud) → pull cloud.
+    initializedRef.current = false;
     let cancelled = false;
     (async () => {
       try {
-        const isLocalOnly = useSettingsStore.getState().chatStorageLocation === "local";
-        if (isLocalOnly) {
-          // If user prefers Local-only storage, skip pulling cloud conversations
-          initializedRef.current = true;
-          return;
-        }
+        const localState = useChatStore.getState();
+        const localConvs = localState.conversations;
+        const localFolders = localState.folders;
+        const {
+          apiKeys: localKeys,
+          syncApiKeys: shouldSyncKeys,
+          e2eeVaultEnabled,
+        } = useSettingsStore.getState();
+        const vaultPass = useKeyVaultStore.getState().passphrase;
 
-        const { conversations: cloudConvs, apiKeys: cloudKeys } = await pullCloud(curr);
+        const {
+          conversations: cloudConvs,
+          folders: cloudFolders,
+          apiKeys: cloudKeys,
+        } = await pullCloud(curr, shouldSyncKeys, localConvs, localFolders);
         if (cancelled) return;
 
-        const localConvs = useChatStore.getState().conversations;
-        const localKeys = useSettingsStore.getState().apiKeys;
         const migratedFlag = `${MIGRATED_FLAG_KEY}:${curr}`;
         const alreadyMigrated =
           typeof localStorage !== "undefined" && localStorage.getItem(migratedFlag) === "1";
 
-        // First-login migration: if cloud is empty and local has stuff, push it up.
+        // First-login migration: if cloud is empty and local has chats/keys, push once.
         if (
           !alreadyMigrated &&
           cloudConvs.length === 0 &&
-          (localConvs.length > 0 || Object.keys(localKeys).length > 0)
+          (localConvs.length > 0 || (shouldSyncKeys && Object.keys(localKeys).length > 0))
         ) {
-          await pushAllLocal(curr, localConvs, localKeys);
+          await pushAllLocal(
+            curr,
+            localConvs,
+            localFolders,
+            localKeys,
+            shouldSyncKeys,
+            e2eeVaultEnabled,
+            vaultPass,
+          );
           if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
-          // Local already has the data — leave the store as-is.
         } else {
-          // Cloud is the source of truth: replace local.
           useChatStore.setState({
             conversations: cloudConvs,
+            folders: cloudFolders,
             activeId:
               cloudConvs.find((c) => c.id === useChatStore.getState().activeId)?.id ??
               cloudConvs[0]?.id ??
               null,
           });
-          useSettingsStore.setState({ apiKeys: cloudKeys });
+          if (shouldSyncKeys && cloudKeys) {
+            const { plaintextKeys, encryptedKeys, lockedCount } = await decryptCloudApiKeys(
+              cloudKeys,
+              vaultPass,
+            );
+            useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
+            if (lockedCount > 0) {
+              useSettingsStore.setState({ e2eeVaultEnabled: true });
+              toast.info(
+                `${lockedCount} cloud API key${lockedCount > 1 ? "s are" : " is"} E2EE locked. Enter your Vault passphrase in Settings → API Keys.`,
+              );
+            }
+            const mergedKeys = { ...plaintextKeys };
+            for (const [k, v] of Object.entries(localKeys)) {
+              if (v && !mergedKeys[k as Provider]) mergedKeys[k as Provider] = v;
+            }
+            useSettingsStore.setState({ apiKeys: mergedKeys });
+          }
           if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
         }
 
         initializedRef.current = true;
       } catch (error) {
-        // Never replace local data with an empty result when Supabase is
-        // unreachable or a policy/schema migration is incomplete.
         console.error("[cloudSync] initial pull failed:", error);
         initializedRef.current = false;
       }
@@ -326,9 +606,48 @@ export function useCloudSync() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [user?.id, storageLocation]);
 
-  // Mirror chatStore changes to Supabase.
+  // When user toggles Cloud API key sync ON while already signed in, sync keys cleanly.
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid || !syncApiKeys || !initializedRef.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { apiKeys: localKeys, e2eeVaultEnabled } = useSettingsStore.getState();
+        const vaultPass = useKeyVaultStore.getState().passphrase;
+        const { data, error } = await supabase.from("user_api_keys").select("*").eq("user_id", uid);
+        if (cancelled || error) return;
+        const cloudKeys: Partial<Record<Provider, string>> = {};
+        for (const k of (data ?? []) as DbApiKey[]) cloudKeys[k.provider] = k.api_key;
+        const { plaintextKeys, encryptedKeys, lockedCount } = await decryptCloudApiKeys(
+          cloudKeys,
+          vaultPass,
+        );
+        useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
+        if (lockedCount > 0) {
+          useSettingsStore.setState({ e2eeVaultEnabled: true });
+          toast.info(
+            `${lockedCount} cloud API key${lockedCount > 1 ? "s are" : " is"} E2EE locked. Enter your Vault passphrase in Settings → API Keys.`,
+          );
+        }
+        const merged = { ...plaintextKeys, ...localKeys };
+        useSettingsStore.setState({ apiKeys: merged });
+        const toPush = await buildApiKeyUpsertRows(uid, merged, e2eeVaultEnabled, vaultPass);
+        if (toPush && toPush.length > 0) {
+          await supabase.from("user_api_keys").upsert(toPush, { onConflict: "user_id,provider" });
+        }
+      } catch {
+        /* ignore */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, syncApiKeys]);
+
+  // Mirror chatStore changes (conversations, metadata, folders, messages) to Supabase.
   useEffect(() => {
     let prev = useChatStore.getState();
     const timers = debounceTimers.current;
@@ -339,6 +658,30 @@ export function useCloudSync() {
         prev = state;
         return;
       }
+
+      // Mirror folders
+      if (remoteHasFoldersTable !== false && prev.folders !== state.folders) {
+        const prevFolderIds = new Set(prev.folders.map((f) => f.id));
+        const currFolderIds = new Set(state.folders.map((f) => f.id));
+        for (const fid of prevFolderIds) {
+          if (!currFolderIds.has(fid)) {
+            supabase
+              .from("folders" as never)
+              .delete()
+              .eq("id", fid)
+              .eq("user_id", uid)
+              .then(() => {});
+          }
+        }
+        const changedFolders = state.folders.filter((f) => {
+          const pf = prev.folders.find((x) => x.id === f.id);
+          return !pf || pf.name !== f.name || pf.emoji !== f.emoji;
+        });
+        if (changedFolders.length > 0) {
+          void safeUpsertFolders(changedFolders, uid);
+        }
+      }
+
       const prevConvIds = new Set(
         prev.conversations.filter((c) => !c.isTemporary).map((c) => c.id),
       );
@@ -368,6 +711,9 @@ export function useCloudSync() {
           prevC.systemPrompt !== c.systemPrompt ||
           prevC.temperature !== c.temperature ||
           prevC.maxTokens !== c.maxTokens ||
+          prevC.pinnedAt !== c.pinnedAt ||
+          prevC.folderId !== c.folderId ||
+          prevC.agentId !== c.agentId ||
           prevC.updatedAt !== c.updatedAt
         ) {
           const convKey = `conv:${c.id}`;
@@ -377,24 +723,7 @@ export function useCloudSync() {
             debounceTimers.current.delete(convKey);
             const currentConv = useChatStore.getState().conversations.find((x) => x.id === c.id);
             if (!currentConv) return;
-            try {
-              await supabase.from("conversations").upsert(
-                {
-                  id: currentConv.id,
-                  user_id: uid,
-                  title: currentConv.title,
-                  model_id: currentConv.modelId,
-                  system_prompt: currentConv.systemPrompt ?? null,
-                  temperature: currentConv.temperature ?? null,
-                  max_tokens: currentConv.maxTokens ?? null,
-                  created_at: new Date(currentConv.createdAt).toISOString(),
-                  updated_at: new Date(currentConv.updatedAt).toISOString(),
-                },
-                { onConflict: "id" },
-              );
-            } catch (err) {
-              console.warn("[cloudSync] Conversation upsert failed:", err);
-            }
+            await safeUpsertConversations([currentConv], uid);
           }, 400);
           debounceTimers.current.set(convKey, t);
         }
@@ -429,7 +758,6 @@ export function useCloudSync() {
               prevM.citations !== m.citations);
 
           if (isNew || contentChanged) {
-            // Debounce per-message so streaming doesn't hammer the DB.
             const key = `msg:${m.id}`;
             const existing = debounceTimers.current.get(key);
             if (existing) clearTimeout(existing);
@@ -439,26 +767,8 @@ export function useCloudSync() {
               const currentMsg = currentConv?.messages.find((x) => x.id === m.id);
               if (!currentMsg) return;
 
-              // If new, ensure parent conversation is committed first to prevent foreign key errors
               if (isNew && currentConv) {
-                try {
-                  await supabase.from("conversations").upsert(
-                    {
-                      id: currentConv.id,
-                      user_id: uid,
-                      title: currentConv.title,
-                      model_id: currentConv.modelId,
-                      system_prompt: currentConv.systemPrompt ?? null,
-                      temperature: currentConv.temperature ?? null,
-                      max_tokens: currentConv.maxTokens ?? null,
-                      created_at: new Date(currentConv.createdAt).toISOString(),
-                      updated_at: new Date(currentConv.updatedAt).toISOString(),
-                    },
-                    { onConflict: "id" },
-                  );
-                } catch {
-                  /* fallback, safeUpsertMessages will proceed */
-                }
+                await safeUpsertConversations([currentConv], uid);
               }
 
               const row = {
@@ -496,15 +806,16 @@ export function useCloudSync() {
     };
   }, []);
 
-  // Mirror settings.apiKeys changes to Supabase.
+  // Mirror settings.apiKeys changes to Supabase only when opt-in Cloud Key Sync is enabled.
   useEffect(() => {
     let prevKeys = useSettingsStore.getState().apiKeys;
     const unsub = useSettingsStore.subscribe((state) => {
       const uid = userIdRef.current;
-      if (!uid || !initializedRef.current) {
+      if (!uid || !initializedRef.current || !state.syncApiKeys) {
         prevKeys = state.apiKeys;
         return;
       }
+      const vaultPass = useKeyVaultStore.getState().passphrase;
       const providers = new Set<Provider>([
         ...(Object.keys(prevKeys) as Provider[]),
         ...(Object.keys(state.apiKeys) as Provider[]),
@@ -514,15 +825,28 @@ export function useCloudSync() {
         const after = state.apiKeys[p];
         if (before === after) continue;
         if (after) {
-          supabase
-            .from("user_api_keys")
-            .upsert(
-              { user_id: uid, provider: p, api_key: after },
-              { onConflict: "user_id,provider" },
-            )
-            .then(({ error }) => {
+          if (state.e2eeVaultEnabled && !vaultPass) {
+            continue;
+          }
+          void (async () => {
+            try {
+              const payload =
+                state.e2eeVaultEnabled && vaultPass
+                  ? isEncryptedKeyPayload(after)
+                    ? after
+                    : await encryptApiKey(after, vaultPass)
+                  : after;
+              const { error } = await supabase
+                .from("user_api_keys")
+                .upsert(
+                  { user_id: uid, provider: p, api_key: payload },
+                  { onConflict: "user_id,provider" },
+                );
               if (error) console.error("[cloudSync] API-key sync failed:", error.message);
-            });
+            } catch (err) {
+              console.error("[cloudSync] API-key encryption/sync failed:", err);
+            }
+          })();
         } else if (before) {
           supabase
             .from("user_api_keys")
@@ -547,9 +871,19 @@ export function CloudSyncBridge() {
 
 export async function syncAllToCloud(userId: string): Promise<boolean> {
   try {
-    const localConvs = useChatStore.getState().conversations.filter((c) => !c.isTemporary);
-    const localKeys = useSettingsStore.getState().apiKeys;
-    await pushAllLocal(userId, localConvs, localKeys);
+    const state = useChatStore.getState();
+    const localConvs = state.conversations.filter((c) => !c.isTemporary);
+    const { apiKeys, syncApiKeys, e2eeVaultEnabled } = useSettingsStore.getState();
+    const vaultPass = useKeyVaultStore.getState().passphrase;
+    await pushAllLocal(
+      userId,
+      localConvs,
+      state.folders,
+      apiKeys,
+      syncApiKeys,
+      e2eeVaultEnabled,
+      vaultPass,
+    );
     return true;
   } catch (err) {
     console.error("[cloudSync] Manual sync failed:", err);

@@ -36,7 +36,8 @@ import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models"
 import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
 import { useChatStore } from "@/lib/chatStore";
-import { syncAllToCloud } from "@/lib/cloudSync";
+import { syncAllToCloud, unlockAndSyncVaultKeys } from "@/lib/cloudSync";
+import { useKeyVaultStore } from "@/lib/keyVault";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -214,18 +215,7 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
               ))}
             </div>
 
-            {/* Zero-Knowledge Privacy Guarantee Card */}
-            <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 flex items-start gap-3 text-xs">
-              <ShieldCheck className="h-5 w-5 text-primary shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-foreground">Zero-Knowledge & Privacy Guaranteed</p>
-                <p className="text-muted-foreground text-[11px] mt-0.5 leading-relaxed">
-                  Your API keys never touch our database. They are persisted strictly in your
-                  browser&apos;s IndexedDB offline storage and forwarded as short-lived encrypted
-                  headers directly to the AI provider.
-                </p>
-              </div>
-            </div>
+            <CloudKeySyncToggle />
           </TabsContent>
 
           {/* TAB 2: Chat Defaults */}
@@ -250,6 +240,183 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
         </Tabs>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function CloudKeySyncToggle() {
+  const { user } = useAuth();
+  const syncApiKeys = useSettingsStore((s) => s.syncApiKeys);
+  const setSyncApiKeys = useSettingsStore((s) => s.setSyncApiKeys);
+  const e2eeVaultEnabled = useSettingsStore((s) => s.e2eeVaultEnabled);
+  const setE2eeVaultEnabled = useSettingsStore((s) => s.setE2eeVaultEnabled);
+  const vaultPassphrase = useKeyVaultStore((s) => s.passphrase);
+  const lockedCloudKeys = useKeyVaultStore((s) => s.lockedCloudKeys);
+
+  const [passInput, setPassInput] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const lockedCount = Object.keys(lockedCloudKeys).length;
+  const isUnlocked = Boolean(vaultPassphrase);
+
+  const handleUnlockOrEncrypt = async () => {
+    if (!user) {
+      toast.error("Sign in first to unlock or encrypt cloud API keys.");
+      return;
+    }
+    if (passInput.length < 4) {
+      toast.error("Vault passphrase should be at least 4 characters.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await unlockAndSyncVaultKeys(user.id, passInput);
+      setPassInput("");
+      toast.success(
+        lockedCount > 0
+          ? `Vault unlocked (${res.unlockedCount} key${res.unlockedCount === 1 ? "" : "s"} decrypted)`
+          : `Zero-Trust E2EE active (${res.syncedCount} key${res.syncedCount === 1 ? "" : "s"} encrypted & synced)`,
+      );
+    } catch (err) {
+      toast.error((err as Error).message || "Failed to unlock E2EE Vault");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3">
+        <div className="space-y-0.5">
+          <Label htmlFor="sync-api-keys" className="text-xs font-semibold">
+            Sync API keys across devices &amp; CLI
+          </Label>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            Optional: sync keys to your signed-in Supabase account for cross-device and{" "}
+            <code className="font-mono">bhavya-code</code> CLI access.
+          </p>
+        </div>
+        <Switch
+          id="sync-api-keys"
+          checked={syncApiKeys}
+          onCheckedChange={(checked) => {
+            setSyncApiKeys(checked);
+            toast.success(
+              checked ? "Cloud API key sync enabled" : "API keys kept local to this browser only",
+            );
+          }}
+        />
+      </div>
+
+      {(syncApiKeys || lockedCount > 0) && (
+        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-emerald-500 shrink-0" />
+              <div>
+                <p className="text-xs font-semibold text-foreground">Zero-Trust E2EE Key Vault</p>
+                <p className="text-[10.5px] text-muted-foreground">
+                  PBKDF2-SHA256 (210k) + AES-256-GCM before upload
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                lockedCount > 0
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : isUnlocked && e2eeVaultEnabled
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                    : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {lockedCount > 0
+                ? `${lockedCount} locked in cloud`
+                : isUnlocked && e2eeVaultEnabled
+                  ? "Unlocked · Encrypted"
+                  : e2eeVaultEnabled
+                    ? "Passphrase needed"
+                    : "Plaintext sync"}
+            </span>
+          </div>
+
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Input
+                type={showPass ? "text" : "password"}
+                value={passInput}
+                onChange={(e) => setPassInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleUnlockOrEncrypt();
+                }}
+                placeholder={
+                  lockedCount > 0
+                    ? "Enter Vault passphrase to decrypt keys…"
+                    : isUnlocked
+                      ? "Set new passphrase to re-encrypt keys…"
+                      : "Create a Vault passphrase to encrypt keys…"
+                }
+                className="pr-9 text-xs"
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPass((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                tabIndex={-1}
+              >
+                {showPass ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+            <Button
+              size="sm"
+              onClick={() => void handleUnlockOrEncrypt()}
+              disabled={busy || !passInput.trim() || !user}
+            >
+              {busy
+                ? "Working…"
+                : lockedCount > 0
+                  ? "Unlock Vault"
+                  : isUnlocked
+                    ? "Re-encrypt"
+                    : "Encrypt & Sync"}
+            </Button>
+          </div>
+
+          {e2eeVaultEnabled && !isUnlocked && lockedCount === 0 && (
+            <div className="flex items-center justify-between text-[11px] text-amber-600 dark:text-amber-400">
+              <span>Enter passphrase above before uploading new keys.</span>
+              <button
+                type="button"
+                onClick={() => setE2eeVaultEnabled(false)}
+                className="underline hover:opacity-80"
+              >
+                Use plaintext instead
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 flex items-start gap-3 text-xs">
+        <ShieldCheck className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+        <div>
+          <p className="font-semibold text-foreground">
+            {syncApiKeys
+              ? e2eeVaultEnabled
+                ? "Zero-Trust E2EE Key Sync Active"
+                : "Account-Scoped Key Sync Active"
+              : "Local-Only Key Privacy Active"}
+          </p>
+          <p className="text-muted-foreground text-[11px] mt-0.5 leading-relaxed">
+            {syncApiKeys
+              ? e2eeVaultEnabled
+                ? "API keys are encrypted in your browser with AES-256-GCM before syncing to Supabase. Your passphrase stays strictly in memory."
+                : "Your API keys are synced to your private Supabase row protected by Row-Level Security (RLS) and wiped from local storage when you sign out."
+              : "Your API keys never touch our database. They stay strictly in your browser storage and are forwarded only as short-lived headers directly to the AI provider."}
+          </p>
+        </div>
+      </div>
+    </div>
   );
 }
 

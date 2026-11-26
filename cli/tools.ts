@@ -267,7 +267,7 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
     "tailwind.config.js",
     "eslint.config.js",
     ".eslintrc.json",
-    ".env",
+    ".env.example",
   ].filter((f) => fs.existsSync(path.join(cwd, f)));
 
   if (configFiles.length > 0) {
@@ -316,10 +316,64 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
   return parts.join("\n");
 }
 
+export type ConfirmToolAction = (action: {
+  tool: "run_command" | "write_file";
+  summary: string;
+}) => Promise<boolean>;
+
+const SAFE_ENV_FILTERS =
+  /(?:_API_KEY$|_SECRET$|_TOKEN$|^SUPABASE_|^HELICONE_|^LANGFUSE_|^AWS_SECRET|^PRIVATE_KEY)/i;
+
+export function buildSafeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const safe: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    if (SAFE_ENV_FILTERS.test(k) || k.includes("API_KEY") || k.includes("SECRET")) continue;
+    safe[k] = v;
+  }
+  return safe;
+}
+
+export function isSensitiveWorkspacePath(cwd: string, targetPath: string): boolean {
+  const rel = path.relative(path.resolve(cwd), path.resolve(cwd, targetPath));
+  const normalized = rel.split(path.sep).join("/").toLowerCase();
+  const base = path.basename(normalized);
+
+  if (
+    (base === ".env" || base.startsWith(".env.")) &&
+    base !== ".env.example" &&
+    base !== ".env.sample" &&
+    base !== ".env.template"
+  ) {
+    return true;
+  }
+  if (
+    normalized === ".ssh" ||
+    normalized.startsWith(".ssh/") ||
+    normalized.includes("/.ssh/") ||
+    normalized === ".git/config" ||
+    normalized === ".git/credentials" ||
+    base === ".npmrc" ||
+    base === ".pypirc" ||
+    base === ".bhavya-code.env" ||
+    base === ".bhavya-code.auth.json" ||
+    base.endsWith(".pem") ||
+    base.endsWith(".key") ||
+    base.startsWith("id_rsa") ||
+    base.startsWith("id_ed25519")
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function isSafeWorkspacePath(cwd: string, targetPath: string): boolean {
   const resolvedTarget = path.resolve(cwd, targetPath);
   const resolvedCwd = path.resolve(cwd);
   if (resolvedTarget !== resolvedCwd && !resolvedTarget.startsWith(resolvedCwd + path.sep)) {
+    return false;
+  }
+  if (isSensitiveWorkspacePath(cwd, targetPath)) {
     return false;
   }
   // Check for symlinks pointing outside the workspace boundary
@@ -363,6 +417,7 @@ export async function executeCliTool(
   name: string,
   args: Record<string, unknown>,
   cwd: string,
+  confirmAction?: ConfirmToolAction,
 ): Promise<{ success: boolean; output: string }> {
   try {
     switch (name) {
@@ -435,11 +490,24 @@ export async function executeCliTool(
         if (!isSafeWorkspacePath(cwd, relPath)) {
           return {
             success: false,
-            output: `Security Error: Access denied. Cannot write '${relPath}' outside workspace.`,
+            output: `Security Error: Access denied. Cannot write '${relPath}' outside workspace or to a protected file.`,
           };
         }
         const fullPath = path.resolve(cwd, relPath);
         const content = String(args.content ?? "");
+        if (confirmAction) {
+          const exists = fs.existsSync(fullPath);
+          const approved = await confirmAction({
+            tool: "write_file",
+            summary: `${exists ? "Overwrite" : "Create"} '${relPath}' (${content.length} chars)`,
+          });
+          if (!approved) {
+            return {
+              success: false,
+              output: `Action cancelled by user for write_file '${relPath}'.`,
+            };
+          }
+        }
         fs.mkdirSync(path.dirname(fullPath), { recursive: true });
         fs.writeFileSync(fullPath, content, "utf8");
         return {
@@ -515,10 +583,11 @@ export async function executeCliTool(
               const rel = path.relative(cwd, full);
 
               if (entry.isDirectory()) {
+                if (entry.name === ".ssh") continue;
                 walk(full);
               } else if (
-                matchesGlob(entry.name, pattern) ||
-                matchesGlob(rel, pattern)
+                !isSensitiveWorkspacePath(cwd, rel) &&
+                (matchesGlob(entry.name, pattern) || matchesGlob(rel, pattern))
               ) {
                 matches.push(rel);
               }
@@ -542,7 +611,9 @@ export async function executeCliTool(
 
       case "search_files": {
         const query = String(args.query || "").trim();
-        const pattern = String(args.file_pattern || "").trim().toLowerCase();
+        const pattern = String(args.file_pattern || "")
+          .trim()
+          .toLowerCase();
         if (!query) return { success: false, output: "Search query cannot be empty." };
 
         const matches: string[] = [];
@@ -561,13 +632,10 @@ export async function executeCliTool(
               const rel = path.relative(cwd, full);
 
               if (entry.isDirectory()) {
+                if (entry.name === ".ssh") continue;
                 searchWalk(full);
-              } else if (entry.isFile()) {
-                if (
-                  pattern &&
-                  !matchesGlob(entry.name, pattern) &&
-                  !matchesGlob(rel, pattern)
-                ) {
+              } else if (entry.isFile() && !isSensitiveWorkspacePath(cwd, rel)) {
+                if (pattern && !matchesGlob(entry.name, pattern) && !matchesGlob(rel, pattern)) {
                   continue;
                 }
                 try {
@@ -620,10 +688,18 @@ export async function executeCliTool(
           }
         }
 
+        if (confirmAction) {
+          const approved = await confirmAction({
+            tool: "run_command",
+            summary: cmd,
+          });
+          if (!approved) {
+            return { success: false, output: `Command cancelled by user: '${cmd}'.` };
+          }
+        }
+
         const startTime = Date.now();
-        const safeEnv = { ...process.env };
-        delete safeEnv.SUPABASE_SERVICE_ROLE_KEY;
-        delete safeEnv.HOOK_REFRESH_SECRET;
+        const safeEnv = buildSafeEnv(process.env);
 
         return new Promise((resolve) => {
           exec(
@@ -645,7 +721,8 @@ export async function executeCliTool(
                 success: exitCode === 0,
                 output: `Exit code: ${exitCode} (${elapsed}s)\n${truncated}`,
               });
-            });
+            },
+          );
         });
       }
 

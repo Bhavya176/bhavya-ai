@@ -139,7 +139,7 @@ export function Citations({ items }: { items: Citation[] }) {
                   <button
                     type="button"
                     onClick={(e) => copyLink(e, c.url)}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-muted-foreground hover:text-foreground transition-opacity"
+                    className="opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 p-0.5 rounded text-muted-foreground hover:text-foreground transition-opacity"
                     title="Copy link"
                   >
                     {isCopied ? (

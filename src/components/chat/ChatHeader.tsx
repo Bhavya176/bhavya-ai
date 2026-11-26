@@ -50,7 +50,12 @@ export function ChatHeader({
   onOpenSearch,
   onModeChange,
 }: ChatHeaderProps) {
-  const { createTemporaryConversation, deleteConversation, setAgent, setModel } = useChatStore();
+  const createTemporaryConversation = useChatStore((s) => s.createTemporaryConversation);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const setAgent = useChatStore((s) => s.setAgent);
+  const setModel = useChatStore((s) => s.setModel);
+  const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
+  const workspaceFolderName = useLocalWorkspaceStore((s) => s.folderName);
 
   return (
     <header
@@ -122,16 +127,13 @@ export function ChatHeader({
           </Button>
         )}
 
-        {useLocalWorkspaceStore.getState().isConnected &&
-          useLocalWorkspaceStore.getState().folderName && (
-            <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 animate-in fade-in">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <Laptop className="h-3.5 w-3.5" />
-              <span className="max-w-[120px] truncate">
-                {useLocalWorkspaceStore.getState().folderName}
-              </span>
-            </div>
-          )}
+        {isWorkspaceConnected && workspaceFolderName && (
+          <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 animate-in fade-in">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <Laptop className="h-3.5 w-3.5" />
+            <span className="max-w-[120px] truncate">{workspaceFolderName}</span>
+          </div>
+        )}
       </div>
 
       <Button
@@ -139,10 +141,10 @@ export function ChatHeader({
         variant={compareMode ? "default" : "ghost"}
         className="h-8 gap-1.5 px-2 text-xs"
         onClick={onToggleCompare}
-        title="Compare two models on the same prompt"
+        title="Multi-model Compare & AI Council synthesis"
       >
         <Columns2 className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Compare</span>
+        <span className="hidden sm:inline">Compare / Council</span>
       </Button>
 
       <Link to="/compare">

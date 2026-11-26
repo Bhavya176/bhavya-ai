@@ -6,25 +6,11 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { ExternalLink } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
+import { isSafeMarkdownUrl } from "@/lib/ssrfGuard";
 
 interface MarkdownProps {
   content: string;
   streaming?: boolean;
-}
-
-function isSafeUrl(url: string | undefined): boolean {
-  if (!url) return false;
-  const trimmed = url.trim().toLowerCase();
-  // Disallow dangerous URI schemes
-  if (
-    trimmed.startsWith("javascript:") ||
-    trimmed.startsWith("data:") ||
-    trimmed.startsWith("vbscript:") ||
-    trimmed.startsWith("file:")
-  ) {
-    return false;
-  }
-  return true;
 }
 
 function extractRawText(node: React.ReactNode): string {
@@ -57,7 +43,7 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
         ]}
         components={{
           a: ({ href, children, ...props }) => {
-            if (!isSafeUrl(href)) {
+            if (!isSafeMarkdownUrl(href)) {
               return (
                 <span className="text-muted-foreground underline decoration-dotted">
                   {children}

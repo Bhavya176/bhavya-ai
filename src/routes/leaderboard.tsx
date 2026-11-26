@@ -1,7 +1,7 @@
 // Local Elo leaderboard built from blind battle votes in /compare.
 
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft, Trophy, RotateCcw, Swords } from "lucide-react";
+import { ArrowLeft, Trophy, RotateCcw, Swords, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLeaderboard, resetLeaderboard } from "@/lib/leaderboardStore";
 import { getModel, MODELS } from "@/lib/models";
@@ -23,7 +23,7 @@ export const Route = createFileRoute("/leaderboard")({
 function LeaderboardPage() {
   const lb = useLeaderboard();
   const rows = Object.values(lb.models)
-    .filter((m) => m.battles > 0)
+    .filter((m) => m.battles > 0 || (lb.telemetry?.[m.modelId]?.runs ?? 0) > 0)
     .sort((a, b) => b.rating - a.rating);
 
   return (
@@ -72,15 +72,23 @@ function LeaderboardPage() {
             <p className="mt-1 text-xs text-muted-foreground">
               Head to Compare → Battle mode, vote on a few responses, and ratings will appear here.
             </p>
-            <Link to="/compare" className="mt-4 inline-block">
-              <Button size="sm" className="gap-1.5">
-                <Swords className="h-3.5 w-3.5" />
-                Start a battle
-              </Button>
-            </Link>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link to="/compare" className="inline-block">
+                <Button size="sm" className="gap-1.5">
+                  <Swords className="h-3.5 w-3.5" />
+                  Start a battle
+                </Button>
+              </Link>
+              <Link to="/compare" className="inline-block">
+                <Button size="sm" variant="outline" className="gap-1.5">
+                  <Gauge className="h-3.5 w-3.5" />
+                  Run 4-Model Benchmark
+                </Button>
+              </Link>
+            </div>
           </div>
         ) : (
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
+          <div className="overflow-x-auto rounded-xl border border-border bg-card">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-xs uppercase tracking-wider text-muted-foreground">
                 <tr>
@@ -90,12 +98,15 @@ function LeaderboardPage() {
                   <th className="px-3 py-2.5 text-right font-medium">Battles</th>
                   <th className="px-3 py-2.5 text-right font-medium">W / L / T</th>
                   <th className="px-3 py-2.5 text-right font-medium">Win %</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Avg TTFT</th>
+                  <th className="px-3 py-2.5 text-right font-medium">Tok/s</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r, i) => {
                   const m = MODELS.find((x) => x.id === r.modelId) ?? getModel(r.modelId);
                   const winPct = r.battles > 0 ? (r.wins / r.battles) * 100 : 0;
+                  const tel = lb.telemetry?.[r.modelId];
                   return (
                     <tr key={r.modelId} className="border-t border-border hover:bg-muted/30">
                       <td className="px-3 py-3 text-muted-foreground">
@@ -113,6 +124,12 @@ function LeaderboardPage() {
                         {r.wins} / {r.losses} / {r.ties}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{winPct.toFixed(0)}%</td>
+                      <td className="px-3 py-3 text-right font-mono text-xs text-muted-foreground">
+                        {tel ? `${tel.avgTtftMs}ms` : "—"}
+                      </td>
+                      <td className="px-3 py-3 text-right font-mono text-xs text-emerald-500">
+                        {tel ? `${tel.avgTokensPerSec}` : "—"}
+                      </td>
                     </tr>
                   );
                 })}

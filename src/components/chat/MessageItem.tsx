@@ -46,10 +46,10 @@ interface MessageItemProps {
   isLast: boolean;
   isStreaming: boolean;
   onRegenerate?: () => void;
-  onEditResend?: (newContent: string) => void;
-  onBranch?: () => void;
-  onRetryWithModel?: (modelId: string) => void;
-  onSwitchVariant?: (direction: "prev" | "next") => void;
+  onEditResend?: (message: ChatMessage, newContent: string) => void;
+  onBranch?: (message: ChatMessage) => void;
+  onRetryWithModel?: (message: ChatMessage, modelId: string) => void;
+  onSwitchVariant?: (messageId: string, direction: "prev" | "next") => void;
 }
 
 export const MessageItem = memo(function MessageItem({
@@ -134,7 +134,7 @@ export const MessageItem = memo(function MessageItem({
                   size="sm"
                   onClick={() => {
                     if (draft.trim() && draft.trim() !== message.content.trim()) {
-                      onEditResend?.(draft.trim());
+                      onEditResend?.(message, draft.trim());
                     }
                     setEditing(false);
                   }}
@@ -210,10 +210,8 @@ export const MessageItem = memo(function MessageItem({
                       key={i}
                       href={img.dataUrl}
                       download={`generated-${message.id}-${i}.png`}
-                      target="_blank"
-                      rel="noreferrer"
                       className="block overflow-hidden rounded-xl border border-border hover:opacity-90 transition-opacity"
-                      title="Click to open / right-click to save"
+                      title="Click to download image"
                     >
                       <img
                         src={img.dataUrl}
@@ -250,7 +248,7 @@ export const MessageItem = memo(function MessageItem({
         {!editing && (
           <div
             className={cn(
-              "mt-1.5 flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100",
+              "mt-1.5 flex items-center gap-1 text-muted-foreground opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100",
               isUser ? "justify-end" : "justify-start",
               isStreaming && isLast ? "invisible" : "",
             )}
@@ -301,7 +299,7 @@ export const MessageItem = memo(function MessageItem({
                     .filter((m) => !m.isImage && m.id !== message.modelId)
                     .slice(0, 20)
                     .map((m) => (
-                      <DropdownMenuItem key={m.id} onClick={() => onRetryWithModel(m.id)}>
+                      <DropdownMenuItem key={m.id} onClick={() => onRetryWithModel(message, m.id)}>
                         <Sparkles className="mr-2 h-3.5 w-3.5" />
                         <span className="truncate">{m.label}</span>
                         <span className="ml-auto text-[10px] text-muted-foreground">
@@ -317,19 +315,19 @@ export const MessageItem = memo(function MessageItem({
                 size="icon"
                 variant="ghost"
                 className="h-7 w-7"
-                onClick={onBranch}
+                onClick={() => onBranch(message)}
                 title="Branch from here (new chat)"
               >
                 <GitBranch className="h-3.5 w-3.5" />
               </Button>
             )}
-            {!isUser && ttsOk && message.content && (
+            {!isUser && ttsOk && cleanContent && (
               <Button
                 size="icon"
                 variant="ghost"
                 className="h-7 w-7"
                 onClick={() =>
-                  speakingId === message.id ? stopTts() : speak(message.id, message.content)
+                  speakingId === message.id ? stopTts() : speak(message.id, cleanContent)
                 }
                 title={speakingId === message.id ? "Stop reading" : "Read aloud"}
               >
@@ -349,7 +347,7 @@ export const MessageItem = memo(function MessageItem({
                   size="icon"
                   variant="ghost"
                   className="h-6 w-6"
-                  onClick={() => onSwitchVariant("prev")}
+                  onClick={() => onSwitchVariant(message.id, "prev")}
                   title="Previous version"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -361,7 +359,7 @@ export const MessageItem = memo(function MessageItem({
                   size="icon"
                   variant="ghost"
                   className="h-6 w-6"
-                  onClick={() => onSwitchVariant("next")}
+                  onClick={() => onSwitchVariant(message.id, "next")}
                   title="Next version"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />

@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { estimateTokens, optimizeChatContext } from "./contextOptimizer";
+import type { ChatMessage } from "./types";
+
+describe("contextOptimizer", () => {
+  it("keeps short conversations untouched", () => {
+    const msgs: ChatMessage[] = [
+      { id: "1", role: "user", content: "Hi", createdAt: 1 },
+      { id: "2", role: "assistant", content: "Hello!", createdAt: 2 },
+    ];
+    expect(optimizeChatContext(msgs)).toEqual(msgs);
+  });
+
+  it("preserves root prompt, summarizes middle turns, and keeps recent turns intact when over budget", () => {
+    const msgs: ChatMessage[] = Array.from({ length: 16 }, (_, i) => ({
+      id: `m-${i}`,
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Turn ${i}: ` + "detailed context content ".repeat(150),
+      createdAt: i + 1,
+    }));
+
+    const out = optimizeChatContext(msgs, { maxHistoryTokens: 1000, keepRecentCount: 6 });
+    expect(out.length).toBe(8); // root + summary + 6 recent
+    expect(out[0].id).toBe("m-0");
+    expect(out[1].id).toBe("_context_summary_");
+    expect(out[1].content).toContain("Summary of 9 earlier turns");
+    expect(out[7].id).toBe("m-15");
+    expect(estimateTokens("abcd")).toBe(1);
+  });
+});

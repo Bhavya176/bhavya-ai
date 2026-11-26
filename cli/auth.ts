@@ -1,9 +1,37 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { saveGlobalKey } from "./config.js";
+
+const E2EE_VAULT_PREFIX = "bhavya-e2ee-v1:";
+
+export function decryptE2EEKeyNode(payload: string, passphrase: string): string {
+  if (!payload.startsWith(E2EE_VAULT_PREFIX)) return payload;
+  const rawJson = Buffer.from(payload.slice(E2EE_VAULT_PREFIX.length), "base64").toString("utf8");
+  const env = JSON.parse(rawJson) as {
+    v?: number;
+    iter?: number;
+    salt?: string;
+    iv?: string;
+    ct?: string;
+  };
+  if (env.v !== 1 || !env.salt || !env.iv || !env.ct || typeof env.iter !== "number") {
+    throw new Error("Unsupported E2EE key payload.");
+  }
+  const salt = Buffer.from(env.salt, "base64");
+  const iv = Buffer.from(env.iv, "base64");
+  const combined = Buffer.from(env.ct, "base64");
+  if (combined.length <= 16) throw new Error("Corrupted E2EE ciphertext.");
+  const tag = combined.subarray(combined.length - 16);
+  const ct = combined.subarray(0, combined.length - 16);
+  const key = crypto.pbkdf2Sync(passphrase, salt, env.iter, 32, "sha256");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+}
 
 const AUTH_FILE = path.join(os.homedir(), ".bhavya-code.auth.json");
 
@@ -61,6 +89,7 @@ export async function loginWithSupabase(
   email: string,
   password: string,
   targetDir = process.cwd(),
+  promptVaultPassphrase?: () => Promise<string | null>,
 ): Promise<{ success: boolean; message: string; userEmail?: string; syncedCount?: number }> {
   const { url, key } = getSupabaseCredentials(targetDir);
 
@@ -121,8 +150,25 @@ export async function loginWithSupabase(
       .eq("user_id", userId);
 
     if (!keysError && Array.isArray(userKeys)) {
+      const hasEncrypted = userKeys.some(
+        (item) => typeof item.api_key === "string" && item.api_key.startsWith(E2EE_VAULT_PREFIX),
+      );
+      let vaultPass: string | null = null;
+      if (hasEncrypted && promptVaultPassphrase) {
+        vaultPass = await promptVaultPassphrase();
+      }
+
       for (const item of userKeys) {
         if (!item.api_key) continue;
+        let resolvedKey = String(item.api_key);
+        if (resolvedKey.startsWith(E2EE_VAULT_PREFIX)) {
+          if (!vaultPass) continue;
+          try {
+            resolvedKey = decryptE2EEKeyNode(resolvedKey, vaultPass);
+          } catch {
+            continue;
+          }
+        }
         const provider = String(item.provider).toLowerCase();
         let envVar = "";
         if (provider === "groq") envVar = "GROQ_API_KEY";
@@ -132,7 +178,7 @@ export async function loginWithSupabase(
         else if (provider === "orcarouter") envVar = "ORCAROUTER_API_KEY";
 
         if (envVar) {
-          saveGlobalKey(envVar, item.api_key);
+          saveGlobalKey(envVar, resolvedKey);
           syncedCount++;
           syncedProviders.push(provider);
         }

@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useArtifactsStore, type DeviceViewport } from "@/lib/artifactsStore";
+import { buildReactSandboxHtml } from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -43,112 +44,6 @@ const EXTENSION_MAP: Record<string, string> = {
   sql: "sql",
   css: "css",
 };
-
-/**
- * Builds an interactive, standalone HTML document that mounts and runs
- * React/TSX/JSX code live with Tailwind CSS, Lucide icons, and error handling.
- */
-function buildReactSandboxHtml(code: string): string {
-  // Escape any </script> tags to prevent script breakout in the inline Babel script
-  const escapedCode = JSON.stringify(code).replace(/<\/script>/gi, "<\\/script>");
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.24.4/babel.min.js"></script>
-  <script type="importmap">
-  {
-    "imports": {
-      "react": "https://esm.sh/react@18.3.1",
-      "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime",
-      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
-      "lucide-react": "https://esm.sh/lucide-react@0.468.0"
-    }
-  }
-  </script>
-  <style>
-    body {
-      margin: 0;
-      padding: 0;
-      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-thumb { background: rgba(150, 150, 150, 0.3); border-radius: 4px; }
-  </style>
-</head>
-<body class="bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100 min-h-screen p-4 sm:p-6 flex flex-col justify-start items-stretch">
-  <div id="root" class="w-full"></div>
-  <div id="error-display" style="display:none; margin-top: 16px; padding: 14px 16px; background: #fef2f2; color: #b91c1c; border: 1px solid #f87171; border-radius: 8px; font-family: monospace; font-size: 12.5px; white-space: pre-wrap; line-height: 1.5;"></div>
-
-  <script type="text/javascript">
-    window.onerror = function(message, source, lineno, colno, error) {
-      var errBox = document.getElementById("error-display");
-      if (errBox) {
-        errBox.style.display = "block";
-        errBox.textContent = "⚠️ Runtime Error:\\n" + (error && error.stack ? error.stack : message);
-      }
-    };
-  </script>
-
-  <script type="text/babel" data-type="module">
-    import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-    import { createRoot } from 'react-dom/client';
-    import * as LucideIcons from 'lucide-react';
-
-    window.React = React;
-    window.useState = useState;
-    window.useEffect = useEffect;
-    window.useRef = useRef;
-    window.useMemo = useMemo;
-    window.useCallback = useCallback;
-    Object.assign(window, LucideIcons);
-
-    const userRawCode = ${escapedCode};
-
-    try {
-      let processed = userRawCode
-        .replace(/import\\s+.*?from\\s+['"]react['"];?/g, '')
-        .replace(/import\\s+.*?from\\s+['"]lucide-react['"];?/g, '');
-
-      let componentName = "App";
-      const defaultExportMatch = processed.match(/export\\s+default\\s+(?:function\\s+(\\w+)|(?:class\\s+)?(\\w+))/);
-      if (defaultExportMatch) {
-        componentName = defaultExportMatch[1] || defaultExportMatch[2] || "App";
-        processed = processed.replace(/export\\s+default\\s+/, '');
-      } else {
-        const funcMatch = processed.match(/(?:function|const|let)\\s+([A-Z]\\w*)/);
-        if (funcMatch) componentName = funcMatch[1];
-      }
-
-      processed = processed.replace(/export\\s+(?:const|let|var|function|class)/g, function(m) {
-        return m.replace('export ', '');
-      });
-
-      const evalCode = processed + "\\n; return typeof " + componentName + " !== 'undefined' ? " + componentName + " : null;";
-      const Comp = new Function("React", "createRoot", "LucideIcons", "useState", "useEffect", "useRef", "useMemo", "useCallback", evalCode)(
-        React, createRoot, LucideIcons, useState, useEffect, useRef, useMemo, useCallback
-      );
-
-      if (Comp) {
-        const root = createRoot(document.getElementById('root'));
-        root.render(React.createElement(Comp));
-      } else {
-        document.getElementById('root').innerHTML = '<div style="padding: 32px 16px; text-align: center; color: #64748b; font-size: 13px;">No React component found. Define a component like <code>export default function App() { return &lt;div&gt;Hello&lt;/div&gt;; }</code></div>';
-      }
-    } catch (err) {
-      const errBox = document.getElementById("error-display");
-      if (errBox) {
-        errBox.style.display = "block";
-        errBox.textContent = "⚠️ Compile/Syntax Error:\\n" + (err.stack || err.message);
-      }
-    }
-  </script>
-</body>
-</html>`;
-}
 
 export function ArtifactsCanvas() {
   const { activeArtifact, isOpen, tab, device, closeArtifact, setTab, setDevice, updateContent } =

@@ -3,6 +3,9 @@ import type { Provider } from "./models";
 import { TOOL_DEFS, executeTool } from "./tools";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
+import { formatRAGContext, retrieveRelevantChunks } from "./documentRAG";
+import { loadDocumentChunks } from "./documentRAGStore";
+import { parseRetryAfterSeconds, useProviderQuotaStore } from "./providerQuota";
 
 export interface StreamChatParams {
   provider: Provider;
@@ -24,16 +27,91 @@ export interface StreamChatParams {
   onReasoning?: (chunk: string) => void;
 }
 
+export interface StreamUsage {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
 export interface StreamChatResult {
   ok: boolean;
   error?: string;
   status?: number;
+  usage?: StreamUsage;
 }
 
-interface AccumulatedToolCall {
+export interface AccumulatedToolCall {
   id: string;
   name: string;
   argsJson: string;
+}
+
+const OPEN_THINK_TAG = "<think>";
+const CLOSE_THINK_TAG = "</think>";
+
+function trailingTagPrefixLength(text: string, tag: string): number {
+  const maxCheck = Math.min(text.length, tag.length - 1);
+  for (let len = maxCheck; len >= 1; len--) {
+    if (text.endsWith(tag.slice(0, len))) return len;
+  }
+  return 0;
+}
+
+/**
+ * Stateful parser for `<think>...</think>` blocks that handles tags split across
+ * arbitrary SSE delta chunk boundaries without leaking raw XML into output text.
+ */
+export function createThinkTagParser(
+  onText: (chunk: string) => void,
+  onReasoning?: (chunk: string) => void,
+) {
+  let buffer = "";
+  let inThinkTag = false;
+
+  const drain = (final: boolean) => {
+    while (buffer.length > 0) {
+      if (!inThinkTag) {
+        const idx = buffer.indexOf(OPEN_THINK_TAG);
+        if (idx !== -1) {
+          const before = buffer.slice(0, idx);
+          if (before) onText(before);
+          inThinkTag = true;
+          buffer = buffer.slice(idx + OPEN_THINK_TAG.length);
+        } else {
+          const keep = final ? 0 : trailingTagPrefixLength(buffer, OPEN_THINK_TAG);
+          const safe = keep > 0 ? buffer.slice(0, -keep) : buffer;
+          if (safe) onText(safe);
+          buffer = keep > 0 ? buffer.slice(-keep) : "";
+          break;
+        }
+      } else {
+        const idx = buffer.indexOf(CLOSE_THINK_TAG);
+        if (idx !== -1) {
+          const thought = buffer.slice(0, idx);
+          if (thought && onReasoning) onReasoning(thought);
+          inThinkTag = false;
+          buffer = buffer.slice(idx + CLOSE_THINK_TAG.length);
+        } else {
+          const keep = final ? 0 : trailingTagPrefixLength(buffer, CLOSE_THINK_TAG);
+          const safe = keep > 0 ? buffer.slice(0, -keep) : buffer;
+          if (safe && onReasoning) onReasoning(safe);
+          buffer = keep > 0 ? buffer.slice(-keep) : "";
+          break;
+        }
+      }
+    }
+  };
+
+  return {
+    push(chunk: string) {
+      if (!chunk) return;
+      buffer += chunk;
+      drain(false);
+    },
+    flush() {
+      drain(true);
+    },
+  };
 }
 
 /** Pull base64 image data URLs out of an OpenAI-style streaming choice. */
@@ -56,7 +134,7 @@ function extractImages(choice: unknown, onImage?: (img: MessageImage) => void) {
 }
 
 /** Apply a streaming tool_calls delta to an accumulator (OpenAI shape). */
-function mergeToolCallDelta(
+export function mergeToolCallDelta(
   acc: AccumulatedToolCall[],
   delta: Array<{
     index?: number;
@@ -65,7 +143,18 @@ function mergeToolCallDelta(
   }>,
 ) {
   for (const d of delta) {
-    const idx = typeof d.index === "number" ? d.index : 0;
+    let idx: number;
+    if (typeof d.index === "number" && d.index >= 0) {
+      idx = d.index;
+    } else if (d.id) {
+      const existingIdx = acc.findIndex((item) => item.id === d.id);
+      idx = existingIdx >= 0 ? existingIdx : acc.length;
+    } else if (d.function?.name && acc.length > 0 && acc[acc.length - 1]?.name) {
+      idx = acc.length;
+    } else {
+      idx = Math.max(0, acc.length - 1);
+    }
+
     if (!acc[idx]) {
       acc[idx] = {
         id: d.id || `call_${Math.random().toString(36).slice(2, 10)}`,
@@ -95,6 +184,7 @@ async function streamRound(
   status?: number;
   finishReason?: string;
   toolCalls: AccumulatedToolCall[];
+  usage?: StreamUsage;
 }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (apiKey) headers["x-user-api-key"] = apiKey;
@@ -143,6 +233,17 @@ async function streamRound(
     } catch {
       /* ignore */
     }
+    if (
+      resp?.status === 429 &&
+      typeof body.provider === "string" &&
+      !errMsg.toLowerCase().includes("daily limit")
+    ) {
+      const retryHeader = resp.headers?.get("retry-after");
+      const retryHeaderSec =
+        retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : undefined;
+      const retrySec = retryHeaderSec ?? parseRetryAfterSeconds(errMsg);
+      useProviderQuotaStore.getState().recordCooldown(body.provider as Provider, retrySec, errMsg);
+    }
     return { ok: false, error: errMsg, status: resp?.status, toolCalls: [] };
   }
 
@@ -151,8 +252,8 @@ async function streamRound(
   let textBuffer = "";
   let streamDone = false;
   let finishReason: string | undefined;
+  let roundUsage: StreamUsage | undefined;
   const toolAcc: AccumulatedToolCall[] = [];
-  let inThinkTag = false;
 
   let pendingDelta = "";
   let pendingReasoning = "";
@@ -199,6 +300,8 @@ async function streamRound(
     }
   };
 
+  const thinkParser = createThinkTagParser(pushDelta, pushReasoning);
+
   const handleLine = (line: string) => {
     const trimmed = line.trim();
     if (!trimmed) return false;
@@ -236,32 +339,7 @@ async function streamRound(
           choice?.delta?.content ?? choice?.delta?.text ?? choice?.message?.content ?? choice?.text;
 
         if (content) {
-          let remaining = content;
-          while (remaining.length > 0) {
-            if (!inThinkTag) {
-              const idx = remaining.indexOf("<think>");
-              if (idx !== -1) {
-                const before = remaining.slice(0, idx);
-                if (before) pushDelta(before);
-                inThinkTag = true;
-                remaining = remaining.slice(idx + 7);
-              } else {
-                pushDelta(remaining);
-                remaining = "";
-              }
-            } else {
-              const idx = remaining.indexOf("</think>");
-              if (idx !== -1) {
-                const thinkPart = remaining.slice(0, idx);
-                if (thinkPart && onReasoning) pushReasoning(thinkPart);
-                inThinkTag = false;
-                remaining = remaining.slice(idx + 8);
-              } else {
-                if (onReasoning) pushReasoning(remaining);
-                remaining = "";
-              }
-            }
-          }
+          thinkParser.push(content);
         }
 
         const reasoning: string | undefined =
@@ -270,6 +348,20 @@ async function streamRound(
           choice?.message?.reasoning ??
           choice?.message?.reasoning_content;
         if (reasoning && onReasoning) pushReasoning(reasoning);
+
+        const rawUsage = parsed?.usage ?? parsed?.x_groq?.usage;
+        if (rawUsage && typeof rawUsage === "object") {
+          const inp = Number(rawUsage.prompt_tokens ?? rawUsage.input_tokens ?? 0);
+          const out = Number(rawUsage.completion_tokens ?? rawUsage.output_tokens ?? 0);
+          const tot = Number(rawUsage.total_tokens ?? inp + out);
+          if (inp > 0 || out > 0 || tot > 0) {
+            roundUsage = {
+              inputTokens: Number.isFinite(inp) ? inp : 0,
+              outputTokens: Number.isFinite(out) ? out : 0,
+              totalTokens: Number.isFinite(tot) && tot > 0 ? tot : inp + out,
+            };
+          }
+        }
 
         const tc = choice?.delta?.tool_calls;
         if (Array.isArray(tc)) mergeToolCallDelta(toolAcc, tc);
@@ -362,16 +454,21 @@ async function streamRound(
         handleLine(raw);
       }
     }
+    thinkParser.flush();
   } catch (err) {
+    thinkParser.flush();
     flushBatched();
     try {
       resp.body?.cancel().catch(() => {});
-    } catch {}
+    } catch {
+      /* ignore */
+    }
     if ((err as Error).name === "AbortError")
       return { ok: false, error: "Cancelled", toolCalls: toolAcc };
     const msg = (err as Error).message || "Stream interrupted";
     return { ok: false, error: msg, toolCalls: toolAcc };
   } finally {
+    thinkParser.flush();
     flushBatched();
     try {
       reader.releaseLock();
@@ -380,17 +477,19 @@ async function streamRound(
     }
   }
 
-  return { ok: true, finishReason, toolCalls: toolAcc };
+  return { ok: true, finishReason, toolCalls: toolAcc, usage: roundUsage };
 }
 
+export type InProgressTurn =
+  | { role: "assistant"; content: string; tool_calls?: AccumulatedToolCall[] }
+  | { role: "tool"; tool_call_id: string; name: string; content: string }
+  | { role: "user"; content: string };
+
 /** Build the OpenAI messages array for a single API round, including any
- *  in-progress tool messages we've already produced this turn. */
-function buildMessagesForRound(
+ *  in-progress tool/continuation messages we've already produced this turn. */
+export function buildMessagesForRound(
   baseHistory: ChatMessage[],
-  inProgress: Array<
-    | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
-    | { role: "tool"; tool_call_id: string; name: string; content: string }
-  >,
+  inProgress: InProgressTurn[],
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = baseHistory.map((m) => ({
     role: m.role,
@@ -408,22 +507,66 @@ function buildMessagesForRound(
       out.push({
         role: "assistant",
         content: m.content,
-        tool_calls: m.tool_calls.map((tc) => ({
-          id: tc.id || `call_${Math.random().toString(36).slice(2, 10)}`,
-          type: "function" as const,
-          function: { name: tc.name, arguments: tc.argsJson },
-        })),
+        ...(m.tool_calls && m.tool_calls.length > 0
+          ? {
+              tool_calls: m.tool_calls.map((tc) => ({
+                id: tc.id || `call_${Math.random().toString(36).slice(2, 10)}`,
+                type: "function" as const,
+                function: { name: tc.name, arguments: tc.argsJson },
+              })),
+            }
+          : {}),
       });
-    } else {
+    } else if (m.role === "tool") {
       out.push({
         role: "tool",
         content: m.content,
         tool_call_id: m.tool_call_id,
         name: m.name,
       });
+    } else {
+      out.push({
+        role: "user",
+        content: m.content,
+      });
     }
   }
   return out;
+}
+
+/**
+ * Dynamically re-ranks indexed attachment chunks against the latest user prompt
+ * using BM25 so follow-up questions can access any page of large PDFs/files.
+ */
+export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<ChatMessage[]> {
+  const hasIndexedFiles = messages.some((m) => m.files?.some((f) => Boolean(f.ragDocId)));
+  if (!hasIndexedFiles) return messages;
+
+  const latestUserQuery =
+    [...messages]
+      .reverse()
+      .find((m) => m.role === "user")
+      ?.content?.trim() || "";
+  if (!latestUserQuery) return messages;
+
+  return Promise.all(
+    messages.map(async (m) => {
+      if (!m.files || !m.files.some((f) => Boolean(f.ragDocId))) return m;
+      const updatedFiles = await Promise.all(
+        m.files.map(async (f) => {
+          if (!f.ragDocId) return f;
+          const chunks = await loadDocumentChunks(f.ragDocId);
+          if (!chunks || chunks.length === 0) return f;
+          const relevant = retrieveRelevantChunks(chunks, latestUserQuery, 8);
+          return {
+            ...f,
+            extractedText: formatRAGContext(relevant, f.name || "document", f.lineCount),
+          };
+        }),
+      );
+      return { ...m, files: updatedFiles };
+    }),
+  );
 }
 
 export async function streamChat(params: StreamChatParams): Promise<StreamChatResult> {
@@ -441,8 +584,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     onImage,
     onToolEvent,
     onReasoning,
+    messages,
   } = params;
-  let { messages } = params;
 
   // Imagen models don't speak OpenAI-compatible chat — route them to the
   // dedicated /api/generate-image endpoint which calls the :predict API.
@@ -481,10 +624,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     }
   }
 
-  const inProgress: Array<
-    | { role: "assistant"; content: string; tool_calls: AccumulatedToolCall[] }
-    | { role: "tool"; tool_call_id: string; name: string; content: string }
-  > = [];
+  const ragMessages = await enrichMessagesWithRag(messages);
+  const inProgress: InProgressTurn[] = [];
+  let totalUsage: StreamUsage | undefined;
 
   const MAX_ROUNDS = 8;
   const MAX_CONTINUATIONS = 3;
@@ -497,10 +639,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       temperature,
       maxTokens: typeof maxTokens === "number" && maxTokens > 0 ? Math.floor(maxTokens) : undefined,
       searchContext: round === 0 ? searchContext : undefined,
-      // Recompute after a length continuation adds the partial assistant turn
-      // and its "continue" instruction. Previously this kept sending the
-      // first request's history and repeated the truncated answer.
-      messages: buildMessagesForRound(optimizeChatContext(messages), inProgress),
+      messages: buildMessagesForRound(optimizeChatContext(ragMessages), inProgress),
     };
     if (enableTools) body.tools = TOOL_DEFS;
 
@@ -517,36 +656,39 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       onReasoning,
     );
 
+    if (result.usage) {
+      totalUsage = {
+        inputTokens: (totalUsage?.inputTokens ?? 0) + result.usage.inputTokens,
+        outputTokens: (totalUsage?.outputTokens ?? 0) + result.usage.outputTokens,
+        totalTokens: (totalUsage?.totalTokens ?? 0) + result.usage.totalTokens,
+      };
+    }
+
     if (!result.ok) return { ok: false, error: result.error, status: result.status };
 
     const tcs = result.toolCalls.filter((t) => t.name);
     if (tcs.length === 0) {
-      // Auto-continue on truncation (finish_reason=length).
+      // Auto-continue on truncation (finish_reason=length), preserving chronological order.
       if (
         result.finishReason === "length" &&
         continuations < MAX_CONTINUATIONS &&
         assistantTextThisRound.trim().length > 0
       ) {
         continuations++;
-        messages = [
-          ...messages,
+        inProgress.push(
           {
-            id: `_partial_${continuations}`,
             role: "assistant",
             content: assistantTextThisRound,
-            createdAt: Date.now(),
           },
           {
-            id: `_cont_${continuations}`,
             role: "user",
             content:
               "Continue exactly where you left off. Do NOT repeat any previous text and do not restart with a preface.",
-            createdAt: Date.now(),
           },
-        ];
+        );
         continue;
       }
-      return { ok: true };
+      return { ok: true, usage: totalUsage };
     }
 
     inProgress.push({
@@ -575,6 +717,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         display: exec.display,
         output: exec.output,
         status: exec.ok ? "done" : "error",
+        ...(exec.diff !== undefined ? { diff: exec.diff } : {}),
+        ...(exec.checkpointId !== undefined ? { checkpointId: exec.checkpointId } : {}),
+        ...(exec.filePath !== undefined ? { filePath: exec.filePath } : {}),
       });
       inProgress.push({
         role: "tool",

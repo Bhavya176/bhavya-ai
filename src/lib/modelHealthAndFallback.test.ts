@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { MODELS } from "./models";
+import { getFallbackModel, isOutageOrRateLimitError } from "./modelHealthAndFallback";
+
+describe("isOutageOrRateLimitError", () => {
+  it("detects upstream outage and rate-limit errors", () => {
+    expect(isOutageOrRateLimitError("Groq rate limit reached", 429)).toBe(true);
+    expect(isOutageOrRateLimitError("Model overloaded", 503)).toBe(true);
+    expect(isOutageOrRateLimitError("Upstream timeout")).toBe(true);
+  });
+
+  it("ignores user daily limit, missing key, and cancellation errors", () => {
+    expect(
+      isOutageOrRateLimitError(
+        "Daily limit of 100 messages reached. Try again tomorrow or add your own API key in Settings.",
+        429,
+      ),
+    ).toBe(false);
+    expect(isOutageOrRateLimitError("Google Gemini requires an API key", 503)).toBe(false);
+    expect(isOutageOrRateLimitError("Cancelled")).toBe(false);
+  });
+});
+
+describe("getFallbackModel", () => {
+  it("never falls back to paid OpenRouter models without an OpenRouter API key", () => {
+    const result = getFallbackModel(
+      "openrouter/deepseek-r1",
+      MODELS,
+      {},
+      { checkedAt: Date.now(), models: { "openrouter/free": { ok: true, status: 200 } } },
+    );
+    expect(result).not.toBeNull();
+    expect(result?.id).toBe("openrouter/free");
+  });
+
+  it("allows falling back to user-keyed providers even when server /api/health lacks a server key (401)", () => {
+    const result = getFallbackModel(
+      "gemini/gemini-3.8-flash",
+      MODELS,
+      { gemini: "AIza-user-key" },
+      {
+        checkedAt: Date.now(),
+        models: {
+          "gemini/gemini-3.7-flash": { ok: false, status: 401, error: "Requires Gemini API key" },
+        },
+      },
+    );
+    expect(result?.id).toBe("gemini/gemini-3.7-flash");
+  });
+
+  it("skips deleted Groq models and falls back to active models", () => {
+    const result = getFallbackModel("groq/qwen-3.8-27b", MODELS, { groq: "gsk-user-key" }, null);
+    expect(result?.id).toBe("groq/gpt-oss-120b");
+
+    const secondHop = getFallbackModel(
+      "groq/gpt-oss-20b",
+      MODELS,
+      {},
+      {
+        checkedAt: Date.now(),
+        models: {
+          "groq/gpt-oss-120b": { ok: false, status: 503 },
+          "groq/qwen-3.8-27b": { ok: true, status: 200 },
+        },
+      },
+    );
+    expect(secondHop?.id).toBe("groq/qwen-3.8-27b");
+  });
+});

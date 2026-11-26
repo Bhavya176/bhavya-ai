@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { useChatStore } from "./chatStore";
+
+describe("useChatStore", () => {
+  beforeEach(() => {
+    useChatStore.getState().clearAll();
+  });
+
+  it("creates conversations, derives titles, pins, and organizes folders", () => {
+    const folderId = useChatStore.getState().createFolder("Work", "💼");
+    const convId = useChatStore.getState().createConversation("gemini/gemini-3.8-flash");
+    useChatStore.getState().setFolder(convId, folderId);
+    useChatStore.getState().togglePin(convId);
+    useChatStore.getState().addMessage(convId, {
+      id: "m1",
+      role: "user",
+      content: "Build a scalable payment pipeline",
+      createdAt: 100,
+    });
+
+    const conv = useChatStore.getState().conversations.find((c) => c.id === convId);
+    expect(conv?.title).toBe("Build a scalable payment pipeline");
+    expect(conv?.folderId).toBe(folderId);
+    expect(conv?.pinnedAt).toBeTypeOf("number");
+
+    useChatStore.getState().deleteFolder(folderId);
+    const afterDelete = useChatStore.getState().conversations.find((c) => c.id === convId);
+    expect(afterDelete?.folderId).toBeNull();
+  });
+
+  it("saves and switches response variants while preserving citations", () => {
+    const convId = useChatStore.getState().createConversation();
+    useChatStore.getState().addMessage(convId, {
+      id: "a1",
+      role: "assistant",
+      content: "Answer v2",
+      modelId: "gemini/gemini-3.8-flash",
+      modelLabel: "Gemini 3.8 Flash",
+      citations: [{ title: "Docs", url: "https://example.com" }],
+      createdAt: 200,
+    });
+
+    useChatStore.getState().saveVariant(convId, "a1", {
+      content: "Answer v1",
+      modelId: "groq/gpt-oss-120b",
+      modelLabel: "GPT OSS 120B",
+      citations: [{ title: "Old Source", url: "https://old.example.com" }],
+      createdAt: 100,
+    });
+
+    useChatStore.getState().switchVariant(convId, "a1", "next");
+    const switched = useChatStore
+      .getState()
+      .conversations.find((c) => c.id === convId)
+      ?.messages.find((m) => m.id === "a1");
+    expect(switched?.content).toBe("Answer v1");
+    expect(switched?.citations?.[0]?.url).toBe("https://old.example.com");
+  });
+
+  it("partializes out temporary conversations", () => {
+    const permId = useChatStore.getState().createConversation();
+    useChatStore.getState().createTemporaryConversation();
+    const persisted = (
+      useChatStore.persist.getOptions().partialize as (s: unknown) => {
+        conversations: Array<{ id: string }>;
+        activeId: string | null;
+      }
+    )(useChatStore.getState());
+
+    expect(persisted.conversations.map((c) => c.id)).toEqual([permId]);
+    expect(persisted.activeId).toBe(permId);
+  });
+});

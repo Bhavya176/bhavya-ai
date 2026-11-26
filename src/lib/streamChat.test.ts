@@ -1,0 +1,101 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildMessagesForRound,
+  createThinkTagParser,
+  mergeToolCallDelta,
+  type AccumulatedToolCall,
+} from "./streamChat";
+
+describe("createThinkTagParser", () => {
+  it("handles <think> and </think> tags split across SSE delta chunks", () => {
+    let text = "";
+    let reasoning = "";
+    const parser = createThinkTagParser(
+      (c) => {
+        text += c;
+      },
+      (r) => {
+        reasoning += r;
+      },
+    );
+
+    const chunks = ["Hello ", "<t", "hi", "nk>", "step 1 ", "step 2</th", "ink>", " world!"];
+    for (const c of chunks) parser.push(c);
+    parser.flush();
+
+    expect(text).toBe("Hello  world!");
+    expect(reasoning).toBe("step 1 step 2");
+  });
+
+  it("emits non-tag '<' comparisons and flushes incomplete prefixes on stream end", () => {
+    let text = "";
+    let reasoning = "";
+    const parser = createThinkTagParser(
+      (c) => {
+        text += c;
+      },
+      (r) => {
+        reasoning += r;
+      },
+    );
+
+    parser.push("x < 5 and ");
+    parser.push("<th");
+    parser.flush();
+
+    expect(text).toBe("x < 5 and <th");
+    expect(reasoning).toBe("");
+  });
+});
+
+describe("mergeToolCallDelta", () => {
+  it("does not overwrite acc[0] when providers omit delta.index", () => {
+    const acc: AccumulatedToolCall[] = [];
+    mergeToolCallDelta(acc, [{ id: "call_1", function: { name: "search", arguments: '{"q":' } }]);
+    mergeToolCallDelta(acc, [{ id: "call_1", function: { arguments: '"ai"}' } }]);
+    mergeToolCallDelta(acc, [
+      { id: "call_2", function: { name: "fetch", arguments: '{"url":"https://a.com"}' } },
+    ]);
+
+    expect(acc).toHaveLength(2);
+    expect(acc[0]).toEqual({ id: "call_1", name: "search", argsJson: '{"q":"ai"}' });
+    expect(acc[1]).toEqual({
+      id: "call_2",
+      name: "fetch",
+      argsJson: '{"url":"https://a.com"}',
+    });
+  });
+
+  it("separates sequential tool calls when both index and id are omitted", () => {
+    const acc: AccumulatedToolCall[] = [];
+    mergeToolCallDelta(acc, [{ function: { name: "tool_a", arguments: "{}" } }]);
+    mergeToolCallDelta(acc, [{ function: { name: "tool_b", arguments: '{"k":1}' } }]);
+
+    expect(acc).toHaveLength(2);
+    expect(acc[0].name).toBe("tool_a");
+    expect(acc[1].name).toBe("tool_b");
+    expect(acc[1].argsJson).toBe('{"k":1}');
+  });
+});
+
+describe("buildMessagesForRound", () => {
+  it("preserves exact chronological order across tool calls and length continuations", () => {
+    const msgs = buildMessagesForRound(
+      [{ id: "u1", role: "user", content: "Analyze repo", createdAt: 1 }],
+      [
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ id: "tc1", name: "list_files", argsJson: "{}" }],
+        },
+        { role: "tool", tool_call_id: "tc1", name: "list_files", content: "a.ts" },
+        { role: "assistant", content: "Partial answer" },
+        { role: "user", content: "Continue" },
+      ],
+    );
+
+    expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
+    expect(msgs[1].tool_calls).toBeDefined();
+    expect(msgs[3].tool_calls).toBeUndefined();
+  });
+});

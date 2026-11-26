@@ -100,7 +100,6 @@ function useTargetRect(selector: string | undefined): Rect | null {
       return;
     }
     let raf = 0;
-    let stopped = false;
     let prev: Rect | null = null;
     const eq = (a: Rect | null, b: Rect | null) =>
       a === b ||
@@ -123,18 +122,34 @@ function useTargetRect(selector: string | undefined): Rect | null {
         setRect(next);
       }
     };
-    const loop = () => {
-      if (stopped) return;
-      measure();
-      raf = requestAnimationFrame(loop);
+    const scheduleMeasure = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        measure();
+      });
     };
+
     measure();
-    raf = requestAnimationFrame(loop);
-    window.addEventListener("resize", measure);
+    const resizeObs =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleMeasure) : null;
+    const initialEl = document.querySelector(selector);
+    if (initialEl && resizeObs) resizeObs.observe(initialEl);
+
+    const mutationObs =
+      typeof MutationObserver !== "undefined" ? new MutationObserver(scheduleMeasure) : null;
+    if (mutationObs && document.body) {
+      mutationObs.observe(document.body, { childList: true, subtree: true, attributes: false });
+    }
+
+    window.addEventListener("resize", scheduleMeasure);
+    window.addEventListener("scroll", scheduleMeasure, true);
     return () => {
-      stopped = true;
-      cancelAnimationFrame(raf);
-      window.removeEventListener("resize", measure);
+      if (raf) cancelAnimationFrame(raf);
+      resizeObs?.disconnect();
+      mutationObs?.disconnect();
+      window.removeEventListener("resize", scheduleMeasure);
+      window.removeEventListener("scroll", scheduleMeasure, true);
     };
   }, [selector]);
 
@@ -333,19 +348,17 @@ export function OnboardingTour() {
                       Back
                     </Button>
                   )}
-                  {isLast ? (
-                    <>
-                      {s.cta?.to && (
-                        <Link to={s.cta.to} onClick={finish}>
-                          <Button size="sm" variant="outline">
-                            {s.cta.label}
-                          </Button>
-                        </Link>
-                      )}
-                      <Button size="sm" onClick={finish}>
-                        Get started
+                  {s.cta?.to && (
+                    <Link to={s.cta.to} onClick={finish}>
+                      <Button size="sm" variant="outline">
+                        {s.cta.label}
                       </Button>
-                    </>
+                    </Link>
+                  )}
+                  {isLast ? (
+                    <Button size="sm" onClick={finish}>
+                      Get started
+                    </Button>
                   ) : (
                     <Button size="sm" onClick={() => setStep((x) => x + 1)} className="gap-1">
                       Next

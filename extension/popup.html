@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Bhavya AI</title>
+    <title>Bhavya AI Copilot</title>
     <style>
       :root {
         --bg: #14120f;
@@ -25,10 +25,13 @@
       body {
         margin: 0;
         padding: 0;
+        height: 100%;
       }
       body {
-        width: 390px;
-        height: 540px;
+        width: 100%;
+        min-width: 360px;
+        height: 100vh;
+        min-height: 540px;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 13px;
         background: var(--bg);
@@ -43,6 +46,7 @@
         padding: 10px 12px;
         border-bottom: 1px solid var(--border);
         background: var(--panel);
+        gap: 8px;
       }
       .brand {
         display: flex;
@@ -50,6 +54,7 @@
         gap: 8px;
         font-weight: 600;
         font-size: 13px;
+        white-space: nowrap;
       }
       .brand-badge {
         width: 20px;
@@ -64,8 +69,82 @@
       }
       .actions {
         display: flex;
-        gap: 6px;
+        gap: 5px;
         align-items: center;
+        min-width: 0;
+      }
+      .copilot-strip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--border);
+        background: #181512;
+        overflow-x: auto;
+      }
+      .chip-btn {
+        background: var(--panel);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 500;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+          border-color 0.15s,
+          background 0.15s;
+      }
+      .chip-btn:hover {
+        border-color: var(--primary);
+        background: var(--panel-hover);
+      }
+      .settings-panel {
+        display: none;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        gap: 8px;
+        flex-direction: column;
+        font-size: 11px;
+      }
+      .settings-panel.open {
+        display: flex;
+      }
+      .settings-row {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .settings-row label {
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .settings-row input {
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+        font-size: 11.5px;
+      }
+      .settings-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .save-settings-btn {
+        background: var(--primary);
+        color: var(--primary-fg);
+        border: 0;
+        padding: 5px 10px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
       }
       select {
         background: var(--bg);
@@ -76,6 +155,7 @@
         font-size: 11px;
         outline: none;
         cursor: pointer;
+        max-width: 145px;
       }
       .icon-btn {
         background: transparent;
@@ -102,7 +182,7 @@
       .empty {
         color: var(--muted);
         text-align: center;
-        padding: 40px 16px;
+        padding: 36px 16px;
         font-size: 12px;
         line-height: 1.5;
       }
@@ -110,7 +190,7 @@
         display: flex;
         flex-direction: column;
         gap: 3px;
-        max-width: 92%;
+        max-width: 94%;
       }
       .msg-row.user {
         align-self: flex-end;
@@ -188,7 +268,7 @@
         flex: 1;
         resize: none;
         min-height: 38px;
-        max-height: 100px;
+        max-height: 110px;
         padding: 8px 10px;
         border-radius: 10px;
         background: var(--bg);
@@ -225,34 +305,85 @@
     <header>
       <div class="brand">
         <span class="brand-badge">B</span>
-        <span>Bhavya AI</span>
+        <span>Bhavya Copilot</span>
       </div>
       <div class="actions">
         <select id="model" title="Select AI Model">
-          <option value="gemini-3.7-flash" selected>Gemini 3.7 Flash</option>
-          <option value="gemini-3.6-flash">Gemini 3.6 Flash</option>
-          <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-          <option value="gemini-3.1-flash-lite">Gemini 3.1 Flash Lite</option>
-          <option value="llama-3.3-70b-versatile">Groq Llama 3.3 70B</option>
-          <option value="deepseek-r1-distill-llama-70b">DeepSeek R1 70B</option>
+          <option value="gemini:gemini-3.8-flash" selected>Gemini 3.8 Flash</option>
+          <option value="gemini:gemini-3.5-flash-lite">Gemini 3.5 Flash Lite</option>
+          <option value="groq:openai/gpt-oss-120b">Groq GPT OSS 120B</option>
+          <option value="groq:qwen/qwen3.8-27b">Groq Qwen 3.8 27B</option>
+          <option value="orcarouter:deepseek/deepseek-v4.1-flash-free">
+            OrcaRouter DeepSeek V4.1
+          </option>
+          <option value="orcarouter:orcarouter/free">OrcaRouter Free (Auto)</option>
+          <option value="openrouter:openrouter/free">OpenRouter Free (Auto)</option>
         </select>
+        <button id="sidePanelBtn" class="icon-btn" title="Pin in Chrome Side Panel">◫</button>
+        <button id="settingsBtn" class="icon-btn" title="Extension settings & API key">⚙️</button>
         <button id="clearBtn" class="icon-btn" title="Clear chat history">🗑️</button>
         <button id="openApp" class="icon-btn" title="Open full Bhavya AI web app">↗</button>
       </div>
     </header>
 
+    <div class="copilot-strip">
+      <button type="button" id="summarizePageBtn" class="chip-btn" title="Summarize active tab">
+        📄 Summarize Page
+      </button>
+      <button type="button" id="youtubeBtn" class="chip-btn" title="Extract YouTube transcript">
+        ▶ YouTube
+      </button>
+      <button
+        type="button"
+        id="extractTablesBtn"
+        class="chip-btn"
+        title="Extract page HTML tables to Markdown & CSV"
+      >
+        📊 Tables → CSV
+      </button>
+    </div>
+
+    <div id="settingsPanel" class="settings-panel">
+      <div class="settings-row">
+        <label for="appUrlInput">Bhavya AI App URL</label>
+        <input id="appUrlInput" type="url" placeholder="https://bhavya-ai.lovable.app" />
+      </div>
+      <div class="settings-row">
+        <label for="apiKeyInput">Optional Provider API Key (BYOK)</label>
+        <input
+          id="apiKeyInput"
+          type="password"
+          placeholder="Paste Gemini / Groq / OrcaRouter / OpenRouter key"
+        />
+      </div>
+      <div class="settings-row">
+        <label for="authTokenInput">Optional Session Bearer Token</label>
+        <input
+          id="authTokenInput"
+          type="password"
+          placeholder="Paste Bhavya AI access token (if using server key)"
+        />
+      </div>
+      <div class="settings-actions">
+        <span id="settingsStatus" style="color: var(--muted); font-size: 10.5px"></span>
+        <button type="button" id="saveSettingsBtn" class="save-settings-btn">Save Settings</button>
+      </div>
+    </div>
+
     <div id="log">
       <div class="empty">
-        👋 <strong>Welcome to Bhavya AI!</strong><br />
-        Ask any question or select text on any web page and right-click to send it here.
+        👋 <strong>Bhavya Side Panel Copilot</strong><br />
+        Click <strong>Summarize Page</strong>, <strong>YouTube</strong>, or
+        <strong>Tables → CSV</strong> above to inspect any open Chrome tab!
       </div>
     </div>
 
     <form id="form">
-      <textarea id="input" placeholder="Ask Bhavya AI… (Enter to send)" autofocus></textarea>
+      <textarea id="input" placeholder="Ask Bhavya Copilot… (Enter to send)" autofocus></textarea>
       <button type="submit" id="send" class="send-btn">Send</button>
     </form>
 
+    <script src="extractors.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { CLI_TOOLS, executeCliTool } from "./tools.js";
+import { CLI_TOOLS, executeCliTool, type ConfirmToolAction } from "./tools.js";
 import { getSystemPrompt } from "./prompts.js";
 import type { CliConfig } from "./config.js";
 
@@ -20,9 +20,11 @@ export interface Message {
 export class AgentSession {
   private messages: Message[] = [];
   private config: CliConfig;
+  private confirmToolAction?: ConfirmToolAction;
 
-  constructor(config: CliConfig) {
+  constructor(config: CliConfig, confirmToolAction?: ConfirmToolAction) {
     this.config = config;
+    this.confirmToolAction = confirmToolAction;
     this.messages.push({
       role: "system",
       content: getSystemPrompt(config.cwd),
@@ -193,7 +195,12 @@ export class AgentSession {
 
         onStatus?.(`⚡ [${fnName}] ${argPreview}`);
 
-        const result = await executeCliTool(fnName, fnArgs, this.config.cwd);
+        const result = await executeCliTool(
+          fnName,
+          fnArgs,
+          this.config.cwd,
+          this.confirmToolAction,
+        );
 
         this.messages.push({
           role: "tool",

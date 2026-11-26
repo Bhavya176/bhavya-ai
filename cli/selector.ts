@@ -167,6 +167,7 @@ export async function promptInteractiveModelSelect(
   return new Promise<CliModelEntry | null>((resolve) => {
     readline.emitKeypressEvents(process.stdin);
     const wasRaw = process.stdin.isRaw;
+    process.stdin.resume();
     process.stdin.setRawMode(true);
 
     process.stdout.write("\x1b[?25l");
@@ -259,6 +260,7 @@ export async function promptInteractiveCommandSelect(): Promise<SlashCommandEntr
   return new Promise<SlashCommandEntry | null>((resolve) => {
     readline.emitKeypressEvents(process.stdin);
     const wasRaw = process.stdin.isRaw;
+    process.stdin.resume();
     process.stdin.setRawMode(true);
 
     process.stdout.write("\x1b[?25l");

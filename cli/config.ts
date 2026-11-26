@@ -73,6 +73,50 @@ function parseEnvFile(filePath: string): Record<string, string> {
   return result;
 }
 
+export const DEFAULT_CLI_MODELS: Record<CliConfig["provider"], string> = {
+  groq: "openai/gpt-oss-120b",
+  gemini: "gemini-3.8-flash",
+  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
+  openrouter: "openrouter/free",
+  orcarouter: "orcarouter/free",
+};
+
+/**
+ * Checks if a configured model ID is compatible with the selected provider so
+ * a missing provider key never forwards e.g. a Gemini model ID to Groq.
+ */
+export function isModelCompatibleWithProvider(
+  modelId: string,
+  provider: CliConfig["provider"],
+): boolean {
+  const trimmed = modelId.trim();
+  if (!trimmed) return false;
+  const knownEntries = POPULAR_CLI_MODELS.filter((m) => m.id === trimmed);
+  if (knownEntries.length > 0) {
+    return knownEntries.some((m) => m.provider === provider);
+  }
+  if (provider === "gemini") {
+    return trimmed.startsWith("gemini-") || trimmed.startsWith("gemma-");
+  }
+  if (trimmed.startsWith("gemini-")) {
+    return false;
+  }
+  if (provider === "groq") {
+    return !trimmed.endsWith(":free") && !trimmed.endsWith("-free");
+  }
+  return true;
+}
+
+export function resolveModelForProvider(
+  provider: CliConfig["provider"],
+  requestedModel?: string,
+): string {
+  if (requestedModel && isModelCompatibleWithProvider(requestedModel, provider)) {
+    return requestedModel.trim();
+  }
+  return DEFAULT_CLI_MODELS[provider];
+}
+
 export function loadConfig(targetDir = process.cwd()): CliConfig {
   const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const packageEnv = parseEnvFile(path.join(packageDir, ".env"));
@@ -88,104 +132,33 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
   const openRouterKey = getEnv("OPENROUTER_API_KEY");
   const nvidiaKey = getEnv("NVIDIA_API_KEY");
   const orcaRouterKey = getEnv("ORCAROUTER_API_KEY");
-  const orcaRouterBaseUrl =
-    getEnv("ORCAROUTER_BASE_URL") || "https://api.orcarouter.ai/v1";
+  const orcaRouterBaseUrl = getEnv("ORCAROUTER_BASE_URL") || "https://api.orcarouter.ai/v1";
   const preferredProvider = getEnv("BHAVYA_PROVIDER")?.toLowerCase();
+  const requestedModel = getEnv("BHAVYA_MODEL");
 
-  // Preferred provider if explicitly set in BHAVYA_PROVIDER
-  if (preferredProvider === "groq" && groqKey) {
-    return {
-      provider: "groq",
-      apiKey: groqKey,
-      model: getEnv("BHAVYA_MODEL") || "openai/gpt-oss-120b",
-      cwd: targetDir,
-    };
-  }
-  if (preferredProvider === "gemini" && geminiKey) {
-    return {
-      provider: "gemini",
-      apiKey: geminiKey,
-      model: getEnv("BHAVYA_MODEL") || "gemini-3.8-flash",
-      cwd: targetDir,
-    };
-  }
-  if (preferredProvider === "nvidia" && nvidiaKey) {
-    return {
-      provider: "nvidia",
-      apiKey: nvidiaKey,
-      model: getEnv("BHAVYA_MODEL") || "nvidia/nemotron-3-ultra-550b-a55b",
-      cwd: targetDir,
-    };
-  }
-  if (preferredProvider === "openrouter" && openRouterKey) {
-    return {
-      provider: "openrouter",
-      apiKey: openRouterKey,
-      model: getEnv("BHAVYA_MODEL") || "meta-llama/llama-3.3-70b-instruct:free",
-      cwd: targetDir,
-    };
-  }
-  if (preferredProvider === "orcarouter" && orcaRouterKey) {
-    return {
-      provider: "orcarouter",
-      apiKey: orcaRouterKey,
-      baseUrl: orcaRouterBaseUrl,
-      model: getEnv("BHAVYA_MODEL") || "orcarouter/free",
-      cwd: targetDir,
-    };
-  }
+  const candidates: Array<{
+    provider: CliConfig["provider"];
+    apiKey: string;
+    baseUrl?: string;
+  }> = [
+    { provider: "groq", apiKey: groqKey },
+    { provider: "gemini", apiKey: geminiKey },
+    { provider: "openrouter", apiKey: openRouterKey },
+    { provider: "nvidia", apiKey: nvidiaKey },
+    { provider: "orcarouter", apiKey: orcaRouterKey, baseUrl: orcaRouterBaseUrl },
+  ];
 
-  // Automatic detection based on available keys (Groq is default for fastest speed & tool support):
-  if (groqKey) {
-    return {
-      provider: "groq",
-      apiKey: groqKey,
-      model: getEnv("BHAVYA_MODEL") || "openai/gpt-oss-120b",
-      cwd: targetDir,
+  const chosen = candidates.find((c) => c.provider === preferredProvider && c.apiKey) ??
+    candidates.find((c) => Boolean(c.apiKey)) ?? {
+      provider: "groq" as const,
+      apiKey: "",
     };
-  }
-
-  if (geminiKey) {
-    return {
-      provider: "gemini",
-      apiKey: geminiKey,
-      model: getEnv("BHAVYA_MODEL") || "gemini-3.8-flash",
-      cwd: targetDir,
-    };
-  }
-
-  if (openRouterKey) {
-    return {
-      provider: "openrouter",
-      apiKey: openRouterKey,
-      model: getEnv("BHAVYA_MODEL") || "meta-llama/llama-3.3-70b-instruct:free",
-      cwd: targetDir,
-    };
-  }
-
-  if (nvidiaKey) {
-    return {
-      provider: "nvidia",
-      apiKey: nvidiaKey,
-      model: getEnv("BHAVYA_MODEL") || "nvidia/nemotron-3-ultra-550b-a55b",
-      cwd: targetDir,
-    };
-  }
-
-  if (orcaRouterKey) {
-    return {
-      provider: "orcarouter",
-      apiKey: orcaRouterKey,
-      baseUrl: orcaRouterBaseUrl,
-      model: getEnv("BHAVYA_MODEL") || "orcarouter/free",
-      cwd: targetDir,
-    };
-  }
 
   return {
-    provider: "groq",
-    apiKey: "",
-    model: "openai/gpt-oss-120b",
+    provider: chosen.provider,
+    apiKey: chosen.apiKey,
+    ...(chosen.baseUrl ? { baseUrl: chosen.baseUrl } : {}),
+    model: resolveModelForProvider(chosen.provider, requestedModel),
     cwd: targetDir,
   };
 }

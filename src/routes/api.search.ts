@@ -6,7 +6,7 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
 
 interface SearchResult {
   title: string;
@@ -164,11 +164,10 @@ export const Route = createFileRoute("/api/search")({
     handlers: {
       POST: async ({ request }) => {
         const userId = await getAuthenticatedUserId(request);
-        const clientIp =
-          request.headers.get("cf-connecting-ip") ||
-          request.headers.get("x-real-ip") ||
-          request.headers.get("x-forwarded-for")?.split(",").pop()?.trim() ||
-          "anonymous";
+        if (!userId && process.env.NODE_ENV === "production") {
+          return jsonResponse({ error: "Sign in to use web search" }, 401);
+        }
+        const clientIp = getClientIp(request);
 
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
         const maxRate = userId ? 30 : 20;

@@ -292,13 +292,15 @@ export const useChatStore = create<ChatState>()(
                   modelId: m.modelId,
                   modelLabel: m.modelLabel,
                   generatedImages: m.generatedImages,
+                  citations: m.citations,
                   createdAt: m.createdAt,
                 };
 
                 // Ensure the current active response is always included in the variants list
                 let allVariants = [...rawVariants];
                 const exists = allVariants.some(
-                  (v) => v.content === currentVersion.content && v.modelId === currentVersion.modelId,
+                  (v) =>
+                    v.content === currentVersion.content && v.modelId === currentVersion.modelId,
                 );
                 if (!exists && currentVersion.content) {
                   allVariants = [currentVersion, ...allVariants];
@@ -324,6 +326,7 @@ export const useChatStore = create<ChatState>()(
                   modelId: v.modelId,
                   modelLabel: v.modelLabel,
                   generatedImages: v.generatedImages,
+                  citations: v.citations ?? m.citations,
                   variantIndex: next,
                 };
               }),

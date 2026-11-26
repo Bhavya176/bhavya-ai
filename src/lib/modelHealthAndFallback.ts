@@ -28,15 +28,8 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "openrouter/cohere-north-mini": [
-    "openrouter/flint",
-    "openrouter/free",
-  ],
-  "openrouter/inkling": [
-    "openrouter/inkling-small",
-    "openrouter/gemma-4-31b",
-    "openrouter/free",
-  ],
+  "openrouter/cohere-north-mini": ["openrouter/flint", "openrouter/free"],
+  "openrouter/inkling": ["openrouter/inkling-small", "openrouter/gemma-4-31b", "openrouter/free"],
   "openrouter/nemotron-3.5-super-vl": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-31b",
@@ -47,26 +40,14 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/gemma-4-31b",
     "openrouter/free",
   ],
-  "openrouter/flint": [
-    "openrouter/cohere-north-mini",
-    "openrouter/free",
-  ],
-  "openrouter/xing-4": [
-    "openrouter/nemotron-3.5-super-vl",
-    "openrouter/free",
-    "openrouter/flint",
-  ],
-  "openrouter/dots-3-note": [
-    "openrouter/nemotron-3.5-super-vl",
-    "openrouter/free",
-  ],
+  "openrouter/flint": ["openrouter/cohere-north-mini", "openrouter/free"],
+  "openrouter/xing-4": ["openrouter/nemotron-3.5-super-vl", "openrouter/free", "openrouter/flint"],
+  "openrouter/dots-3-note": ["openrouter/nemotron-3.5-super-vl", "openrouter/free"],
 
   // Groq models
-  "groq/qwen-3.8-27b": ["groq/gpt-oss-120b", "groq/allam-2-7b", "openrouter/free"],
+  "groq/qwen-3.8-27b": ["groq/gpt-oss-120b", "groq/gpt-oss-20b", "openrouter/free"],
   "groq/gpt-oss-120b": ["groq/gpt-oss-20b", "groq/qwen-3.8-27b", "openrouter/free"],
-  "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/allam-2-7b", "openrouter/free"],
-  "groq/allam-2-7b": ["groq/gpt-oss-20b", "groq/qwen-3.8-27b", "openrouter/free"],
-  "groq/minimax-m2.7": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
+  "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
 
   // Google Gemini models
   "gemini/gemini-3.8-flash": [
@@ -114,11 +95,31 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
 
   // OrcaRouter
   "orcarouter/free": ["openrouter/free", "groq/gpt-oss-120b", "nvidia/nemotron-3-ultra-550b"],
-  "orcarouter/deepseek-v4.1-flash": ["orcarouter/deepseek-v4-flash", "orcarouter/tencent-hy4-preview", "openrouter/free"],
-  "orcarouter/deepseek-v4-flash": ["orcarouter/deepseek-v4.1-flash", "orcarouter/glm-5.3-flash", "openrouter/free"],
-  "orcarouter/tencent-hy3": ["orcarouter/tencent-hy4-preview", "orcarouter/deepseek-v4.1-flash", "openrouter/free"],
-  "orcarouter/tencent-hy4-preview": ["orcarouter/tencent-hy3", "orcarouter/deepseek-v4.1-flash", "openrouter/free"],
-  "orcarouter/glm-5.3-flash": ["orcarouter/deepseek-v4-flash", "orcarouter/free", "openrouter/free"],
+  "orcarouter/deepseek-v4.1-flash": [
+    "orcarouter/deepseek-v4-flash",
+    "orcarouter/tencent-hy4-preview",
+    "openrouter/free",
+  ],
+  "orcarouter/deepseek-v4-flash": [
+    "orcarouter/deepseek-v4.1-flash",
+    "orcarouter/glm-5.3-flash",
+    "openrouter/free",
+  ],
+  "orcarouter/tencent-hy3": [
+    "orcarouter/tencent-hy4-preview",
+    "orcarouter/deepseek-v4.1-flash",
+    "openrouter/free",
+  ],
+  "orcarouter/tencent-hy4-preview": [
+    "orcarouter/tencent-hy3",
+    "orcarouter/deepseek-v4.1-flash",
+    "openrouter/free",
+  ],
+  "orcarouter/glm-5.3-flash": [
+    "orcarouter/deepseek-v4-flash",
+    "orcarouter/free",
+    "openrouter/free",
+  ],
 };
 
 /**
@@ -127,14 +128,17 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
 export function isOutageOrRateLimitError(error?: string, status?: number): boolean {
   if (error) {
     const lower = error.toLowerCase();
-    // Missing credentials or user key errors are not upstream server outages.
-    // Display them directly to the user so they know to configure their key in Settings.
+    // Missing credentials, user key rejections, user daily caps, or cancellations
+    // are not upstream outages and should not trigger model fallback.
     if (
       lower.includes("requires an api key") ||
       lower.includes("not configured") ||
       lower.includes("missing") ||
       lower.includes("sign in to use the server") ||
-      lower.includes("rejected the api key")
+      lower.includes("rejected the api key") ||
+      lower.includes("daily limit") ||
+      lower.includes("cancelled") ||
+      lower.includes("aborted")
     ) {
       return false;
     }
@@ -142,7 +146,12 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
 
   if (
     status &&
-    (status === 402 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504)
+    (status === 402 ||
+      status === 429 ||
+      status === 500 ||
+      status === 502 ||
+      status === 503 ||
+      status === 504)
   ) {
     return true;
   }
@@ -173,6 +182,26 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
   );
 }
 
+function isServerEligibleModel(model: ModelDef): boolean {
+  if (model.provider === "openrouter") {
+    return (
+      model.badge === "100% Free" ||
+      model.badge === "Free" ||
+      model.modelId.endsWith(":free") ||
+      model.modelId === "openrouter/free"
+    );
+  }
+  if (model.provider === "orcarouter") {
+    return (
+      model.badge === "100% Free" ||
+      model.badge === "Free" ||
+      model.modelId.endsWith("-free") ||
+      model.modelId === "orcarouter/free"
+    );
+  }
+  return true;
+}
+
 /**
  * Evaluates candidate models to pick the best operational fallback model.
  */
@@ -189,7 +218,7 @@ export function getFallbackModel(
   // 1. Check explicit model fallback list
   const explicitCandidates = DEFAULT_FALLBACK_CHAINS[failedModelId] || [];
 
-  // 2. Form candidate pool: explicit list + same provider models + openrouter/free
+  // 2. Form candidate pool: explicit list + same provider models + free cross-provider fallbacks
   const sameProviderCandidates = failedDef
     ? allModels
         .filter((m) => m.provider === failedDef.provider && m.id !== failedModelId)
@@ -209,21 +238,23 @@ export function getFallbackModel(
     const candidate = modelMap.get(cid);
     if (!candidate) continue;
 
-    // Check API Key requirement
-    const needsKey =
-      candidate.provider !== "openrouter" ||
-      candidate.id.startsWith("openrouter/claude") ||
-      candidate.id.startsWith("openrouter/gpt");
+    const hasUserKey = Boolean(apiKeys[candidate.provider]);
+    const healthEntry =
+      health?.models?.[candidate.id] ||
+      health?.models?.[candidate.modelId] ||
+      (candidate.provider === "openrouter" ? health?.models?.["openrouter/free"] : undefined);
 
-    if (needsKey && !apiKeys[candidate.provider]) {
-      continue;
-    }
-
-    // Check Health Status
-    if (health?.models) {
-      const h = health.models[candidate.id] || health.models[candidate.modelId];
-      if (h && h.ok === false) {
-        continue; // skip known degraded/offline models
+    if (hasUserKey) {
+      // With a user key, 401 in server /api/health just means the server lacks its own key.
+      if (healthEntry && healthEntry.ok === false && healthEntry.status !== 401) {
+        continue;
+      }
+    } else {
+      if (!isServerEligibleModel(candidate)) {
+        continue;
+      }
+      if (healthEntry && healthEntry.ok === false) {
+        continue;
       }
     }
 

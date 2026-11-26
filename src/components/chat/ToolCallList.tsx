@@ -19,8 +19,12 @@ import {
   FolderTree,
   FileText,
   HardDrive,
+  RotateCcw,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { ToolInvocation } from "@/lib/types";
+import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
+import { countDiffStats } from "@/lib/workspaceDiff";
 import { cn } from "@/lib/utils";
 
 interface ToolCallListProps {
@@ -116,6 +120,12 @@ const TOOL_META: Record<
     actionVerb: "Writing file to disk",
     color: "text-teal-500 bg-teal-500/10 border-teal-500/20",
   },
+  run_local_command: {
+    label: "Terminal Bridge",
+    icon: Terminal,
+    actionVerb: "Running local command",
+    color: "text-amber-500 bg-amber-500/10 border-amber-500/20",
+  },
 };
 
 function parseToolArgs(json: string): { summary: string; detailKey?: string; detailVal?: string } {
@@ -152,6 +162,9 @@ function parseToolArgs(json: string): { summary: string; detailKey?: string; det
 export function ToolCallList({ items, isStreaming }: ToolCallListProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const [activeStep, setActiveStep] = useState<number | null>(null);
+  const editHistory = useLocalWorkspaceStore((s) => s.editHistory);
+  const revertCheckpoint = useLocalWorkspaceStore((s) => s.revertCheckpoint);
+  const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
 
   if (!items || items.length === 0) return null;
 
@@ -233,6 +246,13 @@ export function ToolCallList({ items, isStreaming }: ToolCallListProps) {
               const Icon = meta.icon;
               const { summary, detailKey, detailVal } = parseToolArgs(inv.argsJson);
               const isStepOpen = activeStep === idx;
+              const diffStats = inv.diff ? countDiffStats(inv.diff) : null;
+              const checkpoint = inv.checkpointId
+                ? editHistory.find((cp) => cp.id === inv.checkpointId)
+                : undefined;
+              const canRevert = Boolean(
+                isWorkspaceConnected && inv.checkpointId && checkpoint && !checkpoint.reverted,
+              );
 
               return (
                 <div
@@ -264,6 +284,36 @@ export function ToolCallList({ items, isStreaming }: ToolCallListProps) {
                     </div>
 
                     <div className="flex shrink-0 items-center gap-2">
+                      {diffStats && (diffStats.added > 0 || diffStats.removed > 0) && (
+                        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                          <span className="text-emerald-500">+{diffStats.added}</span>
+                          <span className="text-rose-500">-{diffStats.removed}</span>
+                        </span>
+                      )}
+                      {checkpoint?.reverted ? (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500">
+                          Reverted
+                        </span>
+                      ) : canRevert && inv.checkpointId ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void revertCheckpoint(inv.checkpointId!)
+                              .then(() =>
+                                toast.success(`Reverted ${inv.filePath || "file"} on disk`),
+                              )
+                              .catch((err) =>
+                                toast.error((err as Error).message || "Rollback failed"),
+                              );
+                          }}
+                          className="inline-flex items-center gap-1 rounded border border-border/80 bg-background px-1.5 py-0.5 text-[10px] font-medium text-foreground hover:border-amber-500/50 hover:text-amber-500 transition-colors"
+                          title="Revert this file edit on disk"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          Undo
+                        </button>
+                      ) : null}
                       {inv.display && (
                         <span className="hidden sm:inline rounded bg-muted/60 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                           {inv.display}
@@ -285,6 +335,34 @@ export function ToolCallList({ items, isStreaming }: ToolCallListProps) {
                       )}
                     </div>
                   </div>
+
+                  {/* Inline Diff Preview Card */}
+                  {inv.diff && isStepOpen && (
+                    <div className="mt-2.5 rounded-lg border border-border/70 bg-zinc-950/95 overflow-hidden">
+                      <div className="flex items-center justify-between border-b border-border/60 px-2.5 py-1 text-[10px] text-muted-foreground bg-zinc-900/70">
+                        <span className="font-mono">{inv.filePath || summary}</span>
+                        {checkpoint?.reverted && (
+                          <span className="text-amber-400 font-medium">Rolled back</span>
+                        )}
+                      </div>
+                      <pre className="max-h-56 overflow-auto p-2 font-mono text-[10.5px] leading-relaxed">
+                        {inv.diff.split("\n").map((line, lIdx) => {
+                          const cls = line.startsWith("+")
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : line.startsWith("-")
+                              ? "bg-rose-500/15 text-rose-300"
+                              : line.startsWith("@@")
+                                ? "text-sky-400"
+                                : "text-zinc-400";
+                          return (
+                            <div key={lIdx} className={cn("px-1.5 whitespace-pre", cls)}>
+                              {line || " "}
+                            </div>
+                          );
+                        })}
+                      </pre>
+                    </div>
+                  )}
 
                   {/* Step Detailed Drawer */}
                   {isStepOpen && (

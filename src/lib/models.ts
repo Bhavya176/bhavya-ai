@@ -494,7 +494,8 @@ export const MODELS: ModelDef[] = [
     label: "Tencent Hunyuan 4 Preview (free)",
     provider: "orcarouter",
     modelId: "tencent/hy4-preview-free",
-    description: "770B MoE (49B active) next-gen flagship with computer-use & advanced agent capabilities",
+    description:
+      "770B MoE (49B active) next-gen flagship with computer-use & advanced agent capabilities",
     badge: "Free",
   },
   {
@@ -502,7 +503,8 @@ export const MODELS: ModelDef[] = [
     label: "GLM 5.3 Flash (free)",
     provider: "orcarouter",
     modelId: "z-ai/glm-5.3-flash-free",
-    description: "High-throughput, low-latency reasoning model by Zhipu AI for everyday chat & summaries",
+    description:
+      "High-throughput, low-latency reasoning model by Zhipu AI for everyday chat & summaries",
     badge: "Free",
   },
 ];

@@ -2,16 +2,19 @@ import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import path from "node:path";
 import {
+  DEFAULT_CLI_MODELS,
   loadConfig,
   saveGlobalKey,
   detectProviderFromKey,
   POPULAR_CLI_MODELS,
+  type CliConfig,
   type CliModelEntry,
 } from "./config.js";
 import { AgentSession } from "./agent.js";
-import { buildProjectSummary } from "./tools.js";
+import { buildProjectSummary, type ConfirmToolAction } from "./tools.js";
 import { loginWithSupabase, getLoggedInUser, logoutUser } from "./auth.js";
 import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./selector.js";
+import { startBridgeServer } from "./bridge.js";
 
 // ANSI escape codes for styling
 const c = {
@@ -147,7 +150,14 @@ async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Prom
   }
 
   console.log(`${c.dim}Authenticating with Bhavya AI and pulling cloud API keys...${c.reset}`);
-  const result = await loginWithSupabase(email, password, cwd);
+  const result = await loginWithSupabase(email, password, cwd, async () => {
+    try {
+      const pass = await promptPassword(`${c.cyan}E2EE Vault Passphrase:${c.reset} `);
+      return pass || null;
+    } catch {
+      return null;
+    }
+  });
 
   if (!result.success) {
     console.log(`\n${c.red}✗ Login failed: ${result.message}${c.reset}\n`);
@@ -162,10 +172,46 @@ export async function main() {
   const cwd = process.cwd();
   let config = loadConfig(cwd);
 
-  const args = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const autoApprove =
+    rawArgs.includes("--yes") || rawArgs.includes("-y") || process.env.BHAVYA_AUTO_APPROVE === "1";
+  const bridgeFlag = rawArgs.includes("--bridge") || rawArgs.includes("/bridge");
+  const portArg = rawArgs.find((a) => a.startsWith("--port="));
+  const bridgePort = portArg ? Number(portArg.slice("--port=".length)) || 4193 : 4193;
+  const args = rawArgs.filter(
+    (a) =>
+      a !== "--yes" &&
+      a !== "-y" &&
+      a !== "--bridge" &&
+      a !== "/bridge" &&
+      !a.startsWith("--port="),
+  );
   const oneShotPrompt = args.join(" ").trim();
 
-  let session = new AgentSession(config);
+  let activeRl: readline.Interface | null = null;
+  const confirmToolAction: ConfirmToolAction = async (action) => {
+    if (autoApprove) return true;
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      console.log(
+        `  ${c.yellow}Blocked ${action.tool} in non-interactive mode (pass --yes to auto-approve): ${action.summary}${c.reset}`,
+      );
+      return false;
+    }
+    const promptLine = `\n  ${c.yellow}Allow ${action.tool}?${c.reset} ${c.dim}${action.summary}${c.reset} ${c.bold}[y/N]${c.reset} `;
+    if (activeRl) {
+      const answer = await activeRl.question(promptLine);
+      return /^y(es)?$/i.test(answer.trim());
+    }
+    const tempRl = readline.createInterface({ input, output });
+    try {
+      const answer = await tempRl.question(promptLine);
+      return /^y(es)?$/i.test(answer.trim());
+    } finally {
+      tempRl.close();
+    }
+  };
+
+  let session = new AgentSession(config, confirmToolAction);
 
   const onStatus = (status: string) => {
     if (status.startsWith("⚡")) {
@@ -175,12 +221,47 @@ export async function main() {
     }
   };
 
+  if (bridgeFlag) {
+    printBanner();
+    const rl = readline.createInterface({ input, output });
+    activeRl = rl;
+    const bridge = await startBridgeServer({
+      cwd,
+      port: bridgePort,
+      confirmAction: confirmToolAction,
+      onLog: (m) => console.log(`  ${c.dim}${m}${c.reset}`),
+    });
+    console.log(`${c.green}${c.bold}Local WebSocket Bridge Running!${c.reset}`);
+    console.log(`  ${c.bold}Workspace:${c.reset}     ${cwd}`);
+    console.log(
+      `  ${c.bold}WebSocket URL:${c.reset} ${c.cyan}ws://127.0.0.1:${bridge.port}${c.reset}`,
+    );
+    console.log(`  ${c.bold}Pairing Token:${c.reset} ${c.yellow}${bridge.token}${c.reset}`);
+    console.log(
+      `\n${c.dim}Paste the token in Bhavya AI → Local Project → Bridge to let web AI run local tests.${c.reset}`,
+    );
+    console.log(
+      `${c.dim}Mode: ${autoApprove ? "Auto-approve (--yes)" : "Interactive y/N prompt per command"}. Press Ctrl+C to stop.${c.reset}\n`,
+    );
+    await new Promise<void>((resolve) => {
+      const stop = async () => {
+        await bridge.close();
+        rl.close();
+        resolve();
+      };
+      process.once("SIGINT", () => void stop());
+      process.once("SIGTERM", () => void stop());
+    });
+    process.exit(0);
+  }
+
   if (oneShotPrompt === "/help" || oneShotPrompt === "--help" || oneShotPrompt === "-h") {
     printBanner();
     console.log(`
 ${c.bold}Usage:${c.reset}
   bhavya-code                       Interactive agentic chat (like Claude Code)
   bhavya-code "your instructions"   One-shot autonomous execution mode
+  bhavya-code --bridge              Start loopback WebSocket terminal bridge (ws://127.0.0.1:4193)
 
 ${c.bold}Commands:${c.reset}
   /help       Show help
@@ -239,21 +320,9 @@ ${c.bold}Commands:${c.reset}
   if (oneShotPrompt === "/login" || oneShotPrompt === "login") {
     printBanner();
     const rl = readline.createInterface({ input, output });
+    activeRl = rl;
     await handleInteractiveLogin(rl, cwd);
     rl.close();
-    process.exit(0);
-  }
-
-  if (oneShotPrompt === "/whoami" || oneShotPrompt === "whoami") {
-    const user = getLoggedInUser();
-    if (user) {
-      console.log(`\n${c.green}Logged in as:${c.reset} ${c.bold}${user.email}${c.reset}`);
-      console.log(`${c.dim}User ID: ${user.userId}${c.reset}\n`);
-    } else {
-      console.log(
-        `\n${c.yellow}Not logged in.${c.reset} Run ${c.cyan}bhavya-code /login${c.reset} to sign in.\n`,
-      );
-    }
     process.exit(0);
   }
 
@@ -309,6 +378,7 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
   );
 
   const rl = readline.createInterface({ input, output });
+  activeRl = rl;
 
   if (!config.apiKey) {
     console.log(`\n${c.yellow}⚠️ No API key detected.${c.reset}`);
@@ -338,7 +408,13 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
     // Interactive Command Palette on '/'
     if (activeInput === "/" || activeInput === "/menu" || activeInput === "/commands") {
       if (process.stdin.isTTY && process.stdout.isTTY) {
-        const pickedCmd = await promptInteractiveCommandSelect();
+        rl.pause();
+        let pickedCmd;
+        try {
+          pickedCmd = await promptInteractiveCommandSelect();
+        } finally {
+          rl.resume();
+        }
         if (pickedCmd) {
           activeInput = pickedCmd.command;
         } else {
@@ -358,7 +434,7 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
       const ok = await handleInteractiveLogin(rl, cwd);
       if (ok) {
         config = loadConfig(cwd);
-        session = new AgentSession(config);
+        session = new AgentSession(config, confirmToolAction);
         console.log(`${c.dim}Using provider: ${config.provider} (${config.model})${c.reset}\n`);
       }
       continue;
@@ -400,10 +476,17 @@ Usage: ${c.cyan}/provider groq${c.reset}
         continue;
       }
       if (["groq", "gemini", "nvidia", "openrouter", "orcarouter"].includes(chosen)) {
-        saveGlobalKey("BHAVYA_PROVIDER", chosen);
+        const provider = chosen as CliConfig["provider"];
+        const defaultModel = DEFAULT_CLI_MODELS[provider];
+        saveGlobalKey("BHAVYA_PROVIDER", provider);
+        saveGlobalKey("BHAVYA_MODEL", defaultModel);
+        process.env.BHAVYA_PROVIDER = provider;
+        process.env.BHAVYA_MODEL = defaultModel;
         config = loadConfig(cwd);
-        session = new AgentSession(config);
-        console.log(`\n${c.green}✓ Switched provider to ${chosen} (${config.model})!${c.reset}\n`);
+        session = new AgentSession(config, confirmToolAction);
+        console.log(
+          `\n${c.green}✓ Switched provider to ${config.provider} (${config.model})!${c.reset}\n`,
+        );
       } else {
         console.log(
           `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, or orcarouter.${c.reset}\n`,
@@ -424,11 +507,17 @@ Usage: ${c.cyan}/provider groq${c.reset}
 
       if (!arg) {
         if (process.stdin.isTTY && process.stdout.isTTY) {
-          const picked = await promptInteractiveModelSelect(
-            POPULAR_CLI_MODELS,
-            config.provider,
-            config.model,
-          );
+          rl.pause();
+          let picked: CliModelEntry | null;
+          try {
+            picked = await promptInteractiveModelSelect(
+              POPULAR_CLI_MODELS,
+              config.provider,
+              config.model,
+            );
+          } finally {
+            rl.resume();
+          }
           if (picked) {
             targetModel = picked;
           } else {
@@ -459,8 +548,10 @@ Usage: ${c.cyan}/provider groq${c.reset}
       if (targetModel) {
         saveGlobalKey("BHAVYA_PROVIDER", targetModel.provider);
         saveGlobalKey("BHAVYA_MODEL", targetModel.id);
+        process.env.BHAVYA_PROVIDER = targetModel.provider;
+        process.env.BHAVYA_MODEL = targetModel.id;
         config = loadConfig(cwd);
-        session = new AgentSession(config);
+        session = new AgentSession(config, confirmToolAction);
         console.log(
           `\n${c.green}✓ Switched to ${c.bold}${targetModel.label}${c.reset} ${c.dim}(${targetModel.id})${c.reset} ${c.green}via ${targetModel.provider}!${c.reset}\n`,
         );
@@ -494,7 +585,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         const detected = detectProviderFromKey(keyToSave.trim());
         saveGlobalKey(detected.envVar, keyToSave.trim());
         config = loadConfig(cwd);
-        session = new AgentSession(config);
+        session = new AgentSession(config, confirmToolAction);
         console.log(`\n${c.green}✓ Saved ${detected.envVar} to ~/.bhavya-code.env!${c.reset}`);
         console.log(`${c.dim}Provider: ${config.provider} (${config.model})${c.reset}\n`);
       } else {

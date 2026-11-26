@@ -22,7 +22,9 @@ export interface TelemetryEvent {
 }
 
 /**
- * Injects Helicone or Langfuse observability headers into upstream LLM requests.
+ * Injects Helicone observability headers into upstream LLM requests when
+ * traffic is actually routed through the Helicone gateway.
+ * Never forwards third-party telemetry keys (e.g. Langfuse) to LLM upstreams.
  */
 export function injectObservabilityHeaders(
   headers: Record<string, string>,
@@ -30,8 +32,7 @@ export function injectObservabilityHeaders(
 ): Record<string, string> {
   const result: Record<string, string> = { ...headers };
 
-  // 1. Helicone Integration (Industry standard zero-latency proxy)
-  // Only inject Helicone credentials when the request is routed through Helicone proxy
+  // 1. Helicone Integration (only when routed through Helicone proxy)
   const heliconeKey = process.env.HELICONE_API_KEY;
   if (heliconeKey && config.provider === "openrouter") {
     result["Helicone-Auth"] = `Bearer ${heliconeKey.trim()}`;
@@ -42,14 +43,6 @@ export function injectObservabilityHeaders(
     if (config.conversationId) {
       result["Helicone-Session-Id"] = config.conversationId;
     }
-  }
-
-  // 2. Langfuse Integration
-  const langfuseKey = process.env.LANGFUSE_PUBLIC_KEY;
-  if (langfuseKey) {
-    result["X-Langfuse-Public-Key"] = langfuseKey.trim();
-    result["X-Langfuse-User-Id"] = config.userId || "anonymous";
-    result["X-Langfuse-Model"] = config.modelId;
   }
 
   return result;

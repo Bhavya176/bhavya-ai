@@ -1,4 +1,4 @@
-// Bhavya AI extension popup — fast streaming AI chat with markdown formatting.
+// Bhavya AI Side Panel & Popup Copilot — streaming AI chat + active-tab extraction.
 
 const DEFAULT_APP_BASE = "https://bhavya-ai.lovable.app";
 
@@ -7,40 +7,61 @@ const form = document.getElementById("form");
 const input = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 const modelSel = document.getElementById("model");
+const sidePanelBtn = document.getElementById("sidePanelBtn");
 const clearBtn = document.getElementById("clearBtn");
 const openApp = document.getElementById("openApp");
+const settingsBtn = document.getElementById("settingsBtn");
+const settingsPanel = document.getElementById("settingsPanel");
+const appUrlInput = document.getElementById("appUrlInput");
+const apiKeyInput = document.getElementById("apiKeyInput");
+const authTokenInput = document.getElementById("authTokenInput");
+const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+const settingsStatus = document.getElementById("settingsStatus");
+const summarizePageBtn = document.getElementById("summarizePageBtn");
+const youtubeBtn = document.getElementById("youtubeBtn");
+const extractTablesBtn = document.getElementById("extractTablesBtn");
+
+function parseModelSelection(rawValue) {
+  if (rawValue && rawValue.includes(":")) {
+    const colonIdx = rawValue.indexOf(":");
+    const p = rawValue.slice(0, colonIdx);
+    const id = rawValue.slice(colonIdx + 1);
+    if (["gemini", "groq", "orcarouter", "openrouter", "nvidia"].includes(p) && id) {
+      return { provider: p, modelId: id };
+    }
+  }
+  const v = rawValue || "gemini-3.8-flash";
+  if (v.includes("orcarouter") || v.endsWith("-free")) {
+    return { provider: "orcarouter", modelId: v };
+  }
+  if (v.includes("llama") || v.includes("groq") || v.includes("gpt-oss") || v.includes("qwen3.8")) {
+    return { provider: "groq", modelId: v };
+  }
+  if (v.includes("nemotron") || v.includes("nvidia")) {
+    return { provider: "nvidia", modelId: v };
+  }
+  if (v.includes("openrouter") || v.includes(":free") || v.includes("deepseek")) {
+    return { provider: "openrouter", modelId: v };
+  }
+  return { provider: "gemini", modelId: v };
+}
 
 let history = [];
 let appBaseUrl = DEFAULT_APP_BASE;
 
-// Simple, safe Markdown parser
 function renderMarkdown(text) {
   if (!text) return "";
-
-  // Strip <think>...</think> process tags so user sees only the result
   let clean = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
   if (clean.startsWith("<think>")) {
     clean = clean.replace(/^<think>[\s\S]*/i, "").trim();
   }
-
-  // Escape HTML characters
   let escaped = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-
-  // Code blocks: ```lang\ncode\n```
-  escaped = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+  escaped = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
     return `<pre><code>${code.trim()}</code></pre>`;
   });
-
-  // Inline code: `code`
   escaped = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
-
-  // Bold: **text**
   escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-
-  // Italic: *text*
   escaped = escaped.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-
-  // Paragraphs
   const paragraphs = escaped.split(/\n\n+/);
   return paragraphs.map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`).join("");
 }
@@ -85,10 +106,192 @@ function addMessageRow(role, rawText) {
   return { row, msg };
 }
 
+async function runOnActiveTab(func) {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = tabs[0];
+  if (!tab || tab.id === undefined) {
+    throw new Error("No active browser tab found.");
+  }
+  if (!chrome.scripting?.executeScript) {
+    throw new Error("Scripting permission unavailable.");
+  }
+  const results = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func });
+  return results?.[0]?.result;
+}
+
+function submitPromptText(promptText, autoSend) {
+  input.value = promptText;
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
+  if (autoSend) {
+    form.requestSubmit();
+  } else {
+    input.focus();
+  }
+}
+
+sidePanelBtn?.addEventListener("click", async () => {
+  try {
+    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+    const winId = tabs[0]?.windowId;
+    if (chrome.sidePanel?.open && winId !== undefined) {
+      await chrome.sidePanel.open({ windowId: winId });
+      window.close();
+      return;
+    }
+    addMessageRow("bot", "⚠️ Side Panel API is unsupported in this Chrome version.");
+  } catch (err) {
+    addMessageRow("bot", `⚠️ Could not open Side Panel: ${err.message}`);
+  }
+});
+
+summarizePageBtn?.addEventListener("click", async () => {
+  try {
+    const pageData = await runOnActiveTab(() => {
+      const mainEl = document.querySelector("main, article, [role='main']") || document.body;
+      return {
+        title: document.title,
+        url: window.location.href,
+        selection: String(window.getSelection?.() || "").trim(),
+        text: (mainEl?.innerText || "").trim(),
+      };
+    });
+    const prompt = globalThis.BhavyaExtractors.formatPageSummaryPrompt(pageData);
+    submitPromptText(prompt, true);
+  } catch (err) {
+    addMessageRow("bot", `⚠️ Cannot read this page: ${err.message}`);
+  }
+});
+
+youtubeBtn?.addEventListener("click", async () => {
+  try {
+    const ytData = await runOnActiveTab(async () => {
+      const isYt = /youtube\.com|youtu\.be/i.test(window.location.hostname);
+      if (!isYt) return { notYouTube: true };
+      const title =
+        document.querySelector("h1.ytd-watch-metadata yt-formatted-string, h1")?.textContent ||
+        document.title;
+      const channel =
+        document.querySelector("#channel-name a, ytd-channel-name a")?.textContent || "";
+
+      // Open transcript panel if button exists and segments aren't rendered yet
+      let segs = Array.from(document.querySelectorAll("ytd-transcript-segment-renderer"));
+      if (segs.length === 0) {
+        const showBtn = document.querySelector(
+          'button[aria-label*="transcript" i], ytd-video-description-transcript-section-renderer button',
+        );
+        if (showBtn instanceof HTMLElement) {
+          showBtn.click();
+          await new Promise((r) => setTimeout(r, 700));
+          segs = Array.from(document.querySelectorAll("ytd-transcript-segment-renderer"));
+        }
+      }
+
+      const transcript = segs
+        .map((s) => {
+          const ts = s.querySelector(".segment-timestamp")?.textContent?.trim() || "";
+          const txt = s.querySelector(".segment-text")?.textContent?.trim() || "";
+          return ts ? `[${ts}] ${txt}` : txt;
+        })
+        .filter(Boolean)
+        .join("\n");
+
+      const chapters = Array.from(document.querySelectorAll("ytd-macro-markers-list-item-renderer"))
+        .map((el) => el.textContent?.replace(/\s+/g, " ").trim())
+        .filter(Boolean);
+
+      const description =
+        document.querySelector("#description-inline-expander, #description")?.textContent?.trim() ||
+        "";
+
+      return {
+        notYouTube: false,
+        title: title.trim(),
+        channel: channel.trim(),
+        url: window.location.href,
+        chapters,
+        transcript,
+        description,
+      };
+    });
+
+    if (ytData?.notYouTube) {
+      addMessageRow("bot", "📺 Open a YouTube video tab first, then click ▶ YouTube.");
+      return;
+    }
+    const prompt = globalThis.BhavyaExtractors.formatYouTubePrompt(ytData);
+    submitPromptText(prompt, true);
+  } catch (err) {
+    addMessageRow("bot", `⚠️ YouTube extraction failed: ${err.message}`);
+  }
+});
+
+extractTablesBtn?.addEventListener("click", async () => {
+  try {
+    const tables = await runOnActiveTab(() => {
+      const docTables = Array.from(document.querySelectorAll("table"));
+      return docTables
+        .map((tbl) => {
+          const rows = Array.from(tbl.querySelectorAll("tr"))
+            .map((tr) =>
+              Array.from(tr.querySelectorAll("th, td")).map((cell) =>
+                (cell.textContent || "").replace(/\s+/g, " ").trim(),
+              ),
+            )
+            .filter((r) => r.length > 0);
+          return rows;
+        })
+        .filter((rows) => rows.length > 1);
+    });
+
+    if (!tables || tables.length === 0) {
+      addMessageRow("bot", "📊 No data tables found on the active tab.");
+      return;
+    }
+
+    const firstCsv = globalThis.BhavyaExtractors.tableRowsToCsv(tables[0]);
+    try {
+      await navigator.clipboard.writeText(firstCsv);
+    } catch {
+      /* ignore clipboard denial */
+    }
+
+    const mdTables = tables
+      .slice(0, 3)
+      .map((rows, i) => `Table ${i + 1}:\n${globalThis.BhavyaExtractors.tableRowsToMarkdown(rows)}`)
+      .join("\n\n");
+
+    addMessageRow(
+      "bot",
+      `📊 Extracted ${tables.length} table(s). Table 1 copied to clipboard as CSV!\n\n${mdTables}`,
+    );
+    submitPromptText(
+      `Analyze the extracted table data below and highlight key trends or anomalies:\n\n${mdTables}`,
+      false,
+    );
+  } catch (err) {
+    addMessageRow("bot", `⚠️ Table extraction failed: ${err.message}`);
+  }
+});
+
 // Restore saved settings, history, and pending selection
-chrome.storage.local.get(["model", "pending", "history", "appUrl"], (s) => {
+chrome.storage.local.get(["model", "pending", "history", "appUrl", "apiKey", "authToken"], (s) => {
   if (s.appUrl) appBaseUrl = s.appUrl;
-  if (s.model) modelSel.value = s.model;
+  appUrlInput.value = appBaseUrl;
+  if (s.apiKey) apiKeyInput.value = s.apiKey;
+  if (s.authToken) authTokenInput.value = s.authToken;
+  if (s.model) {
+    const hasExact = Array.from(modelSel.options).some((opt) => opt.value === s.model);
+    if (hasExact) {
+      modelSel.value = s.model;
+    } else {
+      const parsed = parseModelSelection(s.model);
+      const candidate = `${parsed.provider}:${parsed.modelId}`;
+      if (Array.from(modelSel.options).some((opt) => opt.value === candidate)) {
+        modelSel.value = candidate;
+      }
+    }
+  }
   if (Array.isArray(s.history) && s.history.length > 0) {
     history = s.history;
     for (const m of history) {
@@ -100,6 +303,24 @@ chrome.storage.local.get(["model", "pending", "history", "appUrl"], (s) => {
     chrome.storage.local.remove("pending");
     setTimeout(() => form.requestSubmit(), 100);
   }
+});
+
+settingsBtn.addEventListener("click", () => {
+  settingsPanel.classList.toggle("open");
+});
+
+saveSettingsBtn.addEventListener("click", () => {
+  const cleanUrl = (appUrlInput.value || DEFAULT_APP_BASE).trim().replace(/\/+$/, "");
+  const cleanKey = (apiKeyInput.value || "").trim();
+  const cleanToken = (authTokenInput.value || "").trim();
+  appBaseUrl = cleanUrl || DEFAULT_APP_BASE;
+  chrome.storage.local.set({ appUrl: appBaseUrl, apiKey: cleanKey, authToken: cleanToken }, () => {
+    settingsStatus.textContent = "Saved!";
+    setTimeout(() => {
+      settingsStatus.textContent = "";
+      settingsPanel.classList.remove("open");
+    }, 800);
+  });
 });
 
 modelSel.addEventListener("change", () => {
@@ -116,14 +337,13 @@ openApp.addEventListener("click", () => {
   chrome.tabs.create({ url: appBaseUrl });
 });
 
-// Auto-expand textarea
 input.addEventListener("input", () => {
   input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 100)}px`;
+  input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
 });
 
 input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     form.requestSubmit();
   }
@@ -142,30 +362,11 @@ form.addEventListener("submit", async (e) => {
   history.push({ role: "user", content });
   chrome.storage.local.set({ history });
 
-  const { row, msg } = addMessageRow("bot", "…");
+  const { msg } = addMessageRow("bot", "…");
   let acc = "";
 
-  const selectedModel = modelSel.value;
-  let provider = "gemini";
-  if (
-    selectedModel.includes("llama") ||
-    selectedModel.includes("groq") ||
-    selectedModel.includes("allam")
-  ) {
-    provider = "groq";
-  } else if (
-    selectedModel.includes("deepseek") ||
-    selectedModel.includes("openrouter") ||
-    selectedModel.includes(":free")
-  ) {
-    provider = "openrouter";
-  } else if (selectedModel.includes("nemotron") || selectedModel.includes("nvidia")) {
-    provider = "nvidia";
-  } else if (selectedModel.includes("orcarouter")) {
-    provider = "orcarouter";
-  }
+  const { provider, modelId } = parseModelSelection(modelSel.value);
 
-  // Retrieve optional stored user API key or session token
   const stored = await chrome.storage.local.get(["apiKey", "authToken"]);
   const reqHeaders = { "Content-Type": "application/json" };
   if (stored.apiKey) reqHeaders["x-user-api-key"] = stored.apiKey;
@@ -177,13 +378,13 @@ form.addEventListener("submit", async (e) => {
       headers: reqHeaders,
       body: JSON.stringify({
         provider,
-        modelId: selectedModel,
+        modelId,
         messages: history.map((m) => ({ role: m.role, content: m.content })),
       }),
     });
 
     if (res.status === 401) {
-      msg.innerHTML = `<span style="color:#e06c75;">⚠️ Please open <a href="${appBaseUrl}" target="_blank" style="color:var(--primary);">Bhavya AI</a> and sign in first.</span>`;
+      msg.innerHTML = `<span style="color:#e06c75;">⚠️ Sign in on <a href="${appBaseUrl}" target="_blank" style="color:var(--primary);">Bhavya AI</a> or click ⚙️ to paste your own API key.</span>`;
       return;
     }
 

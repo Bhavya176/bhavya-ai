@@ -11,6 +11,8 @@ export type StorageLocation = "cloud" | "local";
 
 export interface AppSettings {
   apiKeys: Partial<Record<Provider, string>>;
+  syncApiKeys: boolean;
+  e2eeVaultEnabled: boolean;
   defaultSystemPrompt: string;
   defaultTemperature: number;
   defaultMaxTokens: number; // 0 = unlimited
@@ -22,6 +24,9 @@ export interface AppSettings {
 interface SettingsState extends AppSettings {
   setApiKey: (provider: Provider, key: string) => void;
   clearApiKey: (provider: Provider) => void;
+  clearAllKeys: () => void;
+  setSyncApiKeys: (enabled: boolean) => void;
+  setE2eeVaultEnabled: (enabled: boolean) => void;
   setDefaultSystemPrompt: (v: string) => void;
   setDefaultTemperature: (v: number) => void;
   setDefaultMaxTokens: (v: number) => void;
@@ -34,6 +39,8 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       apiKeys: {},
+      syncApiKeys: false,
+      e2eeVaultEnabled: false,
       defaultSystemPrompt: "",
       defaultTemperature: 0.7,
       defaultMaxTokens: 0,
@@ -49,6 +56,9 @@ export const useSettingsStore = create<SettingsState>()(
           delete next[provider];
           return { apiKeys: next };
         }),
+      clearAllKeys: () => set({ apiKeys: {} }),
+      setSyncApiKeys: (syncApiKeys) => set({ syncApiKeys }),
+      setE2eeVaultEnabled: (e2eeVaultEnabled) => set({ e2eeVaultEnabled }),
       setDefaultSystemPrompt: (defaultSystemPrompt) => set({ defaultSystemPrompt }),
       setDefaultTemperature: (defaultTemperature) => set({ defaultTemperature }),
       setDefaultMaxTokens: (defaultMaxTokens) => set({ defaultMaxTokens }),

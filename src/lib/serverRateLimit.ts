@@ -30,6 +30,26 @@ function purgeExpired(now: number) {
 }
 
 /**
+ * Extract the best client IP for rate-limiting without trusting spoofable
+ * leftmost `x-forwarded-for` values supplied by callers.
+ */
+export function getClientIp(request: Request): string {
+  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  const forwarded = request.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const parts = forwarded
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+  return "anonymous";
+}
+
+/**
  * Small per-instance backstop for expensive routes. Deployments must also use
  * an edge/WAF rate limiter because worker instances do not share memory.
  */

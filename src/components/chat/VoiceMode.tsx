@@ -3,7 +3,7 @@
 // natural neural voice selection, multilingual support (Gujarati, Hindi, English),
 // and real-time audio waveform visualization.
 
-import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, memo, lazy, Suspense } from "react";
 import {
   X,
   Mic,
@@ -16,6 +16,10 @@ import {
   Settings2,
   Play,
   Sparkles,
+  PanelRight,
+  Maximize2,
+  Eye,
+  Code2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -31,8 +35,16 @@ import { streamChat } from "@/lib/streamChat";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
+import { useArtifactsStore } from "@/lib/artifactsStore";
+import { buildReactSandboxHtml } from "@/lib/artifactSandbox";
+import { createVoiceCanvasFilter, type LiveVoiceCanvasArtifact } from "@/lib/voiceCanvasFilter";
+import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { ModelSelector } from "./ModelSelector";
 import type { ChatMessage } from "@/lib/types";
+
+const MermaidRenderer = lazy(() =>
+  import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
+);
 
 interface VoiceModeProps {
   modelId: string;
@@ -41,6 +53,57 @@ interface VoiceModeProps {
   onExit: () => void;
   onModelChange?: (newModelId: string) => void;
 }
+
+const VoiceWaveform = memo(function VoiceWaveform({
+  phase,
+  micMuted,
+}: {
+  phase: "idle" | "listening" | "thinking" | "speaking";
+  micMuted: boolean;
+}) {
+  const visualizerFrequencies = useAudioVisualizer(phase === "listening" && !micMuted, 13);
+  const [pulsePhase, setPulsePhase] = useState(0);
+
+  useEffect(() => {
+    if (phase !== "speaking" && phase !== "thinking") return;
+    const id = setInterval(() => {
+      setPulsePhase((p) => (p + 1) % 360);
+    }, 90);
+    return () => clearInterval(id);
+  }, [phase]);
+
+  return (
+    <div className="flex items-center justify-center gap-1.5 h-10 px-4">
+      {visualizerFrequencies.map((freq, i) => {
+        const heightPx =
+          phase === "listening" && !micMuted
+            ? Math.max(6, Math.round(freq * 36))
+            : phase === "speaking"
+              ? Math.max(8, Math.round((Math.sin(pulsePhase * 0.4 + i) * 0.5 + 0.5) * 32))
+              : phase === "thinking"
+                ? Math.max(4, Math.round((Math.sin(pulsePhase * 0.25 + i) * 0.4 + 0.4) * 16))
+                : 4;
+
+        return (
+          <span
+            key={i}
+            className={cn(
+              "w-1 rounded-full transition-all duration-100 ease-out",
+              phase === "listening" && !micMuted && "bg-primary",
+              phase === "speaking" && "bg-emerald-500 animate-bounce",
+              phase === "thinking" && "bg-amber-500 animate-pulse",
+              (phase === "idle" || (phase === "listening" && micMuted)) && "bg-muted-foreground/30",
+            )}
+            style={{
+              height: `${heightPx}px`,
+              animationDelay: `${i * 60}ms`,
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+});
 
 export function VoiceMode({
   modelId,
@@ -58,13 +121,18 @@ export function VoiceMode({
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const addMessage = useChatStore((s) => s.addMessage);
   const appendToMessage = useChatStore((s) => s.appendToMessage);
+  const appendToReasoning = useChatStore((s) => s.appendToReasoning);
 
   const [phase, setPhase] = useState<"idle" | "listening" | "thinking" | "speaking">("idle");
   const [transcript, setTranscript] = useState("");
   const [aiResponse, setAiResponse] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [micMuted, setMicMuted] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [splitCanvasOpen, setSplitCanvasOpen] = useState(false);
+  const [liveArtifact, setLiveArtifact] = useState<LiveVoiceCanvasArtifact | null>(null);
+  const [canvasTab, setCanvasTab] = useState<"preview" | "code">("preview");
 
   // Voice Language & Preferences
   const [voiceLang, setVoiceLang] = useState<string>(() => {
@@ -92,6 +160,10 @@ export function VoiceMode({
   const abortRef = useRef<AbortController | null>(null);
   const silenceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const latestTranscriptRef = useRef("");
+  const speakerMutedRef = useRef(speakerMuted);
+  speakerMutedRef.current = speakerMuted;
+  const splitCanvasOpenRef = useRef(splitCanvasOpen);
+  splitCanvasOpenRef.current = splitCanvasOpen;
 
   const { voices, speak: testSpeak } = useSpeechSynthesis();
 
@@ -125,8 +197,6 @@ export function VoiceMode({
       setPhase("idle");
     },
   });
-
-  const visualizerFrequencies = useAudioVisualizer(phase === "listening", 13);
 
   const handleSendPrompt = useCallback(
     async (textToSend: string) => {
@@ -170,9 +240,9 @@ export function VoiceMode({
 
       const ctrl = new AbortController();
       abortRef.current = ctrl;
-      let fullText = "";
+      const canvasFilter = createVoiceCanvasFilter();
 
-      // Ultra-concise voice prompt for low-latency & natural spoken cadence
+      // Bilingual voice prompt with optional Live Split Canvas support
       const langInstruction =
         voiceLang === "gu-IN"
           ? "The user is speaking Gujarati. Reply in natural, spoken Gujarati."
@@ -180,13 +250,16 @@ export function VoiceMode({
             ? "The user is speaking Hindi. Reply in natural, spoken Hindi."
             : "The user is speaking English. Reply in natural, spoken English.";
 
+      const canvasInstruction = splitCanvasOpenRef.current
+        ? "LIVE CANVAS ACTIVE: If the user asks for a diagram, flowchart, chart, wireframe, UI component, or interactive visualization, emit ONE fenced code block (```mermaid, ```tsx, ```jsx, ```html, or ```svg) AFTER 1 concise spoken sentence summarizing it. Keep spoken text strictly free of markdown syntax."
+        : "If the user explicitly requests a diagram or visual app, you may emit ONE ```mermaid or ```jsx block and keep spoken prose concise outside the fence; otherwise NEVER use markdown formatting, bullet points, or code blocks.";
+
       const voiceSystemPrompt = [
-        "You are Bhavya AI in a real-time conversational voice call.",
+        "You are Bhavya AI in a real-time conversational voice + live canvas session.",
         langInstruction,
         "VOICE RULES:",
-        "- Keep your answer short, concise, and conversational (1 to 2 sentences max).",
-        "- Be direct, warm, and natural. Do NOT output long paragraphs, disclaimers, or preambles.",
-        "- NEVER use markdown formatting, asterisks, bullet points, headers, or code blocks. Speak purely in conversational sentences.",
+        "- Keep spoken explanation short, warm, and natural (1 to 2 sentences max).",
+        `- ${canvasInstruction}`,
         defaultSystemPrompt || "",
       ]
         .filter(Boolean)
@@ -199,23 +272,41 @@ export function VoiceMode({
           messages: newHistory,
           systemPrompt: voiceSystemPrompt,
           temperature: defaultTemperature,
-          maxTokens: defaultMaxTokens || 250, // Keep token length lean for voice speed
+          maxTokens: defaultMaxTokens > 0 ? Math.max(defaultMaxTokens, 2048) : 2048,
           apiKey: apiKeys[model.provider],
           signal: ctrl.signal,
           enableTools: true,
+          onReasoning: (chunk) => {
+            appendToReasoning(conversationId, assistantId, chunk);
+          },
           onDelta: (chunk) => {
-            fullText += chunk;
             appendToMessage(conversationId, assistantId, chunk);
-            setAiResponse(fullText);
+            const { spokenDelta, artifact } = canvasFilter.push(chunk);
+            if (artifact) {
+              setLiveArtifact(artifact);
+              if (!splitCanvasOpenRef.current) setSplitCanvasOpen(true);
+            }
+            const spokenSoFar = canvasFilter.getSpokenText();
+            setAiResponse(spokenSoFar);
 
-            // Stream sentence-by-sentence TTS in real time!
-            if (!muted) {
-              feedChunk(chunk);
+            // Stream sentence-by-sentence TTS strictly on spoken prose (excluding code fences)
+            if (spokenDelta && !speakerMutedRef.current) {
+              feedChunk(spokenDelta);
             }
           },
         });
 
         abortRef.current = null;
+        const flushed = canvasFilter.flush();
+        if (flushed.artifact) {
+          setLiveArtifact(flushed.artifact);
+          if (!splitCanvasOpenRef.current) setSplitCanvasOpen(true);
+        }
+        const finalSpoken = canvasFilter.getSpokenText();
+        setAiResponse(finalSpoken);
+        if (flushed.spokenDelta && !speakerMutedRef.current) {
+          feedChunk(flushed.spokenDelta);
+        }
 
         if (!result.ok) {
           cancelTTS();
@@ -224,7 +315,7 @@ export function VoiceMode({
           return;
         }
 
-        if (fullText.trim() && !muted) {
+        if (finalSpoken.trim() && !speakerMutedRef.current) {
           finishTTS();
         } else {
           setPhase("idle");
@@ -248,7 +339,7 @@ export function VoiceMode({
       apiKeys,
       addMessage,
       appendToMessage,
-      muted,
+      appendToReasoning,
       feedChunk,
       finishTTS,
       cancelTTS,
@@ -284,7 +375,7 @@ export function VoiceMode({
     {
       lang: voiceLang,
       continuous: true,
-      autoRestart: phase === "listening",
+      autoRestart: phase === "listening" && !micMuted,
       onError: (err) => {
         if (err.toLowerCase().includes("not-allowed")) {
           setError(
@@ -296,15 +387,15 @@ export function VoiceMode({
     },
   );
 
-  // Auto-listen when in idle state without active errors
+  // Auto-listen when in idle state without active errors or mic mute
   useEffect(() => {
-    if (phase === "idle" && srOk && !muted && !error) {
+    if (phase === "idle" && srOk && !micMuted && !error) {
       setPhase("listening");
       setTranscript("");
       latestTranscriptRef.current = "";
       startSR(voiceLang);
     }
-  }, [phase, srOk, muted, error, startSR, voiceLang]);
+  }, [phase, srOk, micMuted, error, startSR, voiceLang]);
 
   const handleInterruptOrToggle = () => {
     if (silenceTimerRef.current) {
@@ -315,18 +406,24 @@ export function VoiceMode({
     if (phase === "speaking") {
       abortRef.current?.abort();
       cancelTTS();
-      setPhase("listening");
-      setTranscript("");
-      latestTranscriptRef.current = "";
-      startSR(voiceLang);
+      if (!micMuted) {
+        setPhase("listening");
+        setTranscript("");
+        latestTranscriptRef.current = "";
+        startSR(voiceLang);
+      } else {
+        setPhase("idle");
+      }
     } else if (phase === "listening") {
       stopSR();
+      setMicMuted(true);
       setPhase("idle");
     } else if (phase === "thinking") {
       abortRef.current?.abort();
       cancelTTS();
       setPhase("idle");
     } else {
+      setMicMuted(false);
       setPhase("listening");
       setTranscript("");
       latestTranscriptRef.current = "";
@@ -434,7 +531,12 @@ export function VoiceMode({
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-background/95 backdrop-blur-2xl px-4 py-6 sm:py-8 animate-in fade-in duration-200">
       {/* Top Header: Model info, Language switcher & Exit */}
-      <div className="w-full max-w-xl flex items-center justify-between gap-3">
+      <div
+        className={cn(
+          "w-full flex items-center justify-between gap-3",
+          splitCanvasOpen ? "max-w-6xl" : "max-w-xl",
+        )}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
           <ModelSelector
@@ -468,6 +570,18 @@ export function VoiceMode({
         </div>
 
         <div className="flex items-center gap-1">
+          {/* Split Live Canvas Toggle */}
+          <Button
+            size="sm"
+            variant={splitCanvasOpen ? "default" : "ghost"}
+            onClick={() => setSplitCanvasOpen((v) => !v)}
+            className="h-8 gap-1.5 rounded-full px-2.5 text-xs"
+            title="Toggle Live Split Canvas for spoken diagrams & UI widgets"
+          >
+            <PanelRight className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Live Canvas</span>
+          </Button>
+
           {/* Voice Tuning Settings Button */}
           <button
             onClick={() => setSettingsOpen(!settingsOpen)}
@@ -556,116 +670,241 @@ export function VoiceMode({
         </div>
       )}
 
-      {/* Center Interactive Orb & Real-time Waveform */}
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 w-full max-w-lg my-auto">
-        <div className="relative flex flex-col items-center justify-center gap-5">
-          <div
-            onClick={handleInterruptOrToggle}
-            className="relative flex h-36 w-36 items-center justify-center cursor-pointer group"
-          >
+      {/* Center Interactive Orb + Optional Split Live Canvas */}
+      <div
+        className={cn(
+          "my-auto w-full min-h-0 flex-1 items-center justify-center",
+          splitCanvasOpen
+            ? "grid max-w-6xl grid-cols-1 lg:grid-cols-12 gap-5 py-3"
+            : "flex max-w-lg flex-col gap-6",
+        )}
+      >
+        <div
+          className={cn(
+            "flex flex-col items-center justify-center gap-5 w-full",
+            splitCanvasOpen && "lg:col-span-5",
+          )}
+        >
+          <div className="relative flex flex-col items-center justify-center gap-5">
             <div
-              className={cn(
-                "absolute inset-0 rounded-full transition-all duration-500",
-                phase === "listening" && "animate-ping bg-primary/20",
-                phase === "thinking" && "animate-pulse bg-amber-500/25",
-                phase === "speaking" && "bg-emerald-500/25 animate-pulse",
-                phase === "idle" && "bg-muted/50",
-              )}
-              style={{ animationDuration: phase === "listening" ? "1.5s" : "2s" }}
-            />
-            <div
-              className={cn(
-                "relative flex h-24 w-24 items-center justify-center rounded-full shadow-lg transition-all duration-300 group-hover:scale-105",
-                phase === "listening"
-                  ? "bg-primary text-primary-foreground scale-110 shadow-primary/30"
-                  : phase === "speaking"
-                    ? "bg-emerald-500 text-white shadow-emerald-500/30"
-                    : phase === "thinking"
-                      ? "bg-amber-500 text-white shadow-amber-500/30"
-                      : "bg-muted text-muted-foreground",
-              )}
+              onClick={handleInterruptOrToggle}
+              className="relative flex h-36 w-36 items-center justify-center cursor-pointer group"
             >
-              {muted ? (
-                <MicOff className="h-10 w-10" />
-              ) : phase === "thinking" ? (
-                <Square className="h-8 w-8 animate-spin fill-current" />
-              ) : phase === "speaking" ? (
-                <Volume2 className="h-10 w-10 animate-pulse" />
-              ) : (
-                <Mic className={cn("h-10 w-10", isRecognitionListening && "animate-pulse")} />
+              <div
+                className={cn(
+                  "absolute inset-0 rounded-full transition-all duration-500",
+                  phase === "listening" && "animate-ping bg-primary/20",
+                  phase === "thinking" && "animate-pulse bg-amber-500/25",
+                  phase === "speaking" && "bg-emerald-500/25 animate-pulse",
+                  phase === "idle" && "bg-muted/50",
+                )}
+                style={{ animationDuration: phase === "listening" ? "1.5s" : "2s" }}
+              />
+              <div
+                className={cn(
+                  "relative flex h-24 w-24 items-center justify-center rounded-full shadow-lg transition-all duration-300 group-hover:scale-105",
+                  phase === "listening"
+                    ? "bg-primary text-primary-foreground scale-110 shadow-primary/30"
+                    : phase === "speaking"
+                      ? "bg-emerald-500 text-white shadow-emerald-500/30"
+                      : phase === "thinking"
+                        ? "bg-amber-500 text-white shadow-amber-500/30"
+                        : "bg-muted text-muted-foreground",
+                )}
+              >
+                {micMuted ? (
+                  <MicOff className="h-10 w-10" />
+                ) : phase === "thinking" ? (
+                  <Square className="h-8 w-8 animate-spin fill-current" />
+                ) : phase === "speaking" ? (
+                  <Volume2 className="h-10 w-10 animate-pulse" />
+                ) : (
+                  <Mic className={cn("h-10 w-10", isRecognitionListening && "animate-pulse")} />
+                )}
+              </div>
+            </div>
+
+            <VoiceWaveform phase={phase} micMuted={micMuted} />
+          </div>
+
+          {/* Status Text with Language Indicator */}
+          <div className="text-center space-y-1">
+            <p className="text-base font-semibold text-foreground">
+              {phase === "listening" && `Listening in ${activeLangDef.nativeLabel}…`}
+              {phase === "thinking" && "Thinking & generating response…"}
+              {phase === "speaking" && "Speaking response… (tap orb to interrupt)"}
+              {phase === "idle" && (micMuted ? "Microphone muted" : "Tap orb to speak")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {phase === "listening"
+                ? "Pause speaking to send automatically"
+                : phase === "speaking"
+                  ? "Tap anywhere to interrupt and speak"
+                  : splitCanvasOpen
+                    ? "Try asking in Gujarati, Hindi, or English for a diagram or UI"
+                    : ""}
+            </p>
+          </div>
+
+          {/* Live Spoken Transcript */}
+          {transcript && (phase === "listening" || phase === "thinking") && (
+            <div className="w-full rounded-2xl border border-border/80 bg-muted/30 px-4 py-3 text-center text-sm shadow-xs backdrop-blur-sm">
+              <span className="text-muted-foreground font-medium">You: </span>
+              <span className="text-foreground">{transcript}</span>
+            </div>
+          )}
+
+          {/* Live AI Response Bubble (Streams spoken prose cleanly) */}
+          {aiResponse && (phase === "thinking" || phase === "speaking") && (
+            <div className="max-h-40 w-full overflow-y-auto rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-left text-sm leading-relaxed shadow-xs">
+              <span className="text-primary font-semibold block mb-1">Bhavya AI:</span>
+              <span className="whitespace-pre-wrap text-foreground/90">{aiResponse}</span>
+            </div>
+          )}
+
+          {/* Error message */}
+          {error && (
+            <div className="w-full rounded-xl bg-destructive/10 border border-destructive/30 px-4 py-2.5 text-center text-xs text-destructive">
+              {error}
+            </div>
+          )}
+        </div>
+
+        {/* Right Split Pane: Live Visual Canvas */}
+        {splitCanvasOpen && (
+          <div className="lg:col-span-7 flex h-[360px] lg:h-[520px] flex-col overflow-hidden rounded-2xl border border-border bg-card/80 shadow-xl backdrop-blur-md">
+            <div className="flex items-center justify-between border-b border-border/70 bg-muted/30 px-3.5 py-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span className="font-semibold truncate">
+                  {liveArtifact ? liveArtifact.title : "Live Voice Canvas"}
+                </span>
+                {liveArtifact?.streaming && (
+                  <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary">
+                    Streaming…
+                  </span>
+                )}
+              </div>
+
+              {liveArtifact && (
+                <div className="flex items-center gap-1.5">
+                  <div className="flex rounded-md border border-border bg-background p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setCanvasTab("preview")}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-2 py-0.5",
+                        canvasTab === "preview"
+                          ? "bg-muted font-medium text-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      <Eye className="h-3 w-3" />
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCanvasTab("code")}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded px-2 py-0.5",
+                        canvasTab === "code"
+                          ? "bg-muted font-medium text-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      <Code2 className="h-3 w-3" />
+                      Code
+                    </button>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 px-2 text-[11px]"
+                    onClick={() => {
+                      useArtifactsStore.getState().openArtifact({
+                        title: liveArtifact.title,
+                        language: liveArtifact.language,
+                        type: liveArtifact.type,
+                        content: liveArtifact.content,
+                      });
+                      handleExit();
+                    }}
+                    title="Open in full Artifacts Canvas"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    Expand
+                  </Button>
+                </div>
               )}
             </div>
-          </div>
 
-          {/* Dynamic Audio Waveform Visualizer (Real-time Web Audio API reacting to mic & TTS) */}
-          <div className="flex items-center justify-center gap-1.5 h-10 px-4">
-            {visualizerFrequencies.map((freq, i) => {
-              const heightPx =
-                phase === "listening"
-                  ? Math.max(6, Math.round(freq * 36))
-                  : phase === "speaking"
-                    ? Math.max(8, Math.round((Math.sin(Date.now() / 200 + i) * 0.5 + 0.5) * 32))
-                    : phase === "thinking"
-                      ? Math.max(4, Math.round((Math.sin(Date.now() / 300 + i) * 0.4 + 0.4) * 16))
-                      : 4;
-
-              return (
-                <span
-                  key={i}
-                  className={cn(
-                    "w-1 rounded-full transition-all duration-100 ease-out",
-                    phase === "listening" && "bg-primary",
-                    phase === "speaking" && "bg-emerald-500 animate-bounce",
-                    phase === "thinking" && "bg-amber-500 animate-pulse",
-                    phase === "idle" && "bg-muted-foreground/30",
-                  )}
-                  style={{
-                    height: `${heightPx}px`,
-                    animationDelay: `${i * 60}ms`,
-                  }}
+            <div className="flex-1 min-h-0 overflow-auto p-3">
+              {!liveArtifact ? (
+                <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3 text-muted-foreground">
+                  <PanelRight className="h-8 w-8 text-primary/60" />
+                  <div className="space-y-1 max-w-sm">
+                    <p className="text-xs font-semibold text-foreground">
+                      Speak a Diagram or UI in Gujarati, Hindi, or English
+                    </p>
+                    <p className="text-[11px] leading-relaxed">
+                      Diagrams, flowcharts, and React/HTML mockups will render silently here while
+                      Bhavya AI talks you through them.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    {[
+                      "Draw an authentication sequence diagram",
+                      "Create a clean GST calculator UI",
+                    ].map((sample) => (
+                      <Button
+                        key={sample}
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-[11px]"
+                        onClick={() => void handleSendPrompt(sample)}
+                      >
+                        {sample}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              ) : canvasTab === "code" ? (
+                <pre className="h-full overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-xs text-zinc-100 whitespace-pre-wrap">
+                  {liveArtifact.content}
+                </pre>
+              ) : liveArtifact.type === "mermaid" ? (
+                <ErrorBoundary fallbackTitle="Diagram Preview">
+                  <Suspense
+                    fallback={
+                      <div className="p-6 text-center text-xs text-muted-foreground">
+                        Loading Mermaid diagram…
+                      </div>
+                    }
+                  >
+                    <MermaidRenderer chart={liveArtifact.content} />
+                  </Suspense>
+                </ErrorBoundary>
+              ) : liveArtifact.type === "react" ||
+                liveArtifact.type === "html" ||
+                liveArtifact.type === "svg" ? (
+                <iframe
+                  srcDoc={
+                    liveArtifact.type === "react"
+                      ? buildReactSandboxHtml(liveArtifact.content)
+                      : liveArtifact.type === "svg"
+                        ? `<!doctype html><html><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:transparent">${liveArtifact.content}</body></html>`
+                        : liveArtifact.content
+                  }
+                  sandbox="allow-scripts"
+                  title="Live Voice Canvas Preview"
+                  className="h-full w-full rounded-xl border border-border bg-white dark:bg-zinc-950"
                 />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Status Text with Language Indicator */}
-        <div className="text-center space-y-1">
-          <p className="text-base font-semibold text-foreground">
-            {phase === "listening" && `Listening in ${activeLangDef.nativeLabel}…`}
-            {phase === "thinking" && "Thinking & generating response…"}
-            {phase === "speaking" && "Speaking response… (tap orb to interrupt)"}
-            {phase === "idle" && (muted ? "Microphone muted" : "Tap orb to speak")}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {phase === "listening"
-              ? "Pause speaking to send automatically"
-              : phase === "speaking"
-                ? "Tap anywhere to interrupt and speak"
-                : ""}
-          </p>
-        </div>
-
-        {/* Live Spoken Transcript */}
-        {transcript && (phase === "listening" || phase === "thinking") && (
-          <div className="w-full rounded-2xl border border-border/80 bg-muted/30 px-4 py-3 text-center text-sm shadow-xs backdrop-blur-sm">
-            <span className="text-muted-foreground font-medium">You: </span>
-            <span className="text-foreground">{transcript}</span>
-          </div>
-        )}
-
-        {/* Live AI Response Bubble (Streams sentences in real-time) */}
-        {aiResponse && (phase === "thinking" || phase === "speaking") && (
-          <div className="max-h-40 w-full overflow-y-auto rounded-2xl border border-primary/20 bg-primary/5 px-4 py-3 text-left text-sm leading-relaxed shadow-xs">
-            <span className="text-primary font-semibold block mb-1">Bhavya AI:</span>
-            <span className="whitespace-pre-wrap text-foreground/90">{aiResponse}</span>
-          </div>
-        )}
-
-        {/* Error message */}
-        {error && (
-          <div className="w-full rounded-xl bg-destructive/10 border border-destructive/30 px-4 py-2.5 text-center text-xs text-destructive">
-            {error}
+              ) : (
+                <pre className="h-full overflow-auto rounded-lg bg-zinc-950 p-3 font-mono text-xs text-zinc-100 whitespace-pre-wrap">
+                  {liveArtifact.content}
+                </pre>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -673,16 +912,20 @@ export function VoiceMode({
       {/* Bottom Controls */}
       <div className="w-full max-w-sm flex items-center justify-center gap-3">
         <Button
-          variant={muted ? "default" : "outline"}
+          variant={speakerMuted ? "default" : "outline"}
           size="lg"
           className="h-11 rounded-full px-4 gap-2 text-xs"
           onClick={() => {
-            if (!muted && phase === "speaking") cancelTTS();
-            setMuted(!muted);
+            const next = !speakerMuted;
+            if (next && phase === "speaking") {
+              cancelTTS();
+              setPhase("idle");
+            }
+            setSpeakerMuted(next);
           }}
         >
-          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-          <span>{muted ? "Unmute AI" : "Mute AI"}</span>
+          {speakerMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          <span>{speakerMuted ? "Unmute AI" : "Mute AI"}</span>
         </Button>
 
         {transcript && phase === "listening" && (
@@ -699,11 +942,21 @@ export function VoiceMode({
 
         <Button
           size="lg"
-          variant={phase === "listening" ? "secondary" : "outline"}
+          variant={phase === "listening" && !micMuted ? "secondary" : "outline"}
           className="h-11 rounded-full px-5 gap-2 text-xs"
           onClick={handleInterruptOrToggle}
         >
-          {phase === "listening" ? "Pause" : "Start Speaking"}
+          {phase === "listening" && !micMuted ? (
+            <>
+              <MicOff className="h-4 w-4" />
+              <span>Mute Mic</span>
+            </>
+          ) : (
+            <>
+              <Mic className="h-4 w-4" />
+              <span>{micMuted ? "Unmute Mic" : "Start Speaking"}</span>
+            </>
+          )}
         </Button>
       </div>
     </div>

@@ -762,8 +762,7 @@ function AboutPage() {
               <div className="space-y-2 text-[11px] leading-relaxed">
                 <div className="text-slate-400">
                   <span className="text-emerald-400">✓</span> Logged in as{" "}
-                  <span className="text-slate-200">bhavyasavaliya.bs@gmail.com</span> (5 keys
-                  synced)
+                  <span className="text-slate-200">developer@bhavya.ai</span> (5 keys synced)
                 </div>
                 <div className="text-slate-400">
                   Workspace: <span className="text-slate-300">~/bhavya-ai</span>

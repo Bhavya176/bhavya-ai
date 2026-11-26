@@ -4,7 +4,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { supabase } from "@/integrations/supabase/client";
-import { MODELS, type ModelDef } from "./models";
+import { MODELS, getModel, type ModelDef } from "./models";
 
 interface ModelRecord {
   model_id: string;
@@ -75,10 +75,25 @@ export const useDynamicModels = create<DynamicState>((set, get) => ({
     if (get().refreshing) return { ok: false, error: "Already refreshing" };
     set({ refreshing: true });
     try {
-      const res = await fetch("/api/public/hooks/refresh-models", { credentials: "omit" });
+      const headers: Record<string, string> = {};
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        const token = sess.session?.access_token;
+        if (token) headers["Authorization"] = `Bearer ${token}`;
+      } catch {
+        /* ignore */
+      }
+      const res = await fetch("/api/public/hooks/refresh-models", {
+        method: "POST",
+        headers,
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+        const msg =
+          res.status === 401
+            ? "Sign in to refresh live models"
+            : data.error || `HTTP ${res.status}`;
+        throw new Error(msg);
       }
       if (Array.isArray(data.models) && data.models.length > 0) {
         const rawModels = data.models as ModelRecord[];
@@ -141,6 +156,5 @@ export function useAllModels(): ModelDef[] {
 /** Hook: returns a fn that resolves a model id against live + static lists. */
 export function useResolveModel() {
   const all = useAllModels();
-  return (id: string): ModelDef =>
-    all.find((m) => m.id === id) ?? MODELS.find((m) => m.id === id) ?? MODELS[0];
+  return (id: string): ModelDef => all.find((m) => m.id === id) ?? getModel(id);
 }

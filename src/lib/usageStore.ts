@@ -22,6 +22,11 @@ export interface LogUsageInput {
   conversationId?: string;
   history: ChatMessage[]; // messages sent as input (excluding the assistant reply)
   output: string; // assistant final text
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens?: number;
+  };
 }
 
 export async function logUsage(input: LogUsageInput): Promise<void> {
@@ -30,8 +35,18 @@ export async function logUsage(input: LogUsageInput): Promise<void> {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return; // signed-out users skip cloud sync
-    const inputTokens = historyTokens(input.history);
-    const outputTokens = estimateTokens(input.output);
+    const inputTokens =
+      input.usage && input.usage.inputTokens > 0
+        ? input.usage.inputTokens
+        : historyTokens(input.history);
+    const outputTokens =
+      input.usage && input.usage.outputTokens > 0
+        ? input.usage.outputTokens
+        : estimateTokens(input.output);
+    const totalTokens =
+      input.usage && input.usage.totalTokens && input.usage.totalTokens > 0
+        ? input.usage.totalTokens
+        : inputTokens + outputTokens;
     await supabase.from("usage_events").insert({
       user_id: user.id,
       conversation_id: input.conversationId ?? null,
@@ -39,7 +54,7 @@ export async function logUsage(input: LogUsageInput): Promise<void> {
       provider: input.provider,
       input_tokens: inputTokens,
       output_tokens: outputTokens,
-      total_tokens: inputTokens + outputTokens,
+      total_tokens: totalTokens,
     });
   } catch {
     // best-effort — never break the chat flow

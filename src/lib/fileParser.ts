@@ -192,9 +192,19 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     const rawText = await file.text();
     const lines = rawText.split("\n").length;
     const lang = CODE_EXTS[ext] || "text";
-    const truncated =
-      rawText.length > 50000 ? rawText.slice(0, 50000) + "\n...[truncated]" : rawText;
-    const extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${truncated}\n\`\`\``;
+    let extractedText: string;
+    let ragDocId: string | undefined;
+
+    if (rawText.length > 25000) {
+      const { chunkDocument, formatRAGContext } = await import("./documentRAG");
+      const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
+      const chunks = chunkDocument(rawText, name, 1200, 200);
+      ragDocId = createRagDocId(name, sizeBytes);
+      await saveDocumentChunks(ragDocId, chunks);
+      extractedText = formatRAGContext(chunks.slice(0, 6), name, lines);
+    } else {
+      extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${rawText}\n\`\`\``;
+    }
 
     return {
       dataUrl: "",
@@ -204,6 +214,7 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
       lineCount: lines,
       fileType: "code",
       extractedText,
+      ragDocId,
     };
   }
 
@@ -217,13 +228,17 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
 
   if (isPdf) {
     const { extractTextFromPDF, chunkDocument, formatRAGContext } = await import("./documentRAG");
+    const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
     const { text: pdfText, pageCount } = await extractTextFromPDF(file);
 
     let extractedText = pdfText;
-    if (pdfText.length > 25000) {
-      // Run smart chunking for large PDFs to fit LLM window seamlessly
+    let ragDocId: string | undefined;
+    if (pdfText.length > 20000) {
+      // Index full document chunks for per-turn BM25 retrieval against user queries.
       const chunks = chunkDocument(pdfText, name, 1200, 200);
-      extractedText = formatRAGContext(chunks.slice(0, 10), name, pageCount);
+      ragDocId = createRagDocId(name, sizeBytes);
+      await saveDocumentChunks(ragDocId, chunks);
+      extractedText = formatRAGContext(chunks.slice(0, 6), name, pageCount);
     } else {
       extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
     }
@@ -236,6 +251,7 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
       lineCount: pageCount,
       fileType: "pdf",
       extractedText,
+      ragDocId,
     };
   }
 

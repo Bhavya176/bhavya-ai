@@ -18,8 +18,16 @@ export interface ModelStats {
   battles: number;
 }
 
+export interface ModelTelemetry {
+  runs: number;
+  avgTtftMs: number;
+  avgTokensPerSec: number;
+  totalOutputTokens: number;
+}
+
 export interface LeaderboardState {
   models: Record<string, ModelStats>;
+  telemetry?: Record<string, ModelTelemetry>;
   totalVotes: number;
 }
 
@@ -100,12 +108,57 @@ export function recordBattle(modelA: string, modelB: string, outcome: Outcome) {
   save(s);
 }
 
+export function recordBenchmarkTelemetry(
+  entries: Array<{
+    modelId: string;
+    ttftMs: number;
+    tokensPerSec: number;
+    outputTokens: number;
+  }>,
+) {
+  if (entries.length === 0) return;
+  const s = load();
+  if (!s.telemetry) s.telemetry = {};
+  for (const e of entries) {
+    ensure(s, e.modelId);
+    const prev = s.telemetry[e.modelId];
+    if (!prev) {
+      s.telemetry[e.modelId] = {
+        runs: 1,
+        avgTtftMs: Math.round(e.ttftMs),
+        avgTokensPerSec: Number(e.tokensPerSec.toFixed(1)),
+        totalOutputTokens: e.outputTokens,
+      };
+    } else {
+      const runs = prev.runs + 1;
+      s.telemetry[e.modelId] = {
+        runs,
+        avgTtftMs: Math.round((prev.avgTtftMs * prev.runs + e.ttftMs) / runs),
+        avgTokensPerSec: Number(
+          ((prev.avgTokensPerSec * prev.runs + e.tokensPerSec) / runs).toFixed(1),
+        ),
+        totalOutputTokens: prev.totalOutputTokens + e.outputTokens,
+      };
+    }
+  }
+  save(s);
+}
+
+export function recordBenchmarkRanking(orderedModelIds: string[]) {
+  const unique = Array.from(new Set(orderedModelIds));
+  for (let i = 0; i < unique.length; i++) {
+    for (let j = i + 1; j < unique.length; j++) {
+      recordBattle(unique[i], unique[j], "a");
+    }
+  }
+}
+
 export function getLeaderboard(): LeaderboardState {
   return load();
 }
 
 export function resetLeaderboard() {
-  save({ models: {}, totalVotes: 0 });
+  save({ models: {}, telemetry: {}, totalVotes: 0 });
 }
 
 export function useLeaderboard(): LeaderboardState {

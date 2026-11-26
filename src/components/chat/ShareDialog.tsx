@@ -14,17 +14,30 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { getConversationShareState, setConversationShare } from "@/lib/share.functions";
+import {
+  getConversationShareState,
+  setConversationShare,
+  type ShareMessageInput,
+} from "@/lib/share.functions";
+import type { ChatMessage } from "@/lib/types";
 
 interface Props {
   conversationId: string | null;
   title?: string;
   modelId?: string;
+  messages?: ChatMessage[];
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }
 
-export function ShareDialog({ conversationId, title, modelId, open, onOpenChange }: Props) {
+export function ShareDialog({
+  conversationId,
+  title,
+  modelId,
+  messages,
+  open,
+  onOpenChange,
+}: Props) {
   const { user } = useAuth();
   const getState = useServerFn(getConversationShareState);
   const setShare = useServerFn(setConversationShare);
@@ -52,7 +65,24 @@ export function ShareDialog({ conversationId, title, modelId, open, onOpenChange
     if (!conversationId) return;
     setWorking(true);
     try {
-      const r = await setShare({ data: { conversationId, enabled, title, modelId } });
+      const payloadMessages: ShareMessageInput[] | undefined = enabled
+        ? messages
+            ?.filter(
+              (m): m is ChatMessage & { role: "system" | "user" | "assistant" } =>
+                m.role === "system" || m.role === "user" || m.role === "assistant",
+            )
+            .map((m) => ({
+              id: m.id,
+              role: m.role,
+              content: m.content,
+              modelId: m.modelId,
+              modelLabel: m.modelLabel,
+              createdAt: m.createdAt,
+            }))
+        : undefined;
+      const r = await setShare({
+        data: { conversationId, enabled, title, modelId, messages: payloadMessages },
+      });
       setShareId(r.shareId);
       toast.success(enabled ? "Share link created" : "Share link revoked");
     } catch (e) {

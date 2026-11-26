@@ -179,7 +179,14 @@ function UsagePage() {
                   <LineChart data={byDay}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
                     <XAxis dataKey="day" stroke="var(--color-muted-foreground)" fontSize={11} />
-                    <YAxis stroke="var(--color-muted-foreground)" fontSize={11} />
+                    <YAxis yAxisId="tokens" stroke="var(--color-muted-foreground)" fontSize={11} />
+                    <YAxis
+                      yAxisId="requests"
+                      orientation="right"
+                      allowDecimals={false}
+                      stroke="var(--color-chart-2)"
+                      fontSize={11}
+                    />
                     <Tooltip
                       contentStyle={{
                         background: "var(--color-popover)",
@@ -189,15 +196,19 @@ function UsagePage() {
                     />
                     <Legend wrapperStyle={{ fontSize: 12 }} />
                     <Line
+                      yAxisId="tokens"
                       type="monotone"
                       dataKey="tokens"
+                      name="Tokens"
                       stroke="var(--color-primary)"
                       strokeWidth={2}
                       dot={false}
                     />
                     <Line
+                      yAxisId="requests"
                       type="monotone"
                       dataKey="requests"
+                      name="Requests"
                       stroke="var(--color-chart-2)"
                       strokeWidth={2}
                       dot={false}

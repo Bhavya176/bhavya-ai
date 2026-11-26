@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { FolderOpen, Laptop, X, RefreshCw, Sparkles, Code2, CheckCircle2 } from "lucide-react";
+import {
+  FolderOpen,
+  Laptop,
+  X,
+  RefreshCw,
+  Sparkles,
+  Code2,
+  RotateCcw,
+  Terminal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
@@ -11,9 +20,18 @@ interface LocalWorkspaceBarProps {
 }
 
 export function LocalWorkspaceBar({ onInsertPrompt }: LocalWorkspaceBarProps) {
-  const { folderName, isConnected, files, isScanning, lastAction, rescanFiles, disconnectFolder } =
-    useLocalWorkspaceStore();
+  const folderName = useLocalWorkspaceStore((s) => s.folderName);
+  const isConnected = useLocalWorkspaceStore((s) => s.isConnected);
+  const files = useLocalWorkspaceStore((s) => s.files);
+  const isScanning = useLocalWorkspaceStore((s) => s.isScanning);
+  const lastAction = useLocalWorkspaceStore((s) => s.lastAction);
+  const editHistory = useLocalWorkspaceStore((s) => s.editHistory);
+  const bridgeStatus = useLocalWorkspaceStore((s) => s.bridgeStatus);
+  const revertCheckpoint = useLocalWorkspaceStore((s) => s.revertCheckpoint);
+  const disconnectFolder = useLocalWorkspaceStore((s) => s.disconnectFolder);
   const [dialogOpen, setDialogOpen] = useState(false);
+
+  const latestActiveCheckpoint = editHistory.find((cp) => !cp.reverted);
 
   if (!isConnected || !folderName) {
     return (
@@ -70,6 +88,39 @@ export function LocalWorkspaceBar({ onInsertPrompt }: LocalWorkspaceBarProps) {
 
         {/* Right: Quick Action Chips */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {latestActiveCheckpoint && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px] gap-1 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-md font-medium"
+              onClick={() => {
+                void revertCheckpoint(latestActiveCheckpoint.id)
+                  .then(() => toast.success(`Reverted ${latestActiveCheckpoint.path}`))
+                  .catch((err) => toast.error((err as Error).message || "Rollback failed"));
+              }}
+              title={`1-click undo last edit (${latestActiveCheckpoint.path})`}
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Undo</span>
+            </Button>
+          )}
+
+          <Button
+            size="sm"
+            variant="ghost"
+            className={cn(
+              "h-6 px-2 text-[11px] gap-1 rounded-md hidden sm:flex",
+              bridgeStatus === "connected"
+                ? "text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20"
+                : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+            )}
+            onClick={() => setDialogOpen(true)}
+            title="CLI Terminal Bridge & Edit History"
+          >
+            <Terminal className="h-3 w-3" />
+            <span>{bridgeStatus === "connected" ? "Bridge ON" : "Bridge"}</span>
+          </Button>
+
           {onInsertPrompt && (
             <Button
               size="sm"

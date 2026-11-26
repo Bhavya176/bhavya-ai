@@ -102,39 +102,54 @@ export function chunkDocument(
   const chunks: DocumentChunk[] = [];
   const lines = fullText.split("\n");
   let currentPage = 1;
+  let chunkPage = 1;
   let currentChunk = "";
   let chunkIndex = 0;
+
+  const pushChunk = (text: string, fallbackPage: number) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const headerMatch = trimmed.match(/---\s*\[Page\s*(\d+)/i);
+    chunks.push({
+      id: `${sourceName}-chunk-${chunkIndex++}`,
+      sourceName,
+      pageNumber: headerMatch ? parseInt(headerMatch[1], 10) : fallbackPage,
+      text: trimmed,
+    });
+  };
 
   for (const line of lines) {
     // Detect page boundary
     const pageMatch = line.match(/---\s*\[Page\s*(\d+)/i);
     if (pageMatch) {
-      currentPage = parseInt(pageMatch[1], 10);
+      const nextPage = parseInt(pageMatch[1], 10);
+      if (currentChunk.length >= Math.floor(chunkSize * 0.4)) {
+        pushChunk(currentChunk, chunkPage);
+        currentChunk = "";
+      }
+      currentPage = nextPage;
+      if (!currentChunk) {
+        chunkPage = nextPage;
+      }
     }
 
+    if (!currentChunk) {
+      chunkPage = currentPage;
+    }
     currentChunk += (currentChunk ? "\n" : "") + line;
 
     if (currentChunk.length >= chunkSize) {
-      chunks.push({
-        id: `${sourceName}-chunk-${chunkIndex++}`,
-        sourceName,
-        pageNumber: currentPage,
-        text: currentChunk.trim(),
-      });
+      pushChunk(currentChunk, chunkPage);
 
       // Retain overlap from end of currentChunk
       const sliceStart = Math.max(0, currentChunk.length - overlap);
       currentChunk = currentChunk.slice(sliceStart);
+      chunkPage = currentPage;
     }
   }
 
   if (currentChunk.trim().length > 0) {
-    chunks.push({
-      id: `${sourceName}-chunk-${chunkIndex++}`,
-      sourceName,
-      pageNumber: currentPage,
-      text: currentChunk.trim(),
-    });
+    pushChunk(currentChunk, chunkPage);
   }
 
   return chunks;

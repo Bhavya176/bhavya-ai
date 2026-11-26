@@ -1,4 +1,4 @@
-// Bhavya AI — Background Service Worker
+// Bhavya AI — Background Service Worker (Side Panel Copilot + Context Menus)
 
 const DEFAULT_APP_BASE = "https://bhavya-ai.lovable.app";
 
@@ -8,28 +8,71 @@ async function getAppBase() {
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "ask-bhavya-selection",
-    title: 'Ask Bhavya: "%s"',
-    contexts: ["selection"],
-  });
-  chrome.contextMenus.create({
-    id: "summarize-bhavya-selection",
-    title: "Summarize selected text with Bhavya",
-    contexts: ["selection"],
-  });
-  chrome.contextMenus.create({
-    id: "ask-bhavya-popup",
-    title: "Open in Bhavya popup",
-    contexts: ["selection"],
+  try {
+    chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: false });
+  } catch {
+    /* older Chrome fallback */
+  }
+
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "open-bhavya-sidepanel",
+      title: "Open Bhavya Copilot Side Panel",
+      contexts: ["page"],
+    });
+    chrome.contextMenus.create({
+      id: "ask-bhavya-sidepanel",
+      title: 'Ask Bhavya in Side Panel: "%s"',
+      contexts: ["selection"],
+    });
+    chrome.contextMenus.create({
+      id: "ask-bhavya-selection",
+      title: 'Ask Bhavya (Web App): "%s"',
+      contexts: ["selection"],
+    });
+    chrome.contextMenus.create({
+      id: "summarize-bhavya-selection",
+      title: "Summarize selected text with Bhavya",
+      contexts: ["selection"],
+    });
+    chrome.contextMenus.create({
+      id: "ask-bhavya-popup",
+      title: "Open in Bhavya popup",
+      contexts: ["selection"],
+    });
   });
 });
 
-chrome.contextMenus.onClicked.addListener(async (info) => {
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const appBase = await getAppBase();
+
+  if (info.menuItemId === "open-bhavya-sidepanel") {
+    if (chrome.sidePanel?.open && tab?.windowId !== undefined) {
+      try {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+        return;
+      } catch {
+        /* fallback to web app */
+      }
+    }
+    chrome.tabs.create({ url: appBase });
+    return;
+  }
+
   const text = (info.selectionText || "").trim().slice(0, 5000);
   if (!text) return;
 
-  const appBase = await getAppBase();
+  if (info.menuItemId === "ask-bhavya-sidepanel") {
+    await chrome.storage.local.set({ pending: text });
+    if (chrome.sidePanel?.open && tab?.windowId !== undefined) {
+      try {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+        return;
+      } catch {
+        /* fallback to web app */
+      }
+    }
+  }
 
   if (info.menuItemId === "ask-bhavya-popup") {
     await chrome.storage.local.set({ pending: text });

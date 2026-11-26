@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, lazy, Suspense, useEffect } from "react";
+import { useMemo, useRef, useState, lazy, Suspense, useEffect, memo } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   MessageSquarePlus,
@@ -108,21 +108,19 @@ interface SidebarProps {
 }
 
 export function Sidebar({ onClose }: SidebarProps) {
-  const {
-    conversations,
-    activeId,
-    setActive,
-    createConversation,
-    createTemporaryConversation,
-    deleteConversation,
-    renameConversation,
-    togglePin,
-    folders,
-    setFolder,
-    createFolder,
-    deleteFolder,
-    renameFolder,
-  } = useChatStore();
+  const conversations = useChatStore((s) => s.conversations);
+  const activeId = useChatStore((s) => s.activeId);
+  const folders = useChatStore((s) => s.folders);
+  const setActive = useChatStore((s) => s.setActive);
+  const createConversation = useChatStore((s) => s.createConversation);
+  const createTemporaryConversation = useChatStore((s) => s.createTemporaryConversation);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const renameConversation = useChatStore((s) => s.renameConversation);
+  const togglePin = useChatStore((s) => s.togglePin);
+  const setFolder = useChatStore((s) => s.setFolder);
+  const createFolder = useChatStore((s) => s.createFolder);
+  const deleteFolder = useChatStore((s) => s.deleteFolder);
+  const renameFolder = useChatStore((s) => s.renameFolder);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -343,6 +341,8 @@ export function Sidebar({ onClose }: SidebarProps) {
                 <span className="truncate">Prompts</span>
               </button>
               <button
+                type="button"
+                data-tour="memory"
                 onClick={() => setMemoryOpen(true)}
                 className="col-span-2 flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
               >
@@ -501,7 +501,7 @@ export function Sidebar({ onClose }: SidebarProps) {
 
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                          <button className="h-5 w-5 rounded opacity-0 group-hover:opacity-100 hover:bg-sidebar-accent flex items-center justify-center text-muted-foreground">
+                          <button className="h-5 w-5 rounded opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100 hover:bg-sidebar-accent flex items-center justify-center text-muted-foreground">
                             <MoreHorizontal className="h-3 w-3" />
                           </button>
                         </DropdownMenuTrigger>
@@ -823,11 +823,19 @@ export function Sidebar({ onClose }: SidebarProps) {
       )}
       {Boolean(shareId) && (
         <Suspense fallback={null}>
-          <ShareDialog
-            conversationId={shareId}
-            open={!!shareId}
-            onOpenChange={(v) => !v && setShareId(null)}
-          />
+          {(() => {
+            const shareConv = conversations.find((c) => c.id === shareId);
+            return (
+              <ShareDialog
+                conversationId={shareId}
+                title={shareConv?.title}
+                modelId={shareConv?.modelId}
+                messages={shareConv?.messages}
+                open={!!shareId}
+                onOpenChange={(v) => !v && setShareId(null)}
+              />
+            );
+          })()}
         </Suspense>
       )}
       {searchDialogOpen && (
@@ -839,7 +847,7 @@ export function Sidebar({ onClose }: SidebarProps) {
   );
 }
 
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
   id,
   title,
   isActive,
@@ -945,8 +953,8 @@ function ConversationRow({
                 size="icon"
                 variant="ghost"
                 className={cn(
-                  "mr-1 h-6 w-6 opacity-0 transition-opacity hover:bg-sidebar-accent group-hover:opacity-100",
-                  isActive && "opacity-100",
+                  "mr-1 h-6 w-6 opacity-100 md:opacity-0 transition-opacity hover:bg-sidebar-accent md:group-hover:opacity-100 focus-within:opacity-100",
+                  isActive && "md:opacity-100",
                 )}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -1005,4 +1013,4 @@ function ConversationRow({
       </div>
     </li>
   );
-}
+});

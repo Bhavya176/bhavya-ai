@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { Ghost } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,9 @@ const ConversationSettingsDialog = lazy(() =>
     default: m.ConversationSettingsDialog,
   })),
 );
+const SettingsDialog = lazy(() =>
+  import("./SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
+);
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const ExportImportDialog = lazy(() =>
   import("./ExportImportDialog").then((m) => ({ default: m.ExportImportDialog })),
@@ -40,7 +43,7 @@ import { indexedDbStorage } from "@/lib/indexedDbStorage";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { useAgentsStore } from "@/lib/agentsStore";
-import { DEFAULT_MODEL_ID } from "@/lib/models";
+import { DEFAULT_MODEL_ID, type ModelDef } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { useModelHealth } from "@/lib/useModelHealth";
 import { getFallbackModel, isOutageOrRateLimitError } from "@/lib/modelHealthAndFallback";
@@ -63,23 +66,21 @@ import type {
 } from "@/lib/types";
 
 export function ChatApp() {
-  const {
-    conversations,
-    activeId,
-    createConversation,
-    createTemporaryConversation,
-    deleteConversation,
-    setActive,
-    addMessage,
-    updateMessage,
-    appendToMessage,
-    appendToReasoning,
-    truncateAfter,
-    setModel,
-    saveVariant,
-    switchVariant,
-    setAgent,
-  } = useChatStore();
+  const activeId = useChatStore((s) => s.activeId);
+  const active = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId) ?? null);
+  const createConversation = useChatStore((s) => s.createConversation);
+  const createTemporaryConversation = useChatStore((s) => s.createTemporaryConversation);
+  const deleteConversation = useChatStore((s) => s.deleteConversation);
+  const setActive = useChatStore((s) => s.setActive);
+  const addMessage = useChatStore((s) => s.addMessage);
+  const updateMessage = useChatStore((s) => s.updateMessage);
+  const appendToMessage = useChatStore((s) => s.appendToMessage);
+  const appendToReasoning = useChatStore((s) => s.appendToReasoning);
+  const truncateAfter = useChatStore((s) => s.truncateAfter);
+  const setModel = useChatStore((s) => s.setModel);
+  const saveVariant = useChatStore((s) => s.saveVariant);
+  const switchVariant = useChatStore((s) => s.switchVariant);
+  const setAgent = useChatStore((s) => s.setAgent);
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
@@ -95,6 +96,7 @@ export function ChatApp() {
   const [mobileSidebar, setMobileSidebar] = useState(false);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [convSettingsOpen, setConvSettingsOpen] = useState(false);
+  const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [exportImportOpen, setExportImportOpen] = useState(false);
   const [shortcutsHelpOpen, setShortcutsHelpOpen] = useState(false);
@@ -143,10 +145,11 @@ export function ChatApp() {
   }, []);
 
   useEffect(() => {
-    if (conversations.length === 0) {
+    const state = useChatStore.getState();
+    if (state.conversations.length === 0) {
       createConversation();
-    } else if (!activeId || !conversations.find((c) => c.id === activeId)) {
-      setActive(conversations[0].id);
+    } else if (!state.activeId || !state.conversations.find((c) => c.id === state.activeId)) {
+      setActive(state.conversations[0].id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -190,12 +193,7 @@ export function ChatApp() {
     }, 50);
   }, []);
 
-  const active = useMemo(
-    () => conversations.find((c) => c.id === activeId) ?? null,
-    [conversations, activeId],
-  );
-
-  const messages = active?.messages ?? [];
+  const messages = useMemo(() => active?.messages ?? [], [active?.messages]);
   const isEmpty = messages.length === 0;
 
   const resolveModel = useResolveModel();
@@ -339,156 +337,120 @@ export function ChatApp() {
       agent?.temperature ??
       (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
-    const result = await streamChat({
-      provider: m.provider,
-      modelId: m.modelId,
-      messages: history,
-      systemPrompt: finalSystem,
-      temperature: finalTemp,
-      maxTokens: conv.maxTokens ?? defaultMaxTokens,
-      apiKey: apiKeys[m.provider],
-      searchContext,
-      enableTools: enableTools || isWorkspaceActive,
-      signal: ctrl.signal,
-      onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
-      onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
-      onImage: (img) => {
-        const cur = useChatStore
-          .getState()
-          .conversations.find((c) => c.id === conversationId)
-          ?.messages.find((mm) => mm.id === assistantId);
-        const existing = cur?.generatedImages ?? [];
-        updateMessage(conversationId, assistantId, {
-          generatedImages: [...existing, img],
-        });
-      },
-      onToolEvent: (inv: ToolInvocation) => {
-        const cur = useChatStore
-          .getState()
-          .conversations.find((c) => c.id === conversationId)
-          ?.messages.find((mm) => mm.id === assistantId);
-        const existing = cur?.toolInvocations ?? [];
-        const idx = existing.findIndex((t) => t.id === inv.id);
-        const next =
-          idx >= 0
-            ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
-            : [...existing, inv];
-        updateMessage(conversationId, assistantId, { toolInvocations: next });
-      },
-    });
-
-    setStreamingId(null);
-    abortRef.current = null;
-    indexedDbStorage.flush();
-
-    if (!result.ok) {
-      const errorText = result.error || "Something went wrong";
-      const cur = useChatStore
-        .getState()
-        .conversations.find((c) => c.id === conversationId)
-        ?.messages.find((mm) => mm.id === assistantId);
-      const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
-
-      if (ctrl.signal.aborted) {
-        setStreamingId(null);
-        abortRef.current = null;
-        return;
-      }
-
-      // Smart Automatic Fallback on rate-limit, outage, or server failure
-      if (
-        !hasOutput &&
-        autoModelFallback &&
-        isOutageOrRateLimitError(result.error, result.status)
-      ) {
-        const fallbackModel = getFallbackModel(m.id, allModelsList, apiKeys, modelHealth);
-        if (fallbackModel && fallbackModel.id !== m.id) {
-          toast.warning(
-            `Model ${m.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
-            { duration: 4000 },
-          );
-
-          // Update active conversation model to fallback model
-          setModel(conversationId, fallbackModel.id);
-          setStreamingId(assistantId);
-
-          const fallbackResult = await streamChat({
-            provider: fallbackModel.provider,
-            modelId: fallbackModel.modelId,
-            messages: history,
-            systemPrompt: finalSystem,
-            temperature: finalTemp,
-            maxTokens: conv.maxTokens ?? defaultMaxTokens,
-            apiKey: apiKeys[fallbackModel.provider],
-            searchContext,
-            enableTools,
-            signal: ctrl.signal,
-            onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
-            onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
-            onImage: (img) => {
-              const currentMsg = useChatStore
-                .getState()
-                .conversations.find((c) => c.id === conversationId)
-                ?.messages.find((mm) => mm.id === assistantId);
-              const existing = currentMsg?.generatedImages ?? [];
-              updateMessage(conversationId, assistantId, {
-                generatedImages: [...existing, img],
-              });
-            },
-            onToolEvent: (inv: ToolInvocation) => {
-              const currentMsg = useChatStore
-                .getState()
-                .conversations.find((c) => c.id === conversationId)
-                ?.messages.find((mm) => mm.id === assistantId);
-              const existing = currentMsg?.toolInvocations ?? [];
-              const idx = existing.findIndex((t) => t.id === inv.id);
-              const next =
-                idx >= 0
-                  ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
-                  : [...existing, inv];
-              updateMessage(conversationId, assistantId, { toolInvocations: next });
-            },
+    const executeAttempt = (targetModel: ModelDef) =>
+      streamChat({
+        provider: targetModel.provider,
+        modelId: targetModel.modelId,
+        messages: history,
+        systemPrompt: finalSystem,
+        temperature: finalTemp,
+        maxTokens: conv.maxTokens ?? defaultMaxTokens,
+        apiKey: apiKeys[targetModel.provider],
+        searchContext,
+        enableTools: enableTools || isWorkspaceActive,
+        signal: ctrl.signal,
+        onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
+        onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
+        onImage: (img) => {
+          const cur = useChatStore
+            .getState()
+            .conversations.find((c) => c.id === conversationId)
+            ?.messages.find((mm) => mm.id === assistantId);
+          const existing = cur?.generatedImages ?? [];
+          updateMessage(conversationId, assistantId, {
+            generatedImages: [...existing, img],
           });
+        },
+        onToolEvent: (inv: ToolInvocation) => {
+          const cur = useChatStore
+            .getState()
+            .conversations.find((c) => c.id === conversationId)
+            ?.messages.find((mm) => mm.id === assistantId);
+          const existing = cur?.toolInvocations ?? [];
+          const idx = existing.findIndex((t) => t.id === inv.id);
+          const next =
+            idx >= 0
+              ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
+              : [...existing, inv];
+          updateMessage(conversationId, assistantId, { toolInvocations: next });
+        },
+      });
 
-          setStreamingId(null);
-          indexedDbStorage.flush();
+    try {
+      let activeModel = m;
+      let result = await executeAttempt(activeModel);
 
-          if (fallbackResult.ok) {
-            toast.success(`Responded using fallback: ${fallbackModel.label}`);
-            const finalMsg = useChatStore
-              .getState()
-              .conversations.find((c) => c.id === conversationId)
-              ?.messages.find((mm) => mm.id === assistantId);
-            void logUsage({
+      if (!result.ok) {
+        if (ctrl.signal.aborted) return;
+
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+
+        // Smart Automatic Fallback on rate-limit, outage, or server failure
+        if (
+          !hasOutput &&
+          autoModelFallback &&
+          isOutageOrRateLimitError(result.error, result.status)
+        ) {
+          const fallbackModel = getFallbackModel(m.id, allModelsList, apiKeys, modelHealth);
+          if (fallbackModel && fallbackModel.id !== m.id) {
+            toast.warning(
+              `Model ${m.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
+              { duration: 4000 },
+            );
+
+            setModel(conversationId, fallbackModel.id);
+            updateMessage(conversationId, assistantId, {
+              content: "",
+              reasoning: undefined,
+              generatedImages: undefined,
+              toolInvocations: undefined,
               modelId: fallbackModel.id,
-              provider: fallbackModel.provider,
-              conversationId: conv?.isTemporary ? undefined : conversationId,
-              history,
-              output: finalMsg?.content ?? "",
+              modelLabel: fallbackModel.label,
             });
-            return;
+            activeModel = fallbackModel;
+            result = await executeAttempt(fallbackModel);
+
+            if (ctrl.signal.aborted) return;
+            if (result.ok) {
+              toast.success(`Responded using fallback: ${fallbackModel.label}`);
+            }
           }
         }
       }
 
-      if (!hasOutput) {
-        updateMessage(conversationId, assistantId, {
-          content: `⚠️ ${errorText}`,
-        });
+      if (!result.ok) {
+        if (ctrl.signal.aborted) return;
+        const errorText = result.error || "Something went wrong";
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+        if (!hasOutput) {
+          updateMessage(conversationId, assistantId, {
+            content: `⚠️ ${errorText}`,
+          });
+        }
+        toast.error(errorText);
+        return;
       }
-      toast.error(errorText);
-    } else {
+
       // Fire-and-forget cloud usage log
       const finalMsg = useChatStore
         .getState()
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
       void logUsage({
-        modelId: m.id,
-        provider: m.provider,
+        modelId: activeModel.id,
+        provider: activeModel.provider,
         conversationId: conv?.isTemporary ? undefined : conversationId,
         history,
         output: finalMsg?.content ?? "",
+        usage: result.usage,
       });
 
       if (replaceMessageId && finalMsg) {
@@ -498,6 +460,7 @@ export function ChatApp() {
           modelId: finalMsg.modelId,
           modelLabel: finalMsg.modelLabel,
           generatedImages: finalMsg.generatedImages,
+          citations: finalMsg.citations,
           createdAt: finalMsg.createdAt,
         };
         updateMessage(conversationId, assistantId, {
@@ -505,6 +468,12 @@ export function ChatApp() {
           variantIndex: 0,
         });
       }
+    } finally {
+      if (abortRef.current === ctrl) {
+        abortRef.current = null;
+      }
+      setStreamingId(null);
+      indexedDbStorage.flush();
     }
   };
 
@@ -603,104 +572,125 @@ export function ChatApp() {
     setStreamingId(null);
   };
 
-  const handleRegenerate = async () => {
-    if (!active) return;
-    const msgs = active.messages;
+  const runCompletionRef = useRef(runCompletion);
+  runCompletionRef.current = runCompletion;
+
+  const handleRegenerate = useCallback(async () => {
+    const state = useChatStore.getState();
+    const curActive = state.conversations.find((c) => c.id === state.activeId);
+    if (!curActive) return;
+    const msgs = curActive.messages;
     let cutIndex = msgs.length - 1;
     while (cutIndex >= 0 && msgs[cutIndex].role !== "assistant") cutIndex--;
     if (cutIndex < 0) return;
     const oldAssistant = msgs[cutIndex];
-    // Save the current response as a variant before regenerating
     const variant: MessageVersion = {
       content: oldAssistant.content,
       reasoning: oldAssistant.reasoning,
       modelId: oldAssistant.modelId,
       modelLabel: oldAssistant.modelLabel,
       generatedImages: oldAssistant.generatedImages,
+      citations: oldAssistant.citations,
       createdAt: oldAssistant.createdAt,
     };
-    saveVariant(active.id, oldAssistant.id, variant);
+    saveVariant(curActive.id, oldAssistant.id, variant);
     const newHistory = msgs.slice(0, cutIndex);
-    truncateAfter(active.id, oldAssistant.id);
-    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
-    await runCompletion(
-      active.id,
+    truncateAfter(curActive.id, oldAssistant.id);
+    const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
+    await runCompletionRef.current(
+      curActive.id,
       fresh?.messages.slice(0, -1) ?? newHistory,
       undefined,
-      undefined,
+      oldAssistant.citations,
       undefined,
       undefined,
       undefined,
       oldAssistant.id,
     );
-  };
+  }, [saveVariant, truncateAfter]);
 
   /** Retry a given assistant message using a different model. Removes the
    *  chosen assistant reply (and anything after) and re-runs from that turn. */
-  const handleRetryWithModel = async (assistant: ChatMessage, newModelId: string) => {
-    if (!active) return;
-    const idx = active.messages.findIndex((m) => m.id === assistant.id);
-    if (idx < 0) return;
-    const before = active.messages.slice(0, idx);
-    if (before.length === 0) return;
-    // Save the current response as a variant before retrying with a new model
-    const variant: MessageVersion = {
-      content: assistant.content,
-      reasoning: assistant.reasoning,
-      modelId: assistant.modelId,
-      modelLabel: assistant.modelLabel,
-      generatedImages: assistant.generatedImages,
-      createdAt: assistant.createdAt,
-    };
-    saveVariant(active.id, assistant.id, variant);
-    truncateAfter(active.id, assistant.id);
-    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
-    await runCompletion(
-      active.id,
-      fresh?.messages.slice(0, -1) ?? before,
-      undefined,
-      undefined,
-      undefined,
-      newModelId,
-      undefined,
-      assistant.id,
-    );
-  };
+  const handleRetryWithModel = useCallback(
+    async (assistant: ChatMessage, newModelId: string) => {
+      const state = useChatStore.getState();
+      const curActive = state.conversations.find((c) => c.id === state.activeId);
+      if (!curActive) return;
+      const idx = curActive.messages.findIndex((m) => m.id === assistant.id);
+      if (idx < 0) return;
+      const before = curActive.messages.slice(0, idx);
+      if (before.length === 0) return;
+      const variant: MessageVersion = {
+        content: assistant.content,
+        reasoning: assistant.reasoning,
+        modelId: assistant.modelId,
+        modelLabel: assistant.modelLabel,
+        generatedImages: assistant.generatedImages,
+        citations: assistant.citations,
+        createdAt: assistant.createdAt,
+      };
+      saveVariant(curActive.id, assistant.id, variant);
+      truncateAfter(curActive.id, assistant.id);
+      const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
+      await runCompletionRef.current(
+        curActive.id,
+        fresh?.messages.slice(0, -1) ?? before,
+        undefined,
+        assistant.citations,
+        undefined,
+        newModelId,
+        undefined,
+        assistant.id,
+      );
+    },
+    [saveVariant, truncateAfter],
+  );
 
-  const handleSwitchVariant = (messageId: string, direction: "prev" | "next") => {
-    if (!active) return;
-    switchVariant(active.id, messageId, direction);
-  };
+  const handleSwitchVariant = useCallback(
+    (messageId: string, direction: "prev" | "next") => {
+      const curId = useChatStore.getState().activeId;
+      if (!curId) return;
+      switchVariant(curId, messageId, direction);
+    },
+    [switchVariant],
+  );
 
-  const handleEditResend = async (msg: ChatMessage, newContent: string) => {
-    if (!active) return;
-    const idx = active.messages.findIndex((m) => m.id === msg.id);
-    if (idx < 0) return;
-    const before = active.messages.slice(0, idx);
-    if (idx === 0) {
-      useChatStore.setState((s) => ({
-        conversations: s.conversations.map((c) =>
-          c.id === active.id ? { ...c, messages: [] } : c,
-        ),
-      }));
-    } else {
-      truncateAfter(active.id, before[before.length - 1].id);
-    }
-    const edited: ChatMessage = {
-      ...msg,
-      content: newContent,
-      createdAt: Date.now(),
-    };
-    addMessage(active.id, edited);
-    const fresh = useChatStore.getState().conversations.find((c) => c.id === active.id);
-    await runCompletion(active.id, fresh?.messages ?? [...before, edited]);
-  };
+  const handleEditResend = useCallback(
+    async (msg: ChatMessage, newContent: string) => {
+      const state = useChatStore.getState();
+      const curActive = state.conversations.find((c) => c.id === state.activeId);
+      if (!curActive) return;
+      const idx = curActive.messages.findIndex((m) => m.id === msg.id);
+      if (idx < 0) return;
+      const before = curActive.messages.slice(0, idx);
+      if (idx === 0) {
+        useChatStore.setState((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === curActive.id ? { ...c, messages: [] } : c,
+          ),
+        }));
+      } else {
+        truncateAfter(curActive.id, before[before.length - 1].id);
+      }
+      const edited: ChatMessage = {
+        ...msg,
+        content: newContent,
+        createdAt: Date.now(),
+      };
+      addMessage(curActive.id, edited);
+      const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
+      await runCompletionRef.current(curActive.id, fresh?.messages ?? [...before, edited]);
+    },
+    [addMessage, truncateAfter],
+  );
 
-  const handleBranch = (msg: ChatMessage) => {
-    if (!active) return;
-    const idx = active.messages.findIndex((m) => m.id === msg.id);
+  const handleBranch = useCallback((msg: ChatMessage) => {
+    const state = useChatStore.getState();
+    const curActive = state.conversations.find((c) => c.id === state.activeId);
+    if (!curActive) return;
+    const idx = curActive.messages.findIndex((m) => m.id === msg.id);
     if (idx < 0) return;
-    const slice = active.messages.slice(0, idx + 1);
+    const slice = curActive.messages.slice(0, idx + 1);
     const now = Date.now();
     const newId =
       typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -708,11 +698,11 @@ export function ChatApp() {
         : Math.random().toString(36).slice(2);
     const branched: Conversation = {
       id: newId,
-      title: `${active.title} (branch)`.slice(0, 60),
-      modelId: active.modelId,
-      systemPrompt: active.systemPrompt,
-      temperature: active.temperature,
-      maxTokens: active.maxTokens,
+      title: `${curActive.title} (branch)`.slice(0, 60),
+      modelId: curActive.modelId,
+      systemPrompt: curActive.systemPrompt,
+      temperature: curActive.temperature,
+      maxTokens: curActive.maxTokens,
       createdAt: now,
       updatedAt: now,
       messages: slice.map((m) => ({ ...m, id: newMessageId() })),
@@ -722,40 +712,7 @@ export function ChatApp() {
       activeId: newId,
     }));
     toast.success("Branched into a new chat");
-  };
-
-  // Compare-mode dual send: streams the same prompt to two models, displaying
-  // both columns inline. Does NOT modify chat history (compare is ephemeral).
-  const handleCompareSend = async (
-    content: string,
-    primaryId: string,
-    secondaryId: string,
-    onDelta: (col: "a" | "b", chunk: string) => void,
-    onError: (col: "a" | "b", err: string) => void,
-  ) => {
-    if (!active) return;
-    const history: ChatMessage[] = [
-      ...active.messages,
-      { id: newMessageId(), role: "user", content, createdAt: Date.now() },
-    ];
-
-    const runOne = async (col: "a" | "b", id: string) => {
-      const m = resolveModel(id);
-      const r = await streamChat({
-        provider: m.provider,
-        modelId: m.modelId,
-        messages: history,
-        systemPrompt: active.systemPrompt ?? (defaultSystemPrompt || undefined),
-        temperature: active.temperature ?? defaultTemperature,
-        maxTokens: active.maxTokens ?? defaultMaxTokens,
-        apiKey: apiKeys[m.provider],
-        onDelta: (c) => onDelta(col, c),
-      });
-      if (!r.ok) onError(col, r.error || "Failed");
-    };
-
-    await Promise.all([runOne("a", primaryId), runOne("b", secondaryId)]);
-  };
+  }, []);
 
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
@@ -825,15 +782,37 @@ export function ChatApp() {
           <Suspense
             fallback={
               <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
-                Loading comparison view...
+                Loading Compare &amp; AI Council workspace...
               </div>
             }
           >
             <CompareInline
               currentModelId={modelId}
-              onSendCompare={handleCompareSend}
-              onClose={() => setCompareMode(false)}
               history={messages}
+              systemPrompt={active?.systemPrompt ?? (defaultSystemPrompt || undefined)}
+              temperature={active?.temperature ?? defaultTemperature}
+              maxTokens={active?.maxTokens ?? defaultMaxTokens}
+              onSaveVerdict={(userQ, content, savedModelId, labelPrefix) => {
+                const targetId = active?.id ?? createConversation(modelId);
+                if (!active) setActive(targetId);
+                const m = resolveModel(savedModelId);
+                addMessage(targetId, {
+                  id: newMessageId(),
+                  role: "user",
+                  content: userQ,
+                  createdAt: Date.now(),
+                });
+                addMessage(targetId, {
+                  id: newMessageId(),
+                  role: "assistant",
+                  content,
+                  modelId: m.id,
+                  modelLabel: `${labelPrefix} · ${m.label}`,
+                  createdAt: Date.now() + 1,
+                });
+                setCompareMode(false);
+              }}
+              onClose={() => setCompareMode(false)}
             />
           </Suspense>
         ) : (
@@ -902,20 +881,14 @@ export function ChatApp() {
                               ? handleRegenerate
                               : undefined
                           }
-                          onEditResend={
-                            m.role === "user"
-                              ? (newContent) => handleEditResend(m, newContent)
-                              : undefined
-                          }
-                          onBranch={m.role === "assistant" ? () => handleBranch(m) : undefined}
+                          onEditResend={m.role === "user" ? handleEditResend : undefined}
+                          onBranch={m.role === "assistant" ? handleBranch : undefined}
                           onRetryWithModel={
-                            m.role === "assistant"
-                              ? (newModelId) => handleRetryWithModel(m, newModelId)
-                              : undefined
+                            m.role === "assistant" ? handleRetryWithModel : undefined
                           }
                           onSwitchVariant={
                             m.role === "assistant" && (m.variants?.length ?? 0) > 0
-                              ? (dir) => handleSwitchVariant(m.id, dir)
+                              ? handleSwitchVariant
                               : undefined
                           }
                         />
@@ -934,6 +907,7 @@ export function ChatApp() {
             <div className="relative z-10 shrink-0 bg-transparent">
               <ChatInput
                 modelId={modelId}
+                history={messages}
                 onModelChange={(id) => active && setModel(active.id, id)}
                 onSend={handleSend}
                 onStop={handleStop}
@@ -972,12 +946,19 @@ export function ChatApp() {
         </Suspense>
       )}
 
+      {appSettingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsDialog open={appSettingsOpen} onOpenChange={setAppSettingsOpen} />
+        </Suspense>
+      )}
+
       {shareOpen && (
         <Suspense fallback={null}>
           <ShareDialog
             conversationId={active?.id ?? null}
             title={active?.title}
             modelId={active?.modelId}
+            messages={active?.messages}
             open={shareOpen}
             onOpenChange={setShareOpen}
           />
@@ -1001,7 +982,7 @@ export function ChatApp() {
       )}
 
       <CommandPalette
-        onOpenSettings={() => setConvSettingsOpen(true)}
+        onOpenSettings={() => setAppSettingsOpen(true)}
         onOpenSearch={() => setSearchDialogOpen(true)}
       />
 

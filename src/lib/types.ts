@@ -12,6 +12,12 @@ export interface ToolInvocation {
   ok?: boolean;
   /** "running" | "done" | "error" — drives UI spinner. */
   status: "running" | "done" | "error";
+  /** Optional compact unified diff for local file edits. */
+  diff?: string;
+  /** Undo checkpoint identifier in localWorkspaceStore. */
+  checkpointId?: string;
+  /** Local file path modified by this invocation. */
+  filePath?: string;
 }
 
 export interface MessageImage {
@@ -40,6 +46,8 @@ export interface MessageFile {
   lineCount?: number;
   fileType?: "csv" | "excel" | "code" | "pdf" | "json" | "document" | "other";
   tableData?: TablePreviewData;
+  /** Reference ID to full client-side chunk index in documentRAGStore for per-turn BM25 retrieval. */
+  ragDocId?: string;
 }
 
 export interface MessageVersion {
@@ -48,6 +56,7 @@ export interface MessageVersion {
   modelId?: string;
   modelLabel?: string;
   generatedImages?: MessageImage[];
+  citations?: Citation[];
   createdAt: number;
 }
 

@@ -31,12 +31,13 @@ async function getHealth(force = false): Promise<HealthCache> {
   const groqKey = Boolean(process.env.GROQ_API_KEY);
   const geminiKey = Boolean(process.env.GEMINI_API_KEY);
   const nvidiaKey = Boolean(process.env.NVIDIA_API_KEY);
+  const orcaRouterKey = Boolean(process.env.ORCAROUTER_API_KEY);
 
   for (const m of MODELS) {
     let ok = true;
     let error: string | undefined;
 
-    if (m.provider === "openrouter" && m.id !== "openrouter/free" && !openRouterKey) {
+    if (m.provider === "openrouter" && !openRouterKey) {
       ok = false;
       error = "Requires OpenRouter API key";
     } else if (m.provider === "groq" && !groqKey) {
@@ -48,6 +49,9 @@ async function getHealth(force = false): Promise<HealthCache> {
     } else if (m.provider === "nvidia" && !nvidiaKey) {
       ok = false;
       error = "Requires NVIDIA API key";
+    } else if (m.provider === "orcarouter" && !orcaRouterKey) {
+      ok = false;
+      error = "Requires OrcaRouter API key";
     }
 
     models[m.id] = {

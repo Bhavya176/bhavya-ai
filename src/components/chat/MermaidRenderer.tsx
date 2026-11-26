@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, Eye, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useThemeStore } from "@/lib/themeStore";
 
 interface MermaidRendererProps {
   chart: string;
 }
 
-let mermaidInitialized = false;
+function resolveIsDarkTheme(theme: "amoled" | "light" | "system"): boolean {
+  if (theme === "light") return false;
+  if (theme === "amoled") return true;
+  if (typeof window !== "undefined") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  }
+  return true;
+}
 
 export function MermaidRenderer({ chart }: MermaidRendererProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -14,6 +22,17 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [id] = useState(() => `mermaid-${Math.random().toString(36).slice(2, 9)}`);
+  const theme = useThemeStore((s) => s.theme);
+  const [isDark, setIsDark] = useState(() => resolveIsDarkTheme(theme));
+
+  useEffect(() => {
+    setIsDark(resolveIsDarkTheme(theme));
+    if (theme !== "system" || typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setIsDark(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [theme]);
 
   useEffect(() => {
     let isMounted = true;
@@ -27,17 +46,14 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
         const mermaidModule = await import("mermaid");
         const mermaid = mermaidModule.default || mermaidModule;
 
-        if (!mermaidInitialized) {
-          mermaid.initialize({
-            startOnLoad: false,
-            theme: "dark",
-            // Mermaid charts originate from user/model content. Strict mode
-            // sanitizes generated SVG and disables unsafe link interactions.
-            securityLevel: "strict",
-            fontFamily: "var(--font-sans, system-ui)",
-          });
-          mermaidInitialized = true;
-        }
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark ? "dark" : "default",
+          // Mermaid charts originate from user/model content. Strict mode
+          // sanitizes generated SVG and disables unsafe link interactions.
+          securityLevel: "strict",
+          fontFamily: "var(--font-sans, system-ui)",
+        });
         // Clean up previous elements if any
         const renderId = `${id}-${Date.now()}`;
         const { svg: renderedSvg } = await mermaid.render(renderId, trimmed);
@@ -64,7 +80,7 @@ export function MermaidRenderer({ chart }: MermaidRendererProps) {
       isMounted = false;
       if (timer) clearTimeout(timer);
     };
-  }, [chart, id]);
+  }, [chart, id, isDark]);
 
   const handleCopy = async () => {
     try {

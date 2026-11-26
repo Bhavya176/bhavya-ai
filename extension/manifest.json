@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
-  "name": "Bhavya AI — Quick AI Assistant",
-  "version": "1.2.0",
-  "description": "Instant AI chat & page summarization in any Chrome tab. Select text to ask Bhavya or open popup to chat with Gemini & Groq models.",
-  "permissions": ["activeTab", "contextMenus", "storage", "clipboardWrite"],
+  "name": "Bhavya AI — Side Panel Copilot",
+  "version": "1.3.0",
+  "description": "Instant AI Side Panel Copilot, page & YouTube transcript summarizer, and HTML table-to-CSV/Markdown extractor for Chrome.",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "storage",
+    "clipboardWrite",
+    "sidePanel",
+    "scripting"
+  ],
   "host_permissions": [
     "https://bhavya-ai.lovable.app/*",
     "http://localhost:*/*",
@@ -12,7 +19,10 @@
   "action": {
     "default_popup": "popup.html",
     "default_icon": { "48": "icon.png", "128": "icon.png" },
-    "default_title": "Bhavya AI"
+    "default_title": "Bhavya AI Copilot"
+  },
+  "side_panel": {
+    "default_path": "popup.html"
   },
   "background": { "service_worker": "background.js" },
   "icons": { "48": "icon.png", "128": "icon.png" }
