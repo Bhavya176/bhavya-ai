@@ -49,25 +49,61 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   "groq/gpt-oss-120b": ["groq/gpt-oss-20b", "groq/qwen-3.8-27b", "openrouter/free"],
   "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
 
-  // Google Gemini models
-  "gemini/gemini-3.8-flash": [
-    "gemini/gemini-3.7-flash",
-    "gemini/gemini-3.5-flash",
-    "openrouter/free",
-  ],
-  "gemini/gemini-3.7-flash": [
+  // Google Gemini models (fall back from scarce 20-RPD models into high-quota 500-RPD / 14.4K-RPD models)
+  "gemini/gemini-4-hydrogen": [
     "gemini/gemini-3.8-flash",
-    "gemini/gemini-3.5-flash",
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemma-4-31b",
     "openrouter/free",
   ],
-  "gemini/gemini-3.5-flash": [
+  "gemini/gemini-3.8-flash": [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemini-3.6-flash",
+    "gemini/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "gemini/gemini-3.6-flash": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "gemini/gemini-3.5-flash-lite": [
+    "gemini/gemini-3.1-flash-lite",
+    "gemini/gemma-4-31b",
+    "gemini/gemini-3.8-flash",
+    "openrouter/free",
+  ],
+  "gemini/gemini-3.1-flash-lite": [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemma-4-31b",
+    "gemini/gemini-3.8-flash",
+    "openrouter/free",
+  ],
+  "gemini/gemini-3-flash-preview": [
     "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",
     "openrouter/free",
   ],
-  "gemini/gemini-3.5-flash-lite": [
-    "gemini/gemini-3.8-flash",
+  "gemini/gemini-2.5-flash": [
+    "gemini/gemini-2.5-flash-lite",
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "gemini/gemini-2.5-flash-lite": [
+    "gemini/gemini-3.5-flash-lite",
     "gemini/gemini-3.1-flash-lite",
+    "gemini/gemma-4-31b",
+    "openrouter/free",
+  ],
+  "gemini/gemma-4-31b": ["gemini/gemma-4-26b", "gemini/gemini-3.5-flash-lite", "openrouter/free"],
+  "gemini/gemma-4-26b": ["gemini/gemma-4-31b", "gemini/gemini-3.5-flash-lite", "openrouter/free"],
+  "gemini/gemini-robotics-er-2-preview": [
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash-lite",
     "openrouter/free",
   ],
 

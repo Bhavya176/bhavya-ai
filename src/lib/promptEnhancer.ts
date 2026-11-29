@@ -38,7 +38,7 @@ export async function enhancePrompt(
 
   // 1. PRIMARY: Exact active model currently selected in Chat
   const activeProvider = options.provider || "gemini";
-  const activeModelId = options.modelId || "gemini-3.5-flash";
+  const activeModelId = options.modelId || "gemini-3.5-flash-lite";
   const activeKey = options.apiKey || userKeys[activeProvider] || userKeys.gemini;
 
   // Build ordered queue of candidates starting with user's active model
@@ -46,13 +46,16 @@ export async function enhancePrompt(
     { provider: activeProvider, modelId: activeModelId, apiKey: activeKey },
   ];
 
-  // Secondary fallbacks within same provider if primary encounters high demand
+  // Secondary fallbacks within Gemini favoring high-quota (500 RPD) Flash Lite models
   if (activeProvider === "gemini") {
-    if (activeModelId !== "gemini-3.5-flash") {
-      candidates.push({ provider: "gemini", modelId: "gemini-3.5-flash", apiKey: activeKey });
+    if (activeModelId !== "gemini-3.5-flash-lite") {
+      candidates.push({ provider: "gemini", modelId: "gemini-3.5-flash-lite", apiKey: activeKey });
     }
-    if (activeModelId !== "gemini-3.7-flash") {
-      candidates.push({ provider: "gemini", modelId: "gemini-3.7-flash", apiKey: activeKey });
+    if (activeModelId !== "gemini-3.1-flash-lite") {
+      candidates.push({ provider: "gemini", modelId: "gemini-3.1-flash-lite", apiKey: activeKey });
+    }
+    if (activeModelId !== "gemini-3.8-flash") {
+      candidates.push({ provider: "gemini", modelId: "gemini-3.8-flash", apiKey: activeKey });
     }
   }
 

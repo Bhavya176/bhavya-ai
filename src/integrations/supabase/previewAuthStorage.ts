@@ -55,9 +55,9 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
   const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
   const projectId = onPreviewZone
     ? (new RegExp(
-      "^(?:id-preview(?:-[a-z0-9]+)?|project)--(" + UUID + ")(?:-dev)?(?=\\.|$)",
-      "i",
-    ).exec(host)?.[1] ?? new RegExp("^(" + UUID + ")(?=[.-])", "i").exec(host)?.[1])
+        "^(?:id-preview(?:-[a-z0-9]+)?|project)--(" + UUID + ")(?:-dev)?(?=\\.|$)",
+        "i",
+      ).exec(host)?.[1] ?? new RegExp("^(" + UUID + ")(?=[.-])", "i").exec(host)?.[1])
     : undefined;
   // lib.dom types window.parent and location.ancestorOrigins as always set, but a
   // detached frame has no parent and not every browser implements ancestorOrigins.
@@ -166,7 +166,7 @@ export function brokeredPreviewStorage(): PreviewAuthStorage | undefined {
     removeItem: (key) => {
       const local = readLocal(key);
       localStorage.removeItem(key);
-      return request("lovable-preview-auth:remove", key, local ?? undefined).then(() => { });
+      return request("lovable-preview-auth:remove", key, local ?? undefined).then(() => {});
     },
   };
 }

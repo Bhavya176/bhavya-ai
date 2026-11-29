@@ -41,11 +41,15 @@ describe("getFallbackModel", () => {
       {
         checkedAt: Date.now(),
         models: {
-          "gemini/gemini-3.7-flash": { ok: false, status: 401, error: "Requires Gemini API key" },
+          "gemini/gemini-3.5-flash-lite": {
+            ok: false,
+            status: 401,
+            error: "Requires Gemini API key",
+          },
         },
       },
     );
-    expect(result?.id).toBe("gemini/gemini-3.7-flash");
+    expect(result?.id).toBe("gemini/gemini-3.5-flash-lite");
   });
 
   it("skips deleted Groq models and falls back to active models", () => {

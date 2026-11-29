@@ -462,6 +462,23 @@ function ModelCard({
               {model.badge}
             </span>
           )}
+          {model.rpd !== undefined && (
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.2 text-[9px] font-mono border",
+                model.rpd >= 500
+                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                  : "bg-muted text-muted-foreground border-border/60",
+              )}
+              title={`Free tier limit: ${model.rpm ?? "?"} RPM · ${model.tpm ?? "?"} TPM · ${model.rpd.toLocaleString()} RPD`}
+            >
+              {model.rpm ? `${model.rpm} RPM · ` : ""}
+              {model.rpd >= 1000
+                ? `${(model.rpd / 1000).toFixed(1).replace(/\.0$/, "")}K`
+                : model.rpd}{" "}
+              RPD
+            </span>
+          )}
           {locked && (
             <span
               className="inline-flex items-center gap-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 px-1.5 py-0.2 text-[9px] font-medium"
