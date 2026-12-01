@@ -247,14 +247,16 @@ export function getFallbackModel(
   apiKeys: Partial<Record<Provider, string>>,
   health?: ModelHealth | null,
   excludedModelIds?: Set<string>,
+  customChains?: Record<string, string[]>,
 ): ModelDef | null {
   const modelMap = new Map(allModels.map((m) => [m.id, m]));
   const failedDef = modelMap.get(failedModelId);
 
-  // 1. Check explicit model fallback list
+  // 1. User-customized chain first, then curated fallback list
+  const customCandidates = customChains?.[failedModelId] || [];
   const explicitCandidates = DEFAULT_FALLBACK_CHAINS[failedModelId] || [];
 
-  // 2. Form candidate pool: explicit list + same provider models + free cross-provider fallbacks
+  // 2. Form candidate pool: custom list + explicit list + same provider models + free cross-provider fallbacks
   const sameProviderCandidates = failedDef
     ? allModels
         .filter((m) => m.provider === failedDef.provider && m.id !== failedModelId)
@@ -262,6 +264,7 @@ export function getFallbackModel(
     : [];
 
   const candidateIds = [
+    ...customCandidates,
     ...explicitCandidates,
     ...sameProviderCandidates,
     "openrouter/free",
@@ -344,4 +347,62 @@ export function getModelStatus(
     label: "Degraded",
     tooltip: entry.error || "Model returned error on health check; fallback will be used",
   };
+}
+
+/**
+ * Builds a concise context-handoff system addendum so a fallback model taking over
+ * mid-conversation (or after a partial mid-stream failure) continues seamlessly.
+ * Keeps final system prompt under 7,800 chars to respect server payload caps.
+ */
+export function buildContextHandoffPrompt(opts: {
+  baseSystemPrompt?: string;
+  fromModelLabel: string;
+  toModelLabel: string;
+  reason?: string;
+  partialContent?: string;
+  historyTurnCount?: number;
+}): string | undefined {
+  const {
+    baseSystemPrompt,
+    fromModelLabel,
+    toModelLabel,
+    reason,
+    partialContent,
+    historyTurnCount = 0,
+  } = opts;
+
+  const trimmedPartial = partialContent?.trim() ?? "";
+  if (!trimmedPartial && historyTurnCount <= 1) {
+    return baseSystemPrompt;
+  }
+
+  const shortReason = (reason || "upstream interruption").replace(/\s+/g, " ").slice(0, 140);
+  const lines: string[] = [
+    `[CONTEXT HANDOFF]`,
+    `You (${toModelLabel}) are taking over mid-conversation because ${fromModelLabel} encountered an issue (${shortReason}).`,
+    `Maintain exact continuity with prior user/assistant turns in the conversation history.`,
+  ];
+
+  if (trimmedPartial) {
+    const snippet = trimmedPartial.slice(-2400);
+    lines.push(
+      `The previous model already streamed a partial response shown to the user below. Continue seamlessly from where it stopped WITHOUT repeating any text already written:`,
+      `<partial_output>`,
+      snippet,
+      `</partial_output>`,
+    );
+  } else {
+    lines.push(`Answer the latest user turn seamlessly.`);
+  }
+
+  const handoffBlock = lines.join("\n");
+  if (!baseSystemPrompt) {
+    return handoffBlock.slice(0, 7800);
+  }
+  const budgetForBase = Math.max(1200, 7800 - handoffBlock.length - 4);
+  const clippedBase =
+    baseSystemPrompt.length > budgetForBase
+      ? `${baseSystemPrompt.slice(0, budgetForBase - 3)}...`
+      : baseSystemPrompt;
+  return `${clippedBase}\n\n${handoffBlock}`;
 }

@@ -1,11 +1,16 @@
 import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
-import type { Provider } from "./models";
+import { MODELS, type Provider } from "./models";
 import { TOOL_DEFS, executeTool } from "./tools";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
 import { formatRAGContext, retrieveRelevantChunks } from "./documentRAG";
 import { loadDocumentChunks } from "./documentRAGStore";
 import { parseRetryAfterSeconds, useProviderQuotaStore } from "./providerQuota";
+import { useSettingsStore } from "./settingsStore";
+import { rescueInlineToolCalls, toRescueSpecs } from "./toolCallRescue";
+import { compressSystemPrompt } from "./promptCompression";
+import { buildReasoningUpstreamPatch, type ReasoningEffort } from "./reasoningControl";
+import { isLoopbackEndpointUrl } from "./ssrfGuard";
 
 export interface StreamChatParams {
   provider: Provider;
@@ -14,6 +19,9 @@ export interface StreamChatParams {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  responseFormatJson?: boolean;
+  customBaseUrl?: string;
   apiKey?: string;
   searchContext?: string;
   /** Enable function calling with the built-in tools. */
@@ -25,6 +33,73 @@ export interface StreamChatParams {
   onToolEvent?: (inv: ToolInvocation) => void;
   /** Streaming reasoning / "thinking" content (DeepSeek R1, QwQ, o-series). */
   onReasoning?: (chunk: string) => void;
+  /** Optional wall-clock Time-To-First-Byte budget (ms) before aborting slow streams for fallback. */
+  ttfbTimeoutMs?: number;
+}
+
+export const DEFAULT_TTFB_TIMEOUT_MS = 18_000;
+
+/**
+ * Combines a user AbortSignal with an optional wall-clock TTFB timer so hung upstreams
+ * abort cleanly before blocking fallback recovery.
+ */
+export function createLinkedTimeoutSignal(
+  parentSignal: AbortSignal | undefined,
+  timeoutMs: number | undefined,
+): {
+  signal: AbortSignal;
+  isTimedOut: () => boolean;
+  clearTimeoutOnly: () => void;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearTimeoutOnly = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const onParentAbort = () => {
+    clearTimeoutOnly();
+    controller.abort(parentSignal?.reason);
+  };
+
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+
+  if (
+    typeof timeoutMs === "number" &&
+    Number.isFinite(timeoutMs) &&
+    timeoutMs > 0 &&
+    !controller.signal.aborted
+  ) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      timer = null;
+      controller.abort(new Error("TTFB timeout"));
+    }, timeoutMs);
+  }
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    clearTimeoutOnly,
+    cleanup: () => {
+      clearTimeoutOnly();
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+    },
+  };
 }
 
 export interface StreamUsage {
@@ -178,6 +253,24 @@ async function streamRound(
   onDelta: (s: string) => void,
   onImage: ((img: MessageImage) => void) | undefined,
   onReasoning: ((s: string) => void) | undefined,
+  ttfbTimeoutMs?: number,
+) {
+  const ttfb = createLinkedTimeoutSignal(signal, ttfbTimeoutMs);
+  try {
+    return await streamRoundWithSignal(body, apiKey, signal, ttfb, onDelta, onImage, onReasoning);
+  } finally {
+    ttfb.cleanup();
+  }
+}
+
+async function streamRoundWithSignal(
+  body: Record<string, unknown>,
+  apiKey: string | undefined,
+  signal: AbortSignal | undefined,
+  ttfb: ReturnType<typeof createLinkedTimeoutSignal>,
+  onDelta: (s: string) => void,
+  onImage: ((img: MessageImage) => void) | undefined,
+  onReasoning: ((s: string) => void) | undefined,
 ): Promise<{
   ok: boolean;
   error?: string;
@@ -186,8 +279,9 @@ async function streamRound(
   toolCalls: AccumulatedToolCall[];
   usage?: StreamUsage;
 }> {
+  let currentApiKey = apiKey;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (apiKey) headers["x-user-api-key"] = apiKey;
+  if (currentApiKey) headers["x-user-api-key"] = currentApiKey;
   // Attach Supabase session so /api/chat can authorize the user when using
   // the server's API key (prevents anonymous credit drain).
   try {
@@ -200,22 +294,96 @@ async function streamRound(
 
   let resp: Response | null = null;
   const MAX_RETRIES = 2;
+  const customBaseUrl = typeof body.customBaseUrl === "string" ? body.customBaseUrl.trim() : "";
+  const isDirectLoopback = body.provider === "custom" && isLoopbackEndpointUrl(customBaseUrl);
+
+  const buildDirectLoopbackRequest = () => {
+    const cleanBase = customBaseUrl.replace(/\/+$/, "");
+    const url = cleanBase.endsWith("/chat/completions")
+      ? cleanBase
+      : `${cleanBase}/chat/completions`;
+    const directMessages: Array<Record<string, unknown>> = [];
+    if (typeof body.systemPrompt === "string" && body.systemPrompt.trim()) {
+      directMessages.push({ role: "system", content: body.systemPrompt.trim() });
+    }
+    if (Array.isArray(body.messages)) {
+      for (const m of body.messages as Array<Record<string, unknown>>) {
+        directMessages.push({
+          role: m.role,
+          content: typeof m.content === "string" ? m.content : "",
+          ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
+          ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
+          ...(m.name ? { name: m.name } : {}),
+        });
+      }
+    }
+    const payload: Record<string, unknown> = {
+      model: body.modelId,
+      messages: directMessages,
+      stream: true,
+      ...(typeof body.temperature === "number" ? { temperature: body.temperature } : {}),
+      ...(typeof body.maxTokens === "number" && body.maxTokens > 0
+        ? { max_tokens: body.maxTokens }
+        : {}),
+      ...(Array.isArray(body.tools) && body.tools.length > 0 ? { tools: body.tools } : {}),
+      ...(body.responseFormatJson ? { response_format: { type: "json_object" } } : {}),
+      ...buildReasoningUpstreamPatch(
+        "custom",
+        String(body.modelId ?? ""),
+        body.reasoningEffort as ReasoningEffort | undefined,
+      ),
+    };
+    const directHeaders: Record<string, string> = { "Content-Type": "application/json" };
+    if (currentApiKey) directHeaders["Authorization"] = `Bearer ${currentApiKey}`;
+    return { url, directHeaders, payload };
+  };
+
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
-      resp = await fetch("/api/chat", {
-        method: "POST",
-        headers,
-        signal,
-        body: JSON.stringify(body),
-      });
-      if (resp.ok || (resp.status !== 503 && resp.status !== 429) || attempt === MAX_RETRIES) {
+      if (isDirectLoopback) {
+        const { url, directHeaders, payload } = buildDirectLoopbackRequest();
+        resp = await fetch(url, {
+          method: "POST",
+          headers: directHeaders,
+          signal: ttfb.signal,
+          body: JSON.stringify(payload),
+        });
+      } else {
+        if (currentApiKey) headers["x-user-api-key"] = currentApiKey;
+        resp = await fetch("/api/chat", {
+          method: "POST",
+          headers,
+          signal: ttfb.signal,
+          body: JSON.stringify(body),
+        });
+      }
+      if (resp.ok) break;
+      if (resp.status === 429 && currentApiKey && typeof body.provider === "string") {
+        const rotated = useSettingsStore
+          .getState()
+          .rotateProviderKey(body.provider as Provider, currentApiKey, 60);
+        if (rotated.rotated && rotated.nextKey) {
+          currentApiKey = rotated.nextKey;
+          continue;
+        }
+      }
+      if ((resp.status !== 503 && resp.status !== 429) || attempt === MAX_RETRIES) {
         break;
       }
       // Wait before retrying on 503 (High demand) or 429 (Rate limit)
       await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
     } catch (err) {
-      if ((err as Error).name === "AbortError")
+      if ((err as Error).name === "AbortError") {
+        if (ttfb.isTimedOut() && !signal?.aborted) {
+          return {
+            ok: false,
+            status: 504,
+            error: "Upstream TTFB timeout — switching to fallback model",
+            toolCalls: [],
+          };
+        }
         return { ok: false, error: "Cancelled", toolCalls: [] };
+      }
       if (attempt === MAX_RETRIES) {
         return { ok: false, error: "Network error reaching server", toolCalls: [] };
       }
@@ -253,7 +421,19 @@ async function streamRound(
   let streamDone = false;
   let finishReason: string | undefined;
   let roundUsage: StreamUsage | undefined;
+  let firstByteSeen = false;
   const toolAcc: AccumulatedToolCall[] = [];
+
+  const onTtfbAbort = () => {
+    if (!firstByteSeen) {
+      try {
+        resp?.body?.cancel().catch(() => {});
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  ttfb.signal.addEventListener("abort", onTtfbAbort, { once: true });
 
   let pendingDelta = "";
   let pendingReasoning = "";
@@ -431,6 +611,10 @@ async function streamRound(
     while (!streamDone) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (!firstByteSeen && value && value.length > 0) {
+        firstByteSeen = true;
+        ttfb.clearTimeoutOnly();
+      }
       textBuffer += decoder.decode(value, { stream: true });
 
       let newlineIndex: number;
@@ -446,6 +630,14 @@ async function streamRound(
         }
         if (streamDone) break;
       }
+    }
+    if (ttfb.isTimedOut() && !firstByteSeen && !signal?.aborted) {
+      return {
+        ok: false,
+        status: 504,
+        error: "Upstream TTFB timeout — switching to fallback model",
+        toolCalls: toolAcc,
+      };
     }
     // flush remainder
     if (textBuffer.trim()) {
@@ -463,11 +655,21 @@ async function streamRound(
     } catch {
       /* ignore */
     }
-    if ((err as Error).name === "AbortError")
+    if ((err as Error).name === "AbortError") {
+      if (ttfb.isTimedOut() && !signal?.aborted) {
+        return {
+          ok: false,
+          status: 504,
+          error: "Upstream TTFB timeout — switching to fallback model",
+          toolCalls: toolAcc,
+        };
+      }
       return { ok: false, error: "Cancelled", toolCalls: toolAcc };
+    }
     const msg = (err as Error).message || "Stream interrupted";
     return { ok: false, error: msg, toolCalls: toolAcc };
   } finally {
+    ttfb.signal.removeEventListener("abort", onTtfbAbort);
     thinkParser.flush();
     flushBatched();
     try {
@@ -576,6 +778,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     systemPrompt,
     temperature,
     maxTokens,
+    reasoningEffort,
+    responseFormatJson,
+    customBaseUrl,
     apiKey,
     searchContext,
     enableTools,
@@ -585,6 +790,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     onToolEvent,
     onReasoning,
     messages,
+    ttfbTimeoutMs,
   } = params;
 
   // Imagen models don't speak OpenAI-compatible chat — route them to the
@@ -628,25 +834,39 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const inProgress: InProgressTurn[] = [];
   let totalUsage: StreamUsage | undefined;
 
+  const effectiveTtfbMs =
+    ttfbTimeoutMs ??
+    (useSettingsStore.getState().autoModelFallback ? DEFAULT_TTFB_TIMEOUT_MS : undefined);
+  const compressionMode = useSettingsStore.getState().compressionMode;
+  const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
+
+  let activeApiKey = apiKey;
   const MAX_ROUNDS = 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
+    activeApiKey = useSettingsStore.getState().apiKeys[provider] ?? activeApiKey;
     const body: Record<string, unknown> = {
       provider,
       modelId,
-      systemPrompt,
+      systemPrompt: compressedSystemPrompt,
       temperature,
       maxTokens: typeof maxTokens === "number" && maxTokens > 0 ? Math.floor(maxTokens) : undefined,
+      reasoningEffort,
+      responseFormatJson: responseFormatJson || undefined,
+      customBaseUrl: customBaseUrl || undefined,
       searchContext: round === 0 ? searchContext : undefined,
-      messages: buildMessagesForRound(optimizeChatContext(ragMessages), inProgress),
+      messages: buildMessagesForRound(
+        optimizeChatContext(ragMessages, { compressionMode }),
+        inProgress,
+      ),
     };
     if (enableTools) body.tools = TOOL_DEFS;
 
     let assistantTextThisRound = "";
     const result = await streamRound(
       body,
-      apiKey,
+      activeApiKey,
       signal,
       (chunk) => {
         assistantTextThisRound += chunk;
@@ -654,6 +874,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       },
       onImage,
       onReasoning,
+      round === 0 ? effectiveTtfbMs : undefined,
     );
 
     if (result.usage) {
@@ -664,9 +885,25 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       };
     }
 
+    if (result.ok || result.status === 429) {
+      const catalogModelId =
+        MODELS.find((m) => m.provider === provider && m.modelId === modelId)?.id ??
+        `${provider}/${modelId}`;
+      const tokensThisRound =
+        result.usage?.totalTokens ?? Math.ceil(assistantTextThisRound.length / 4);
+      useProviderQuotaStore.getState().recordModelUsage(catalogModelId, tokensThisRound);
+    }
+
     if (!result.ok) return { ok: false, error: result.error, status: result.status };
 
-    const tcs = result.toolCalls.filter((t) => t.name);
+    let tcs = result.toolCalls.filter((t) => t.name);
+    if (tcs.length === 0 && enableTools && assistantTextThisRound) {
+      const rescued = rescueInlineToolCalls(assistantTextThisRound, toRescueSpecs(TOOL_DEFS));
+      if (rescued.toolCalls.length > 0) {
+        tcs = rescued.toolCalls;
+        assistantTextThisRound = rescued.cleanText;
+      }
+    }
     if (tcs.length === 0) {
       // Auto-continue on truncation (finish_reason=length), preserving chronological order.
       if (

@@ -14,6 +14,7 @@ import {
   Database,
   RefreshCw,
   Ghost,
+  Plus,
 } from "lucide-react";
 import {
   Dialog,
@@ -30,9 +31,13 @@ import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { useSettingsStore } from "@/lib/settingsStore";
-import { useDynamicModels } from "@/lib/dynamicModels";
-import { PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
+import { useSettingsStore, type RoutingStrategy } from "@/lib/settingsStore";
+import { type CompressionMode } from "@/lib/promptCompression";
+import { REASONING_EFFORT_LABELS, type ReasoningEffort } from "@/lib/reasoningControl";
+import { ROUTING_STRATEGY_LABELS } from "@/lib/autoRoute";
+import { useAllModels, useDynamicModels } from "@/lib/dynamicModels";
+import { DEFAULT_MODEL_ID, PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
+import { parseBulkEnvKeys } from "@/lib/envKeyParser";
 import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
 import { useChatStore } from "@/lib/chatStore";
@@ -45,7 +50,15 @@ interface SettingsDialogProps {
   defaultTab?: "keys" | "defaults" | "appearance" | "storage";
 }
 
-const KEY_PROVIDERS: Provider[] = ["gemini", "openrouter", "groq", "nvidia", "orcarouter"];
+const KEY_PROVIDERS: Provider[] = [
+  "gemini",
+  "openrouter",
+  "groq",
+  "nvidia",
+  "orcarouter",
+  "cerebras",
+  "mistral",
+];
 
 export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState(defaultTab);
@@ -214,6 +227,10 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
                 <ApiKeyRow key={p} provider={p} />
               ))}
             </div>
+
+            <BulkEnvImporter />
+
+            <CustomEndpointSection />
 
             <CloudKeySyncToggle />
           </TabsContent>
@@ -420,16 +437,35 @@ function CloudKeySyncToggle() {
   );
 }
 
+function maskKeyPreview(key: string): string {
+  const k = key.trim();
+  if (k.length <= 10) return "••••••••";
+  return `${k.slice(0, 5)}…${k.slice(-4)}`;
+}
+
 function ApiKeyRow({ provider }: { provider: Provider }) {
   const stored = useSettingsStore((s) => s.apiKeys[provider]);
+  const pool = useSettingsStore((s) => s.apiKeyPools[provider]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
   const clearApiKey = useSettingsStore((s) => s.clearApiKey);
+  const addPooledKey = useSettingsStore((s) => s.addPooledKey);
+  const removePooledKey = useSettingsStore((s) => s.removePooledKey);
+
   const [value, setValue] = useState(stored ?? "");
   const [show, setShow] = useState(false);
+  const [poolOpen, setPoolOpen] = useState(false);
+  const [backupKey, setBackupKey] = useState("");
+  const [backupLabel, setBackupLabel] = useState("");
   const help = PROVIDER_KEY_HELP[provider];
   const label = PROVIDER_LABELS[provider];
 
-  const isSet = !!stored;
+  const effectivePool =
+    pool && pool.length > 0
+      ? pool
+      : stored
+        ? [{ id: `primary-${provider}`, label: "Primary", key: stored }]
+        : [];
+  const isSet = effectivePool.length > 0 || !!stored;
   const dirty = value !== (stored ?? "");
 
   const save = () => {
@@ -438,38 +474,67 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
       return;
     }
     setApiKey(provider, value.trim());
-    toast.success(`${label} key saved`);
+    toast.success(`${label} primary key saved`);
   };
 
   const remove = () => {
     clearApiKey(provider);
     setValue("");
-    toast.success(`${label} key removed`);
+    toast.success(`${label} keys removed`);
+  };
+
+  const addBackup = () => {
+    const clean = backupKey.trim();
+    if (!clean) {
+      toast.error("Paste a backup API key first");
+      return;
+    }
+    if (effectivePool.some((item) => item.key === clean)) {
+      toast.info("This key is already in your pool");
+      return;
+    }
+    addPooledKey(provider, clean, backupLabel.trim() || undefined);
+    setBackupKey("");
+    setBackupLabel("");
+    toast.success(`Added backup key to ${label} pool (${effectivePool.length + 1}x quota)`);
   };
 
   return (
     <div className="space-y-2 rounded-lg border border-border p-3">
-      <div className="flex items-center justify-between">
-        <Label className="text-sm font-medium">
-          {label}
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-sm font-medium flex items-center flex-wrap gap-1.5">
+          <span>{label}</span>
           {isSet && (
-            <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
               <Check className="h-3 w-3" />
-              Saved
+              {effectivePool.length > 1 ? `${effectivePool.length} keys · Auto-rotate` : "Saved"}
             </span>
           )}
         </Label>
-        {help.url && (
-          <a
-            href={help.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            Get key <ExternalLink className="h-3 w-3" />
-          </a>
-        )}
+        <div className="flex items-center gap-2.5">
+          {isSet && (
+            <button
+              type="button"
+              onClick={() => setPoolOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+            >
+              <Plus className="h-3 w-3" />
+              {poolOpen ? "Hide pool" : "Add backup key"}
+            </button>
+          )}
+          {help.url && (
+            <a
+              href={help.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              Get key <ExternalLink className="h-3 w-3" />
+            </a>
+          )}
+        </div>
       </div>
+
       <div className="flex gap-2">
         <div className="relative flex-1">
           <Input
@@ -493,10 +558,244 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
           Save
         </Button>
         {isSet && (
-          <Button size="icon" variant="ghost" onClick={remove} title="Remove key">
+          <Button size="icon" variant="ghost" onClick={remove} title="Remove all keys">
             <Trash2 className="h-4 w-4 text-destructive" />
           </Button>
         )}
+      </div>
+
+      {(poolOpen || effectivePool.length > 1) && (
+        <div className="mt-2 rounded-md border border-border/70 bg-muted/20 p-2.5 space-y-2">
+          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
+            <span>
+              Key Rotation Pool ({effectivePool.length} key{effectivePool.length === 1 ? "" : "s"})
+            </span>
+            <span>Auto-rotates on 429 rate limits</span>
+          </div>
+
+          {effectivePool.length > 0 && (
+            <div className="space-y-1">
+              {effectivePool.map((item) => {
+                const isActive = stored === item.key;
+                const isCooling = Boolean(item.cooldownUntil && item.cooldownUntil > Date.now());
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded bg-background/70 px-2 py-1 text-[11px] border border-border/50"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-medium truncate">{item.label}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        {maskKeyPreview(item.key)}
+                      </span>
+                      {isCooling ? (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-medium text-amber-500">
+                          Cooldown
+                        </span>
+                      ) : isActive ? (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-medium text-emerald-500">
+                          Active
+                        </span>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        removePooledKey(provider, item.id);
+                        if (isActive) {
+                          const nextActive = effectivePool.find((k) => k.id !== item.id)?.key ?? "";
+                          setValue(nextActive);
+                        }
+                        toast.success("Removed key from pool");
+                      }}
+                      className="text-muted-foreground hover:text-destructive"
+                      title="Remove this pooled key"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {poolOpen && (
+            <div className="flex flex-col sm:flex-row gap-1.5 pt-1">
+              <Input
+                value={backupLabel}
+                onChange={(e) => setBackupLabel(e.target.value)}
+                placeholder="Label (e.g. Project B)"
+                className="h-7 sm:w-32 text-[11px]"
+              />
+              <Input
+                type="password"
+                value={backupKey}
+                onChange={(e) => setBackupKey(e.target.value)}
+                placeholder={`Backup ${label} API key`}
+                className="h-7 flex-1 font-mono text-[11px]"
+                autoComplete="off"
+              />
+              <Button
+                size="sm"
+                className="h-7 px-2.5 text-[11px]"
+                onClick={addBackup}
+                disabled={!backupKey.trim()}
+              >
+                Add
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BulkEnvImporter() {
+  const { addPooledKey, setCustomEndpoint } = useSettingsStore();
+  const [open, setOpen] = useState(false);
+  const [rawEnv, setRawEnv] = useState("");
+
+  const preview = parseBulkEnvKeys(rawEnv);
+  const providerSummary = Array.from(new Set(preview.keys.map((k) => PROVIDER_LABELS[k.provider])));
+
+  const handleImport = () => {
+    if (preview.keys.length === 0 && !preview.customBaseUrl && !preview.customModelId) {
+      toast.error("No valid API keys detected in the pasted text");
+      return;
+    }
+    for (const entry of preview.keys) {
+      addPooledKey(entry.provider, entry.key, entry.label);
+    }
+    if (preview.customBaseUrl || preview.customModelId) {
+      setCustomEndpoint({
+        ...(preview.customBaseUrl ? { baseUrl: preview.customBaseUrl } : {}),
+        ...(preview.customModelId ? { modelId: preview.customModelId } : {}),
+      });
+    }
+    toast.success(
+      `Imported ${preview.keys.length} key${preview.keys.length === 1 ? "" : "s"}${
+        providerSummary.length > 0 ? ` (${providerSummary.join(", ")})` : ""
+      }`,
+    );
+    setRawEnv("");
+    setOpen(false);
+  };
+
+  return (
+    <div className="rounded-lg border border-border/70 bg-card/40 p-3.5 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <Label className="text-sm font-medium">Bulk .env Key Importer</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Paste <code>.env</code> lines or comma-separated keys to populate key rotation pools in
+            one step.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setOpen((v) => !v)}
+          className="h-7 text-xs"
+        >
+          {open ? "Close" : "Paste .env"}
+        </Button>
+      </div>
+
+      {open && (
+        <div className="space-y-2 pt-1">
+          <Textarea
+            value={rawEnv}
+            onChange={(e) => setRawEnv(e.target.value)}
+            placeholder={
+              "GEMINI_API_KEY=AIza...\nGEMINI_API_KEY_2=AIza...\nGROQ_API_KEY=gsk_...\nCEREBRAS_API_KEY=csk-...\nMISTRAL_API_KEY=..."
+            }
+            rows={4}
+            className="font-mono text-[11px] resize-y"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              {preview.keys.length > 0
+                ? `Detected ${preview.keys.length} key${preview.keys.length === 1 ? "" : "s"} across ${providerSummary.join(", ")}`
+                : "Paste .env variables or bare provider keys above"}
+            </span>
+            <Button
+              size="sm"
+              onClick={handleImport}
+              disabled={
+                preview.keys.length === 0 && !preview.customBaseUrl && !preview.customModelId
+              }
+              className="h-7 text-xs"
+            >
+              Import to Key Pools
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CustomEndpointSection() {
+  const { apiKeys, customEndpoint, setApiKey, clearApiKey, setCustomEndpoint } = useSettingsStore();
+  const [baseUrl, setBaseUrl] = useState(customEndpoint.baseUrl);
+  const [modelId, setModelId] = useState(customEndpoint.modelId);
+  const [key, setKey] = useState(apiKeys.custom ?? "");
+
+  const save = () => {
+    setCustomEndpoint({ baseUrl: baseUrl.trim(), modelId: modelId.trim() });
+    if (key.trim()) {
+      setApiKey("custom", key.trim());
+    } else {
+      clearApiKey("custom");
+    }
+    toast.success("Custom OpenAI endpoint settings saved");
+  };
+
+  return (
+    <div className="rounded-lg border border-border/70 bg-card/40 p-3.5 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <Label className="text-sm font-medium">Custom OpenAI-Compatible Endpoint</Label>
+          <p className="text-[11px] text-muted-foreground">
+            Supports OpenAI, Together, Fireworks, or local Ollama/LM Studio (
+            <code>http://localhost:11434/v1</code>).
+          </p>
+        </div>
+        {customEndpoint.baseUrl && (
+          <span className="rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium">
+            Configured
+          </span>
+        )}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Input
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+          placeholder="https://api.openai.com/v1"
+          className="font-mono text-xs h-8"
+          autoComplete="off"
+        />
+        <Input
+          value={modelId}
+          onChange={(e) => setModelId(e.target.value)}
+          placeholder="Model ID (e.g. gpt-4o-mini or llama3.2)"
+          className="font-mono text-xs h-8"
+          autoComplete="off"
+        />
+      </div>
+      <div className="flex gap-2">
+        <Input
+          type="password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder="Bearer API key (optional for local Ollama)"
+          className="font-mono text-xs h-8 flex-1"
+          autoComplete="off"
+        />
+        <Button size="sm" onClick={save} className="h-8 px-3 text-xs">
+          Save Endpoint
+        </Button>
       </div>
     </div>
   );
@@ -508,12 +807,24 @@ function DefaultsPanel() {
     defaultTemperature,
     defaultMaxTokens,
     autoModelFallback,
+    routingStrategy,
+    customFallbackChains,
+    compressionMode,
+    defaultReasoningEffort,
     setDefaultSystemPrompt,
     setDefaultTemperature,
     setDefaultMaxTokens,
     setAutoModelFallback,
+    setRoutingStrategy,
+    setCustomFallbackChain,
+    clearCustomFallbackChain,
+    setCompressionMode,
+    setDefaultReasoningEffort,
   } = useSettingsStore();
 
+  const allModels = useAllModels();
+  const [chainSourceId, setChainSourceId] = useState<string>(DEFAULT_MODEL_ID);
+  const [nextFallbackId, setNextFallbackId] = useState<string>("");
   const { openrouter, groq, refreshing, refresh, loadedAt } = useDynamicModels();
 
   const handleRefreshModels = async () => {
@@ -640,6 +951,181 @@ function DefaultsPanel() {
           </p>
         </div>
         <Switch checked={autoModelFallback} onCheckedChange={setAutoModelFallback} />
+      </div>
+
+      {/* Auto-Routing Strategy & Custom Fallback Chain */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-3 mt-2">
+        <div className="space-y-1">
+          <Label className="text-sm font-semibold text-foreground">Auto-Routing Strategy</Label>
+          <p className="text-xs text-muted-foreground">
+            Controls how Auto mode picks the optimal model per prompt.
+          </p>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {(Object.keys(ROUTING_STRATEGY_LABELS) as RoutingStrategy[]).map((strat) => (
+              <Button
+                key={strat}
+                size="sm"
+                variant={routingStrategy === strat ? "default" : "outline"}
+                onClick={() => setRoutingStrategy(strat)}
+                className="h-7 px-2.5 text-xs"
+              >
+                {ROUTING_STRATEGY_LABELS[strat]}
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        <div className="border-t border-border/50 pt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <Label className="text-sm font-semibold text-foreground">
+              Custom Fallback Chain Order
+            </Label>
+            {(customFallbackChains[chainSourceId]?.length ?? 0) > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => clearCustomFallbackChain(chainSourceId)}
+                className="h-6 px-2 text-[11px] text-muted-foreground hover:text-destructive"
+              >
+                Reset to default
+              </Button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Override backup model order for a specific model before global defaults apply.
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              value={chainSourceId}
+              onChange={(e) => setChainSourceId(e.target.value)}
+              className="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs"
+            >
+              {allModels.map((mm) => (
+                <option key={mm.id} value={mm.id}>
+                  {mm.label} ({mm.provider})
+                </option>
+              ))}
+            </select>
+            <div className="flex gap-1.5 flex-1">
+              <select
+                value={nextFallbackId}
+                onChange={(e) => setNextFallbackId(e.target.value)}
+                className="h-8 flex-1 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="">Add backup model…</option>
+                {allModels
+                  .filter(
+                    (mm) =>
+                      mm.id !== chainSourceId &&
+                      !(customFallbackChains[chainSourceId] ?? []).includes(mm.id),
+                  )
+                  .map((mm) => (
+                    <option key={mm.id} value={mm.id}>
+                      {mm.label} ({mm.provider})
+                    </option>
+                  ))}
+              </select>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!nextFallbackId}
+                onClick={() => {
+                  if (!nextFallbackId) return;
+                  const existing = customFallbackChains[chainSourceId] ?? [];
+                  setCustomFallbackChain(chainSourceId, [...existing, nextFallbackId]);
+                  setNextFallbackId("");
+                }}
+                className="h-8 px-2.5 text-xs gap-1"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add
+              </Button>
+            </div>
+          </div>
+
+          {(customFallbackChains[chainSourceId] ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {(customFallbackChains[chainSourceId] ?? []).map((fid, idx) => {
+                const fModel = allModels.find((mm) => mm.id === fid);
+                return (
+                  <span
+                    key={fid}
+                    className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-background px-2 py-0.5 text-[11px]"
+                  >
+                    <span className="text-muted-foreground font-mono">{idx + 1}.</span>
+                    <span>{fModel?.label ?? fid}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomFallbackChain(
+                          chainSourceId,
+                          (customFallbackChains[chainSourceId] ?? []).filter((x) => x !== fid),
+                        )
+                      }
+                      className="text-muted-foreground hover:text-destructive ml-0.5"
+                      title="Remove from chain"
+                    >
+                      ×
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Deterministic Prompt Compression Pipeline */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-2 mt-2">
+        <Label className="text-sm font-semibold text-foreground">
+          Deterministic Prompt Compression
+        </Label>
+        <p className="text-xs text-muted-foreground">
+          Deduplicates repeated prompt instructions, ANSI log codes, and large homogeneous JSON
+          arrays before sending, with automatic code-block and URL fidelity verification.
+        </p>
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {(
+            [
+              ["off", "Off"],
+              ["lossless", "Lossless (Recommended)"],
+              ["standard", "Standard (Compact Tables & Logs)"],
+            ] as Array<[CompressionMode, string]>
+          ).map(([modeKey, label]) => (
+            <Button
+              key={modeKey}
+              size="sm"
+              variant={compressionMode === modeKey ? "default" : "outline"}
+              onClick={() => setCompressionMode(modeKey)}
+              className="h-7 px-2.5 text-xs"
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {/* Default Reasoning Effort & Gemini Thinking */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-2 mt-2">
+        <Label className="text-sm font-semibold text-foreground">
+          Default Reasoning Effort / Gemini Thinking
+        </Label>
+        <p className="text-xs text-muted-foreground">
+          Controls thinking token budget for Gemini 2.5 and reasoning effort on Gemini 3/4,
+          OpenRouter, and Groq models.
+        </p>
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {(Object.keys(REASONING_EFFORT_LABELS) as ReasoningEffort[]).map((key) => (
+            <Button
+              key={key}
+              size="sm"
+              variant={defaultReasoningEffort === key ? "default" : "outline"}
+              onClick={() => setDefaultReasoningEffort(key)}
+              className="h-7 px-2.5 text-xs"
+            >
+              {REASONING_EFFORT_LABELS[key]}
+            </Button>
+          ))}
+        </div>
       </div>
     </>
   );

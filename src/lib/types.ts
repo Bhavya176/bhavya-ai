@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from "./reasoningControl";
+
 export type Role = "system" | "user" | "assistant" | "tool";
 
 export interface ToolInvocation {
@@ -100,6 +102,9 @@ export interface Conversation {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number; // 0 or undefined = no cap
+  reasoningEffort?: ReasoningEffort;
+  /** Enforce structured `{ type: "json_object" }` output when supported by the provider. */
+  responseFormatJson?: boolean;
   /** When set, this conversation is pinned/favorited to the top of the sidebar. */
   pinnedAt?: number;
   /** Folder this conversation belongs to (null = no folder). */

@@ -1,8 +1,16 @@
-// Provider cooldown tracker and pre-send token/cost footprint estimator.
+// 4D Provider Quota Ledger (RPM / RPD / TPM / TPD), Cooldown Tracker,
+// and Pre-Send Token & Cost Footprint Estimator.
 
 import { create } from "zustand";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import type { ModelDef, Provider } from "./models";
 import type { ChatMessage } from "./types";
+
+const noopStorage: StateStorage = {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
+};
 
 export interface ProviderCooldownEntry {
   until: number;
@@ -10,10 +18,48 @@ export interface ProviderCooldownEntry {
   reason: string;
 }
 
+export interface QuotaUsageEvent {
+  ts: number;
+  tokens: number;
+}
+
+export interface ModelQuotaSnapshot {
+  rpmUsed: number;
+  rpmLimit?: number;
+  rpdUsed: number;
+  rpdLimit?: number;
+  tpmUsed: number;
+  tpmLimit?: number;
+  tpdUsed: number;
+  /** Lowest remaining fraction across constrained windows (1 = completely free). */
+  remainingRatio: number;
+  exhausted: boolean;
+}
+
 interface ProviderQuotaState {
   cooldowns: Partial<Record<Provider, ProviderCooldownEntry>>;
+  usageEvents: Record<string, QuotaUsageEvent[]>;
   recordCooldown: (provider: Provider, retrySec?: number, reason?: string) => void;
   clearCooldown: (provider: Provider) => void;
+  recordModelUsage: (modelId: string, tokens?: number, now?: number) => void;
+  resetQuotaLedger: () => void;
+}
+
+export function toUtcDayKey(ts: number): string {
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+export function parseTpmLimit(tpm?: string): number | undefined {
+  if (!tpm) return undefined;
+  const trimmed = tpm.trim().toUpperCase();
+  const match = trimmed.match(/^(\d+(?:\.\d+)?)\s*([KM]?)$/);
+  if (!match) return undefined;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  const suffix = match[2];
+  if (suffix === "M") return Math.round(num * 1_000_000);
+  if (suffix === "K") return Math.round(num * 1_000);
+  return Math.round(num);
 }
 
 export function parseRetryAfterSeconds(errorText?: string): number {
@@ -29,28 +75,131 @@ export function parseRetryAfterSeconds(errorText?: string): number {
   return 60;
 }
 
-export const useProviderQuotaStore = create<ProviderQuotaState>((set) => ({
-  cooldowns: {},
-  recordCooldown: (provider, retrySec, reason = "Rate limited (429)") => {
-    const sec = Math.max(5, Math.min(300, retrySec ?? parseRetryAfterSeconds(reason)));
-    set((s) => ({
-      cooldowns: {
-        ...s.cooldowns,
-        [provider]: {
-          until: Date.now() + sec * 1000,
-          retrySec: sec,
-          reason,
-        },
+function pruneEventsForCurrentDay(events: QuotaUsageEvent[], now: number): QuotaUsageEvent[] {
+  const todayKey = toUtcDayKey(now);
+  const minuteCutoff = now - 60_000;
+  // Keep events from today (for RPD/TPD) OR within the last 60s across UTC midnight (for RPM/TPM)
+  return events.filter((e) => e.ts >= minuteCutoff || toUtcDayKey(e.ts) === todayKey).slice(-2500);
+}
+
+export const useProviderQuotaStore = create<ProviderQuotaState>()(
+  persist(
+    (set) => ({
+      cooldowns: {},
+      usageEvents: {},
+
+      recordCooldown: (provider, retrySec, reason = "Rate limited (429)") => {
+        const sec = Math.max(5, Math.min(300, retrySec ?? parseRetryAfterSeconds(reason)));
+        set((s) => ({
+          cooldowns: {
+            ...s.cooldowns,
+            [provider]: {
+              until: Date.now() + sec * 1000,
+              retrySec: sec,
+              reason,
+            },
+          },
+        }));
       },
-    }));
-  },
-  clearCooldown: (provider) =>
-    set((s) => {
-      const next = { ...s.cooldowns };
-      delete next[provider];
-      return { cooldowns: next };
+
+      clearCooldown: (provider) =>
+        set((s) => {
+          const next = { ...s.cooldowns };
+          delete next[provider];
+          return { cooldowns: next };
+        }),
+
+      recordModelUsage: (modelId, tokens = 0, now = Date.now()) => {
+        const cleanTokens = Math.max(0, Math.round(tokens));
+        set((s) => {
+          const prev = s.usageEvents[modelId] ?? [];
+          const pruned = pruneEventsForCurrentDay([...prev, { ts: now, tokens: cleanTokens }], now);
+          return {
+            usageEvents: {
+              ...s.usageEvents,
+              [modelId]: pruned,
+            },
+          };
+        });
+      },
+
+      resetQuotaLedger: () => set({ cooldowns: {}, usageEvents: {} }),
     }),
-}));
+    {
+      name: "bhavya-ai-quota-ledger-v1",
+      storage: createJSONStorage(() =>
+        typeof localStorage !== "undefined" ? localStorage : noopStorage,
+      ),
+      partialize: (state) => ({ usageEvents: state.usageEvents }),
+    },
+  ),
+);
+
+export function computeQuotaSnapshot(
+  model: Pick<ModelDef, "id" | "rpm" | "rpd" | "tpm">,
+  events: QuotaUsageEvent[] | undefined,
+  keyPoolCount = 1,
+  now = Date.now(),
+): ModelQuotaSnapshot {
+  const multiplier = Math.max(1, keyPoolCount);
+  const minuteCutoff = now - 60_000;
+  const todayKey = toUtcDayKey(now);
+
+  let rpmUsed = 0;
+  let tpmUsed = 0;
+  let rpdUsed = 0;
+  let tpdUsed = 0;
+
+  if (events && events.length > 0) {
+    for (const ev of events) {
+      if (ev.ts >= minuteCutoff) {
+        rpmUsed++;
+        tpmUsed += ev.tokens;
+      }
+      if (toUtcDayKey(ev.ts) === todayKey) {
+        rpdUsed++;
+        tpdUsed += ev.tokens;
+      }
+    }
+  }
+
+  const rpmLimit = model.rpm ? model.rpm * multiplier : undefined;
+  const rpdLimit = model.rpd ? model.rpd * multiplier : undefined;
+  const baseTpm = parseTpmLimit(model.tpm);
+  const tpmLimit = baseTpm ? baseTpm * multiplier : undefined;
+
+  const ratios: number[] = [];
+  if (rpmLimit) ratios.push(Math.max(0, (rpmLimit - rpmUsed) / rpmLimit));
+  if (rpdLimit) ratios.push(Math.max(0, (rpdLimit - rpdUsed) / rpdLimit));
+  if (tpmLimit) ratios.push(Math.max(0, (tpmLimit - tpmUsed) / tpmLimit));
+
+  const remainingRatio = ratios.length > 0 ? Math.min(...ratios) : 1;
+  const exhausted =
+    (rpmLimit !== undefined && rpmUsed >= rpmLimit) ||
+    (rpdLimit !== undefined && rpdUsed >= rpdLimit) ||
+    (tpmLimit !== undefined && tpmUsed >= tpmLimit);
+
+  return {
+    rpmUsed,
+    rpmLimit,
+    rpdUsed,
+    rpdLimit,
+    tpmUsed,
+    tpmLimit,
+    tpdUsed,
+    remainingRatio,
+    exhausted,
+  };
+}
+
+export function getModelQuotaSnapshot(
+  model: Pick<ModelDef, "id" | "rpm" | "rpd" | "tpm">,
+  keyPoolCount = 1,
+  now = Date.now(),
+): ModelQuotaSnapshot {
+  const events = useProviderQuotaStore.getState().usageEvents[model.id];
+  return computeQuotaSnapshot(model, events, keyPoolCount, now);
+}
 
 export function getRemainingCooldownSec(
   entry: ProviderCooldownEntry | undefined,

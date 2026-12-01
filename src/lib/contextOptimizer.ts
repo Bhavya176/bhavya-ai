@@ -2,6 +2,7 @@
 // Keeps long chats fast, responsive, and well within free token quotas.
 
 import type { ChatMessage } from "./types";
+import { compressChatMessages, type CompressionMode } from "./promptCompression";
 
 /** Approximate token estimator (~4 chars per token for English/code). */
 export function estimateTokens(text: string): number {
@@ -14,20 +15,31 @@ export interface ContextOptimizationOptions {
   maxHistoryTokens?: number;
   /** Minimum recent turns to keep in full fidelity. Default 8. */
   keepRecentCount?: number;
+  /** Deterministic prompt compression pipeline mode. Default "off". */
+  compressionMode?: CompressionMode;
 }
 
 /**
  * Optimizes chat history for the LLM context window:
- * 1. If history is short (<= keepRecentCount or low token total), returns history untouched.
- * 2. If history is long, preserves the root initial prompt (Turn 0), condenses
+ * 1. Applies optional deterministic prompt/log compression (lossless or standard).
+ * 2. If history is short (<= keepRecentCount or low token total), returns compressed history.
+ * 3. If history is long, preserves the root initial prompt (Turn 0), condenses
  *    intermediate turns into an informational recap turn, and preserves the latest N turns intact.
  */
 export function optimizeChatContext(
   messages: ChatMessage[],
   options: ContextOptimizationOptions = {},
 ): ChatMessage[] {
-  if (!messages || messages.length <= 4) {
+  if (!messages || messages.length === 0) {
     return messages;
+  }
+
+  const compressionMode = options.compressionMode ?? "off";
+  const workingMessages =
+    compressionMode === "off" ? messages : compressChatMessages(messages, compressionMode).messages;
+
+  if (workingMessages.length <= 4) {
+    return workingMessages;
   }
 
   const maxHistoryTokens = options.maxHistoryTokens ?? 6000;
@@ -35,28 +47,28 @@ export function optimizeChatContext(
 
   // Calculate total tokens
   let totalTokens = 0;
-  for (const m of messages) {
+  for (const m of workingMessages) {
     totalTokens += estimateTokens(m.content || "");
     if (m.reasoning) totalTokens += estimateTokens(m.reasoning);
   }
 
   // If already under token budget and turn count is reasonable, keep everything
-  if (totalTokens <= maxHistoryTokens && messages.length <= keepRecentCount + 2) {
-    return messages;
+  if (totalTokens <= maxHistoryTokens && workingMessages.length <= keepRecentCount + 2) {
+    return workingMessages;
   }
 
-  const firstUserIdx = messages.findIndex((m) => m.role === "user");
-  const firstMsg = firstUserIdx >= 0 ? messages[firstUserIdx] : null;
+  const firstUserIdx = workingMessages.findIndex((m) => m.role === "user");
+  const firstMsg = firstUserIdx >= 0 ? workingMessages[firstUserIdx] : null;
 
   // Extract the most recent turns
-  const recentMessages = messages.slice(-keepRecentCount);
-  const intermediateMessages = messages.slice(
+  const recentMessages = workingMessages.slice(-keepRecentCount);
+  const intermediateMessages = workingMessages.slice(
     firstUserIdx >= 0 ? firstUserIdx + 1 : 0,
-    messages.length - keepRecentCount,
+    workingMessages.length - keepRecentCount,
   );
 
   if (intermediateMessages.length === 0) {
-    return messages;
+    return workingMessages;
   }
 
   // Build a concise summary bullet list of intermediate topics/exchanges

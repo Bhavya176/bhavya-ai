@@ -1,7 +1,8 @@
 // Available model registry.
 // Each model has a provider routing key consumed by the server function.
 
-export type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter";
+export type Provider =
+  "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "cerebras" | "mistral" | "custom";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -24,6 +25,9 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   nvidia: "NVIDIA NIM",
   gemini: "Google Gemini",
   orcarouter: "OrcaRouter",
+  cerebras: "Cerebras",
+  mistral: "Mistral AI",
+  custom: "Custom Endpoint",
 };
 
 export const PROVIDER_KEY_HELP: Record<
@@ -45,6 +49,21 @@ export const PROVIDER_KEY_HELP: Record<
   orcarouter: {
     url: "https://www.orcarouter.ai/console/api-keys",
     envVar: "ORCAROUTER_API_KEY",
+    needsUserKey: true,
+  },
+  cerebras: {
+    url: "https://cloud.cerebras.ai/",
+    envVar: "CEREBRAS_API_KEY",
+    needsUserKey: true,
+  },
+  mistral: {
+    url: "https://console.mistral.ai/api-keys/",
+    envVar: "MISTRAL_API_KEY",
+    needsUserKey: true,
+  },
+  custom: {
+    url: "https://platform.openai.com/api-keys",
+    envVar: "CUSTOM_API_KEY",
     needsUserKey: true,
   },
 };
@@ -546,6 +565,87 @@ export const MODELS: ModelDef[] = [
       "High-throughput, low-latency reasoning model by Zhipu AI for everyday chat & summaries",
     badge: "Free",
   },
+
+  // ---- Cerebras free tier (wafer-scale ultra-fast inference) ----
+  {
+    id: "cerebras/llama-3.3-70b",
+    label: "Llama 3.3 70B (Cerebras)",
+    provider: "cerebras",
+    modelId: "llama-3.3-70b",
+    description: "Wafer-scale Llama 3.3 70B at 2,000+ tok/s · 30 RPM / 14.4K RPD",
+    badge: "Ultra Fast",
+    rpm: 30,
+    rpd: 14400,
+    tpm: "60K",
+  },
+  {
+    id: "cerebras/qwen-3-32b",
+    label: "Qwen 3 32B (Cerebras)",
+    provider: "cerebras",
+    modelId: "qwen-3-32b",
+    description: "High-speed Qwen 3 32B for coding & math · 30 RPM / 14.4K RPD",
+    badge: "Fast",
+    rpm: 30,
+    rpd: 14400,
+    tpm: "60K",
+  },
+  {
+    id: "cerebras/llama3.1-8b",
+    label: "Llama 3.1 8B (Cerebras)",
+    provider: "cerebras",
+    modelId: "llama3.1-8b",
+    description: "Instant lightweight Llama 3.1 8B · 30 RPM / 14.4K RPD",
+    badge: "Instant",
+    rpm: 30,
+    rpd: 14400,
+    tpm: "60K",
+  },
+
+  // ---- Mistral AI La Plateforme free tier ----
+  {
+    id: "mistral/mistral-large-latest",
+    label: "Mistral Large",
+    provider: "mistral",
+    modelId: "mistral-large-latest",
+    description: "Mistral flagship model for deep reasoning, agents & multilingual coding",
+    badge: "Flagship",
+    rpm: 60,
+    rpd: 500,
+    tpm: "500K",
+  },
+  {
+    id: "mistral/mistral-small-latest",
+    label: "Mistral Small",
+    provider: "mistral",
+    modelId: "mistral-small-latest",
+    description: "Fast balanced Mistral Small with reliable function calling · 60 RPM",
+    badge: "Free Tier",
+    rpm: 60,
+    rpd: 1000,
+    tpm: "500K",
+  },
+  {
+    id: "mistral/codestral-latest",
+    label: "Codestral",
+    provider: "mistral",
+    modelId: "codestral-latest",
+    description: "Specialized coding model optimized for software engineering tasks",
+    badge: "Coding",
+    rpm: 30,
+    rpd: 500,
+    tpm: "500K",
+  },
+
+  // ---- Custom OpenAI-compatible Endpoint (OpenAI, Together, Fireworks, Ollama, LM Studio) ----
+  {
+    id: "custom/model",
+    label: "Custom OpenAI Endpoint",
+    provider: "custom",
+    modelId: "gpt-4o-mini",
+    description:
+      "Connect any OpenAI-compatible API or local Ollama/LM Studio server configured in Settings",
+    badge: "BYO Endpoint",
+  },
 ];
 
 export const DEFAULT_MODEL_ID = "gemini/gemini-3.8-flash";
@@ -559,9 +659,18 @@ export function getModel(id: string): ModelDef {
   // mislabel every unknown row as the default model.
   const [providerSlug, ...rest] = id.split("/");
   const provider =
-    (["openrouter", "groq", "nvidia", "gemini", "orcarouter"] as Provider[]).find(
-      (p) => p === providerSlug,
-    ) ?? "openrouter";
+    (
+      [
+        "openrouter",
+        "groq",
+        "nvidia",
+        "gemini",
+        "orcarouter",
+        "cerebras",
+        "mistral",
+        "custom",
+      ] as Provider[]
+    ).find((p) => p === providerSlug) ?? "openrouter";
   const tail = rest.join("/") || id;
   const label = tail
     .split("/")

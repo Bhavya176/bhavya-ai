@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { isBlockedHost, isSafeMarkdownUrl } from "./ssrfGuard";
+import {
+  isBlockedHost,
+  isLoopbackEndpointUrl,
+  isSafeMarkdownUrl,
+  validateCustomBaseUrl,
+} from "./ssrfGuard";
 
 describe("isBlockedHost", () => {
   it("blocks loopback, private IPv4/IPv6, integer/hex IP encodings, metadata, and rebinding hosts", () => {
@@ -43,5 +48,25 @@ describe("isSafeMarkdownUrl", () => {
     expect(isSafeMarkdownUrl("blob:https://example.com/123")).toBe(false);
     expect(isSafeMarkdownUrl("//evil.example/phish")).toBe(false);
     expect(isSafeMarkdownUrl("")).toBe(false);
+  });
+});
+
+describe("validateCustomBaseUrl & isLoopbackEndpointUrl", () => {
+  it("blocks internal/private URLs on server proxy while allowing public HTTPS endpoints", () => {
+    expect(validateCustomBaseUrl("http://169.254.169.254/latest").ok).toBe(false);
+    expect(validateCustomBaseUrl("http://127.0.0.1:11434/v1").ok).toBe(false);
+    expect(validateCustomBaseUrl("https://user:pass@api.openai.com/v1").ok).toBe(false);
+
+    const valid = validateCustomBaseUrl("https://api.openai.com/v1/");
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.normalizedBase).toBe("https://api.openai.com/v1");
+    }
+  });
+
+  it("identifies loopback endpoints for direct browser execution (Ollama/LM Studio)", () => {
+    expect(isLoopbackEndpointUrl("http://localhost:11434/v1")).toBe(true);
+    expect(isLoopbackEndpointUrl("http://127.0.0.1:1234/v1")).toBe(true);
+    expect(isLoopbackEndpointUrl("https://api.together.xyz/v1")).toBe(false);
   });
 });

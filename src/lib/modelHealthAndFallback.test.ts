@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { MODELS } from "./models";
-import { getFallbackModel, isOutageOrRateLimitError } from "./modelHealthAndFallback";
+import {
+  buildContextHandoffPrompt,
+  getFallbackModel,
+  isOutageOrRateLimitError,
+} from "./modelHealthAndFallback";
 
 describe("isOutageOrRateLimitError", () => {
   it("detects upstream outage and rate-limit errors", () => {
@@ -69,5 +73,51 @@ describe("getFallbackModel", () => {
       },
     );
     expect(secondHop?.id).toBe("groq/qwen-3.8-27b");
+  });
+});
+
+describe("buildContextHandoffPrompt", () => {
+  it("injects handoff context and partial output without exceeding 7,800 chars", () => {
+    const base = "B".repeat(7500);
+    const partial = "Step 1 completed.\nStep 2 in progress: ";
+    const out = buildContextHandoffPrompt({
+      baseSystemPrompt: base,
+      fromModelLabel: "Gemini 3.8 Flash",
+      toModelLabel: "Llama 4 Scout",
+      reason: "Upstream TTFB timeout",
+      partialContent: partial,
+      historyTurnCount: 3,
+    });
+
+    expect(out).toBeDefined();
+    expect(out!).toContain("[CONTEXT HANDOFF]");
+    expect(out!).toContain("<partial_output>");
+    expect(out!).toContain(partial.trim());
+    expect(out!.length).toBeLessThanOrEqual(7800);
+  });
+
+  it("leaves single-turn clean failures unchanged when no partial content exists", () => {
+    expect(
+      buildContextHandoffPrompt({
+        baseSystemPrompt: "Be helpful",
+        fromModelLabel: "A",
+        toModelLabel: "B",
+        historyTurnCount: 1,
+      }),
+    ).toBe("Be helpful");
+  });
+
+  it("prioritizes user custom fallback chains ahead of default chains", () => {
+    const picked = getFallbackModel(
+      "gemini/gemini-3.8-flash",
+      MODELS,
+      { groq: "gsk-key" },
+      null,
+      undefined,
+      {
+        "gemini/gemini-3.8-flash": ["groq/gpt-oss-120b"],
+      },
+    );
+    expect(picked?.id).toBe("groq/gpt-oss-120b");
   });
 });

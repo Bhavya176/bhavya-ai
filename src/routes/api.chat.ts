@@ -21,8 +21,11 @@ import {
   getObservabilityUrl,
   recordLlmTelemetry,
 } from "@/lib/llmObservability";
+import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
+import { isBlockedHost, isPrivateIPv4, validateCustomBaseUrl } from "@/lib/ssrfGuard";
 
-type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter";
+type Provider =
+  "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "cerebras" | "mistral" | "custom";
 
 type ContentPart =
   | { type: "text"; text: string }
@@ -53,6 +56,9 @@ interface ChatBody {
   messages: InboundMessage[];
   temperature?: number;
   maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  responseFormatJson?: boolean;
+  customBaseUrl?: string;
   systemPrompt?: string;
   /** Optional pre-fetched web-search context, injected as system message */
   searchContext?: string;
@@ -107,7 +113,16 @@ const inboundMessageSchema = z.object({
 });
 
 const chatBodySchema = z.object({
-  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter"]),
+  provider: z.enum([
+    "openrouter",
+    "groq",
+    "nvidia",
+    "gemini",
+    "orcarouter",
+    "cerebras",
+    "mistral",
+    "custom",
+  ]),
   modelId: z
     .string()
     .min(1)
@@ -116,6 +131,9 @@ const chatBodySchema = z.object({
   messages: z.array(inboundMessageSchema).min(1).max(100),
   temperature: z.number().finite().min(0).max(2).optional(),
   maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
+  reasoningEffort: z.enum(["default", "off", "low", "medium", "high"]).optional(),
+  responseFormatJson: z.boolean().optional(),
+  customBaseUrl: z.string().max(500).optional(),
   systemPrompt: z.string().max(8_000).optional(),
   searchContext: z.string().max(40_000).optional(),
   tools: z
@@ -248,6 +266,24 @@ const PROVIDER_CONFIG: Record<
     label: "OrcaRouter",
     userKeyAllowed: true,
   },
+  cerebras: {
+    url: "https://api.cerebras.ai/v1/chat/completions",
+    envVar: "CEREBRAS_API_KEY",
+    label: "Cerebras",
+    userKeyAllowed: true,
+  },
+  mistral: {
+    url: "https://api.mistral.ai/v1/chat/completions",
+    envVar: "MISTRAL_API_KEY",
+    label: "Mistral AI",
+    userKeyAllowed: true,
+  },
+  custom: {
+    url: "",
+    envVar: "CUSTOM_API_KEY",
+    label: "Custom OpenAI Endpoint",
+    userKeyAllowed: true,
+  },
 };
 
 function jsonResponse(body: unknown, status = 200) {
@@ -319,6 +355,9 @@ export const Route = createFileRoute("/api/chat")({
           messages,
           temperature,
           maxTokens,
+          reasoningEffort,
+          responseFormatJson,
+          customBaseUrl,
           systemPrompt,
           searchContext,
           tools,
@@ -331,6 +370,46 @@ export const Route = createFileRoute("/api/chat")({
         // Sanitize user-provided key: reject if unreasonably long or containing illegal characters/newlines
         const userKey =
           rawUserKey.length <= 500 && /^[\w\-.:+=/]+$/.test(rawUserKey) ? rawUserKey : "";
+
+        let resolvedCustomTargetUrl = "";
+        if (provider === "custom") {
+          const check = validateCustomBaseUrl(customBaseUrl);
+          if (!check.ok) {
+            return jsonResponse({ error: check.error }, 400);
+          }
+          let dnsModule: typeof import("node:dns/promises") | null = null;
+          try {
+            dnsModule = await import("node:dns/promises");
+          } catch {
+            dnsModule = null;
+          }
+          if (dnsModule && typeof dnsModule.lookup === "function") {
+            try {
+              const addresses = await dnsModule.lookup(check.parsed.hostname, { all: true });
+              for (const addr of addresses) {
+                if (addr.family === 4) {
+                  const parts = addr.address.split(".").map(Number);
+                  if (isPrivateIPv4(parts)) {
+                    return jsonResponse({ error: "Blocked internal IP address" }, 400);
+                  }
+                } else if (addr.family === 6 && isBlockedHost(addr.address)) {
+                  return jsonResponse({ error: "Blocked internal IP address" }, 400);
+                }
+              }
+            } catch {
+              return jsonResponse({ error: "Unable to resolve custom endpoint host" }, 400);
+            }
+          }
+          if (!userKey) {
+            return jsonResponse(
+              { error: "Custom OpenAI Endpoint requires your own API key in Settings." },
+              401,
+            );
+          }
+          resolvedCustomTargetUrl = check.normalizedBase.endsWith("/chat/completions")
+            ? check.normalizedBase
+            : `${check.normalizedBase}/chat/completions`;
+        }
 
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
@@ -530,6 +609,13 @@ export const Route = createFileRoute("/api/chat")({
         if (typeof maxTokens === "number" && maxTokens > 0 && !isImageModel) {
           upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
         }
+        if (responseFormatJson && !isImageModel) {
+          upstreamBody.response_format = { type: "json_object" };
+        }
+        Object.assign(
+          upstreamBody,
+          buildReasoningUpstreamPatch(provider, modelId, reasoningEffort),
+        );
 
         const startTime = Date.now();
         const baseHeaders: Record<string, string> = {
@@ -545,7 +631,8 @@ export const Route = createFileRoute("/api/chat")({
           modelId,
           userId,
         });
-        const targetUrl = getObservabilityUrl(cfg.url, provider);
+        const targetUrl =
+          provider === "custom" ? resolvedCustomTargetUrl : getObservabilityUrl(cfg.url, provider);
 
         const doFetch = (body: Record<string, unknown>) =>
           fetch(targetUrl, {
@@ -597,6 +684,19 @@ export const Route = createFileRoute("/api/chat")({
               const retryBody = { ...upstreamBody };
               retryBody.max_completion_tokens = retryBody.max_tokens;
               delete retryBody.max_tokens;
+              upstream = await doFetch(retryBody);
+            }
+          }
+
+          // Fallback gracefully if an upstream rejects `response_format`
+          if (!upstream.ok && upstream.status === 400 && "response_format" in upstreamBody) {
+            const peek = await upstream
+              .clone()
+              .text()
+              .catch(() => "");
+            if (/response_format|json_object/i.test(peek)) {
+              const retryBody = { ...upstreamBody };
+              delete retryBody.response_format;
               upstream = await doFetch(retryBody);
             }
           }

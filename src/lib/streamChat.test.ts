@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildMessagesForRound,
+  createLinkedTimeoutSignal,
   createThinkTagParser,
   mergeToolCallDelta,
   type AccumulatedToolCall,
@@ -97,5 +98,40 @@ describe("buildMessagesForRound", () => {
     expect(msgs.map((m) => m.role)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
     expect(msgs[1].tool_calls).toBeDefined();
     expect(msgs[3].tool_calls).toBeUndefined();
+  });
+});
+
+describe("createLinkedTimeoutSignal", () => {
+  it("aborts and marks timedOut when TTFB timer elapses", () => {
+    vi.useFakeTimers();
+    try {
+      const parent = new AbortController();
+      const ttfb = createLinkedTimeoutSignal(parent.signal, 5000);
+      expect(ttfb.signal.aborted).toBe(false);
+      expect(ttfb.isTimedOut()).toBe(false);
+
+      vi.advanceTimersByTime(5001);
+      expect(ttfb.signal.aborted).toBe(true);
+      expect(ttfb.isTimedOut()).toBe(true);
+      ttfb.cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops timeout firing once clearTimeoutOnly is called on first byte", () => {
+    vi.useFakeTimers();
+    try {
+      const ttfb = createLinkedTimeoutSignal(undefined, 2000);
+      vi.advanceTimersByTime(500);
+      ttfb.clearTimeoutOnly();
+      vi.advanceTimersByTime(5000);
+
+      expect(ttfb.signal.aborted).toBe(false);
+      expect(ttfb.isTimedOut()).toBe(false);
+      ttfb.cleanup();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -33,4 +33,66 @@ describe("autoRoute", () => {
     });
     expect(reason.modelId).toBe("orcarouter/tencent-hy4-preview");
   });
+
+  it("supports strategy-driven routing for fastest, high-quota, reliable, and smartest", () => {
+    const fast = autoRoute({
+      prompt: "Explain React hooks cleanly",
+      models: MODELS,
+      strategy: "fastest",
+      leaderboard: {
+        models: {},
+        totalVotes: 0,
+        telemetry: {
+          "groq/gpt-oss-20b": {
+            runs: 5,
+            avgTtftMs: 120,
+            avgTokensPerSec: 320,
+            totalOutputTokens: 1000,
+          },
+        },
+      },
+    });
+    expect(fast.modelId).toBe("groq/gpt-oss-20b");
+
+    const highQuota = autoRoute({
+      prompt: "Summarize this paragraph",
+      models: MODELS,
+      strategy: "high-quota",
+    });
+    const picked = MODELS.find((m) => m.id === highQuota.modelId);
+    expect(picked?.rpd ?? 0).toBeGreaterThanOrEqual(500);
+
+    const reliable = autoRoute({
+      prompt: "Say hello",
+      models: MODELS,
+      strategy: "reliable",
+      health: {
+        checkedAt: Date.now(),
+        models: {
+          "openrouter/free": { ok: true, status: 200 },
+        },
+      },
+    });
+    expect(reliable.modelId).toBe("openrouter/free");
+
+    const smartest = autoRoute({
+      prompt: "Prove that sqrt(2) is irrational",
+      models: MODELS,
+      strategy: "smartest",
+      leaderboard: {
+        totalVotes: 3,
+        models: {
+          "openrouter/deepseek-r1": {
+            modelId: "openrouter/deepseek-r1",
+            rating: 1350,
+            wins: 3,
+            losses: 0,
+            ties: 0,
+            battles: 3,
+          },
+        },
+      },
+    });
+    expect(smartest.modelId).toBe("openrouter/deepseek-r1");
+  });
 });

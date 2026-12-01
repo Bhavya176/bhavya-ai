@@ -46,9 +46,14 @@ import { useAgentsStore } from "@/lib/agentsStore";
 import { DEFAULT_MODEL_ID, type ModelDef } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { useModelHealth } from "@/lib/useModelHealth";
-import { getFallbackModel, isOutageOrRateLimitError } from "@/lib/modelHealthAndFallback";
+import {
+  buildContextHandoffPrompt,
+  getFallbackModel,
+  isOutageOrRateLimitError,
+} from "@/lib/modelHealthAndFallback";
 import { getMode, type ModeId } from "@/lib/modes";
 import { autoRoute } from "@/lib/autoRoute";
+import { getLeaderboard } from "@/lib/leaderboardStore";
 
 import { streamChat } from "@/lib/streamChat";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
@@ -86,7 +91,11 @@ export function ChatApp() {
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const defaultReasoningEffort = useSettingsStore((s) => s.defaultReasoningEffort);
+  const customEndpoint = useSettingsStore((s) => s.customEndpoint);
   const autoModelFallback = useSettingsStore((s) => s.autoModelFallback);
+  const routingStrategy = useSettingsStore((s) => s.routingStrategy);
+  const customFallbackChains = useSettingsStore((s) => s.customFallbackChains);
   const { health: modelHealth } = useModelHealth();
   const memoryEnabled = useMemoryStore((s) => s.enabled);
   const memoryFacts = useMemoryStore((s) => s.facts);
@@ -337,14 +346,22 @@ export function ChatApp() {
       agent?.temperature ??
       (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
-    const executeAttempt = (targetModel: ModelDef) =>
-      streamChat({
+    const executeAttempt = (targetModel: ModelDef, systemPromptOverride?: string) => {
+      const effectiveModelId =
+        targetModel.provider === "custom" && customEndpoint.modelId.trim()
+          ? customEndpoint.modelId.trim()
+          : targetModel.modelId;
+      return streamChat({
         provider: targetModel.provider,
-        modelId: targetModel.modelId,
+        modelId: effectiveModelId,
         messages: history,
-        systemPrompt: finalSystem,
+        systemPrompt: systemPromptOverride ?? finalSystem,
         temperature: finalTemp,
         maxTokens: conv.maxTokens ?? defaultMaxTokens,
+        reasoningEffort: conv.reasoningEffort ?? defaultReasoningEffort,
+        responseFormatJson: conv.responseFormatJson,
+        customBaseUrl:
+          targetModel.provider === "custom" ? customEndpoint.baseUrl.trim() : undefined,
         apiKey: apiKeys[targetModel.provider],
         searchContext,
         enableTools: enableTools || isWorkspaceActive,
@@ -375,6 +392,7 @@ export function ChatApp() {
           updateMessage(conversationId, assistantId, { toolInvocations: next });
         },
       });
+    };
 
     try {
       let activeModel = m;
@@ -383,26 +401,66 @@ export function ChatApp() {
       if (!result.ok) {
         if (ctrl.signal.aborted) return;
 
-        const cur = useChatStore
-          .getState()
-          .conversations.find((c) => c.id === conversationId)
-          ?.messages.find((mm) => mm.id === assistantId);
-        const hasOutput = !!cur?.content || (cur?.generatedImages?.length ?? 0) > 0;
+        const triedModels = new Set<string>([m.id]);
+        const MAX_FALLBACK_HOPS = 2;
 
-        // Smart Automatic Fallback on rate-limit, outage, or server failure
-        if (
-          !hasOutput &&
-          autoModelFallback &&
-          isOutageOrRateLimitError(result.error, result.status)
-        ) {
-          const fallbackModel = getFallbackModel(m.id, allModelsList, apiKeys, modelHealth);
-          if (fallbackModel && fallbackModel.id !== m.id) {
-            toast.warning(
-              `Model ${m.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
-              { duration: 4000 },
-            );
+        // Smart Automatic Fallback (with Mid-Chat Context Handoff) on rate-limit, outage, TTFB timeout, or partial stream drop
+        for (let hop = 0; hop < MAX_FALLBACK_HOPS && !result.ok; hop++) {
+          if (ctrl.signal.aborted) return;
+          const cur = useChatStore
+            .getState()
+            .conversations.find((c) => c.id === conversationId)
+            ?.messages.find((mm) => mm.id === assistantId);
+          const partialText = cur?.content ?? "";
+          const hasErrorPrefix = partialText.trimStart().startsWith("⚠️");
+          const canRecoverPartial = !hasErrorPrefix && (cur?.generatedImages?.length ?? 0) === 0;
 
-            setModel(conversationId, fallbackModel.id);
+          if (
+            !canRecoverPartial ||
+            !autoModelFallback ||
+            !isOutageOrRateLimitError(result.error, result.status)
+          ) {
+            break;
+          }
+
+          const fallbackModel = getFallbackModel(
+            activeModel.id,
+            allModelsList,
+            apiKeys,
+            modelHealth,
+            triedModels,
+            customFallbackChains,
+          );
+          if (!fallbackModel || triedModels.has(fallbackModel.id)) break;
+          triedModels.add(fallbackModel.id);
+
+          const isMidStreamPartial = partialText.trim().length > 0;
+          toast.warning(
+            isMidStreamPartial
+              ? `${activeModel.label} dropped mid-stream. Handing off context to ${fallbackModel.label}...`
+              : `Model ${activeModel.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
+            { duration: 4000 },
+          );
+
+          const handoffSystem = buildContextHandoffPrompt({
+            baseSystemPrompt: finalSystem,
+            fromModelLabel: activeModel.label,
+            toModelLabel: fallbackModel.label,
+            reason: result.error,
+            partialContent: isMidStreamPartial ? partialText : undefined,
+            historyTurnCount: history.length,
+          });
+
+          setModel(conversationId, fallbackModel.id);
+          if (isMidStreamPartial) {
+            updateMessage(conversationId, assistantId, {
+              modelId: fallbackModel.id,
+              modelLabel: fallbackModel.label,
+            });
+            if (!/\s$/.test(partialText)) {
+              appendToMessage(conversationId, assistantId, "\n\n");
+            }
+          } else {
             updateMessage(conversationId, assistantId, {
               content: "",
               reasoning: undefined,
@@ -411,13 +469,15 @@ export function ChatApp() {
               modelId: fallbackModel.id,
               modelLabel: fallbackModel.label,
             });
-            activeModel = fallbackModel;
-            result = await executeAttempt(fallbackModel);
+          }
 
-            if (ctrl.signal.aborted) return;
-            if (result.ok) {
-              toast.success(`Responded using fallback: ${fallbackModel.label}`);
-            }
+          activeModel = fallbackModel;
+          result = await executeAttempt(fallbackModel, handoffSystem);
+
+          if (ctrl.signal.aborted) return;
+          if (result.ok) {
+            toast.success(`Responded using fallback: ${fallbackModel.label}`);
+            break;
           }
         }
       }
@@ -541,7 +601,16 @@ export function ChatApp() {
     // Auto-route: pick cheapest capable model based on prompt/attachments.
     let routedModelId: string | undefined;
     if (opts.auto) {
-      const routed = autoRoute({ prompt: content, images: opts.images, models: allModelsList });
+      const routed = autoRoute({
+        prompt: content,
+        images: opts.images,
+        models: allModelsList,
+        strategy: routingStrategy,
+        apiKeys,
+        health: modelHealth,
+        leaderboard: getLeaderboard(),
+        respectQuota: true,
+      });
       routedModelId = routed.modelId;
       const routedModel = resolveModel(routedModelId);
       toast.message(`Auto → ${routedModel.label}`, { description: routed.reason, duration: 2500 });

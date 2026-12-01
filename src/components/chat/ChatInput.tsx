@@ -31,13 +31,15 @@ import { LocalWorkspaceBar } from "./LocalWorkspaceBar";
 import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import { usePromptsStore } from "@/lib/promptsStore";
-import { useSettingsStore } from "@/lib/settingsStore";
+import { ROUTING_STRATEGY_LABELS } from "@/lib/autoRoute";
+import { useSettingsStore, type RoutingStrategy } from "@/lib/settingsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
 import { parseFileAttachment } from "@/lib/fileParser";
 import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
 import {
+  computeQuotaSnapshot,
   estimatePromptFootprint,
   formatCompactTokens,
   getRemainingCooldownSec,
@@ -169,6 +171,9 @@ export function ChatInput({
   }, [insertedText, onClearInsertedText]);
   const fileRef = useRef<HTMLInputElement>(null);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const apiKeyPools = useSettingsStore((s) => s.apiKeyPools);
+  const routingStrategy = useSettingsStore((s) => s.routingStrategy);
+  const setRoutingStrategy = useSettingsStore((s) => s.setRoutingStrategy);
   const prompts = usePromptsStore((s) => s.prompts);
   const resolveModel = useResolveModel();
   const model = resolveModel(modelId);
@@ -207,7 +212,16 @@ export function ChatInput({
   const isEditMode = isImageMode && images.length > 0;
 
   const cooldowns = useProviderQuotaStore((s) => s.cooldowns);
+  const usageEvents = useProviderQuotaStore((s) => s.usageEvents[model.id]);
   const clearCooldown = useProviderQuotaStore((s) => s.clearCooldown);
+  const keyPoolCount = Math.max(
+    1,
+    apiKeyPools[model.provider]?.length || (apiKeys[model.provider] ? 1 : 0),
+  );
+  const modelQuota = useMemo(
+    () => computeQuotaSnapshot(model, usageEvents, keyPoolCount),
+    [model, usageEvents, keyPoolCount],
+  );
   const [quotaTick, setQuotaTick] = useState(() => Date.now());
   const hasAnyCooldown = Object.values(cooldowns).some(
     (entry) => getRemainingCooldownSec(entry, quotaTick) > 0,
@@ -840,6 +854,22 @@ export function ChatInput({
                 </TooltipContent>
               </Tooltip>
 
+              {auto && (
+                <select
+                  value={routingStrategy}
+                  onChange={(e) => setRoutingStrategy(e.target.value as RoutingStrategy)}
+                  aria-label="Auto-routing strategy"
+                  title="Auto-routing strategy"
+                  className="h-6 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 text-[10.5px] font-medium text-amber-600 dark:text-amber-400 outline-none cursor-pointer hover:bg-amber-500/15"
+                >
+                  {(Object.keys(ROUTING_STRATEGY_LABELS) as RoutingStrategy[]).map((key) => (
+                    <option key={key} value={key} className="bg-popover text-popover-foreground">
+                      {ROUTING_STRATEGY_LABELS[key]}
+                    </option>
+                  ))}
+                </select>
+              )}
+
               {/* 4. Prompt Enhancer Tooltip */}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -965,6 +995,21 @@ export function ChatInput({
           ~{formatCompactTokens(footprint.estimatedInputTokens)} tok (
           {footprint.contextPercent.toFixed(0)}%) · {footprint.costLabel}
         </span>
+        {modelQuota.rpdLimit !== undefined && (
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px]",
+              modelQuota.exhausted
+                ? "border-rose-500/40 bg-rose-500/10 text-rose-500 font-semibold"
+                : modelQuota.remainingRatio <= 0.25
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                  : "border-border/60 bg-muted/40 text-muted-foreground",
+            )}
+            title={`4D Quota (${keyPoolCount}x key pool): ${modelQuota.rpmUsed}/${modelQuota.rpmLimit ?? "?"} RPM · ${modelQuota.rpdUsed}/${modelQuota.rpdLimit} RPD · ${formatCompactTokens(modelQuota.tpmUsed)}/${modelQuota.tpmLimit ? formatCompactTokens(modelQuota.tpmLimit) : "?"} TPM`}
+          >
+            {modelQuota.rpdUsed}/{modelQuota.rpdLimit} RPD
+          </span>
+        )}
         {activeCooldowns.map((cd) => (
           <button
             key={cd.provider}

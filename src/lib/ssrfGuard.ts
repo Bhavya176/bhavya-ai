@@ -132,3 +132,44 @@ export function isSafeMarkdownUrl(url: string | undefined): boolean {
     return false;
   }
 }
+
+/**
+ * Validates an external OpenAI-compatible base URL against protocol, credential,
+ * and private/blocked host rules before server-side proxying.
+ */
+export function validateCustomBaseUrl(
+  rawUrl: string | undefined,
+): { ok: true; normalizedBase: string; parsed: URL } | { ok: false; error: string } {
+  if (!rawUrl || !rawUrl.trim()) {
+    return { ok: false, error: "Custom endpoint URL is required" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: "Invalid custom endpoint URL" };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "Only http:// or https:// custom endpoints are supported" };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: "URLs with embedded credentials are not supported" };
+  }
+  if (isBlockedHost(parsed.hostname, parsed.port)) {
+    return { ok: false, error: "Blocked private or internal host" };
+  }
+  const normalizedBase = parsed.toString().replace(/\/+$/, "");
+  return { ok: true, normalizedBase, parsed };
+}
+
+/** Returns true when a custom base URL targets local loopback (Ollama / LM Studio). */
+export function isLoopbackEndpointUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "127.0.0.1" || h === "::1";
+  } catch {
+    return false;
+  }
+}

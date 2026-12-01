@@ -12,10 +12,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useChatStore } from "@/lib/chatStore";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { REASONING_EFFORT_LABELS, type ReasoningEffort } from "@/lib/reasoningControl";
 import type { Conversation } from "@/lib/types";
 
 interface ConversationSettingsDialogProps {
@@ -29,18 +31,28 @@ export function ConversationSettingsDialog({
   open,
   onOpenChange,
 }: ConversationSettingsDialogProps) {
-  const { setSystemPrompt, setTemperature, setMaxTokens } = useChatStore();
+  const {
+    setSystemPrompt,
+    setTemperature,
+    setMaxTokens,
+    setReasoningEffort,
+    setResponseFormatJson,
+  } = useChatStore();
   const defaults = useSettingsStore();
 
   const [prompt, setPrompt] = useState("");
   const [temp, setTemp] = useState(0.7);
   const [maxTok, setMaxTok] = useState(0);
+  const [effort, setEffort] = useState<ReasoningEffort>("default");
+  const [jsonMode, setJsonMode] = useState(false);
 
   useEffect(() => {
     if (!conversation || !open) return;
     setPrompt(conversation.systemPrompt ?? defaults.defaultSystemPrompt ?? "");
     setTemp(conversation.temperature ?? defaults.defaultTemperature ?? 0.7);
     setMaxTok(conversation.maxTokens ?? defaults.defaultMaxTokens ?? 0);
+    setEffort(conversation.reasoningEffort ?? defaults.defaultReasoningEffort ?? "default");
+    setJsonMode(Boolean(conversation.responseFormatJson));
   }, [conversation, open, defaults]);
 
   const save = () => {
@@ -48,6 +60,8 @@ export function ConversationSettingsDialog({
     setSystemPrompt(conversation.id, prompt);
     setTemperature(conversation.id, temp);
     setMaxTokens(conversation.id, maxTok);
+    setReasoningEffort(conversation.id, effort);
+    setResponseFormatJson(conversation.id, jsonMode);
     toast.success("Conversation settings saved");
     onOpenChange(false);
   };
@@ -104,6 +118,39 @@ export function ConversationSettingsDialog({
               onValueChange={(v) => setMaxTok(v[0])}
             />
             <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
+          </div>
+
+          <div className="space-y-2">
+            <Label className="text-sm">Reasoning effort / Gemini thinking budget</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(REASONING_EFFORT_LABELS) as ReasoningEffort[]).map((key) => (
+                <Button
+                  key={key}
+                  type="button"
+                  size="sm"
+                  variant={effort === key ? "default" : "outline"}
+                  onClick={() => setEffort(key)}
+                  className="h-7 px-2.5 text-xs"
+                >
+                  {REASONING_EFFORT_LABELS[key]}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Automatically translates for Gemini 2.5 thinking budgets, Gemini 3/4, OpenRouter, and
+              Groq reasoning models.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="space-y-0.5 pr-3">
+              <Label className="text-sm font-medium">Structured JSON Mode</Label>
+              <p className="text-xs text-muted-foreground">
+                Sends <code>response_format: {`{ type: "json_object" }`}</code> for strict valid
+                JSON replies.
+              </p>
+            </div>
+            <Switch checked={jsonMode} onCheckedChange={setJsonMode} />
           </div>
         </div>
 

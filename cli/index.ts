@@ -15,6 +15,8 @@ import { buildProjectSummary, type ConfirmToolAction } from "./tools.js";
 import { loginWithSupabase, getLoggedInUser, logoutUser } from "./auth.js";
 import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./selector.js";
 import { startBridgeServer } from "./bridge.js";
+import { startGatewayServer } from "./gateway.js";
+import { collectDoctorReport, formatDoctorReport } from "./doctor.js";
 
 // ANSI escape codes for styling
 const c = {
@@ -65,6 +67,8 @@ ${c.cyan}${c.bold}╔═══════════════════�
   const providers = [
     { key: "groq", header: "⚡ GROQ (Ultra-fast LPU)" },
     { key: "gemini", header: "✨ GOOGLE GEMINI" },
+    { key: "cerebras", header: "🧠 CEREBRAS (2,000+ tok/s)" },
+    { key: "mistral", header: "🌪️ MISTRAL AI" },
     { key: "nvidia", header: "🟢 NVIDIA NIM" },
     { key: "openrouter", header: "🌐 OPENROUTER" },
     { key: "orcarouter", header: "🐋 ORCAROUTER (Smart Router & Free Tiers)" },
@@ -176,14 +180,19 @@ export async function main() {
   const autoApprove =
     rawArgs.includes("--yes") || rawArgs.includes("-y") || process.env.BHAVYA_AUTO_APPROVE === "1";
   const bridgeFlag = rawArgs.includes("--bridge") || rawArgs.includes("/bridge");
+  const serveFlag = rawArgs.includes("--serve") || rawArgs.includes("/serve");
   const portArg = rawArgs.find((a) => a.startsWith("--port="));
-  const bridgePort = portArg ? Number(portArg.slice("--port=".length)) || 4193 : 4193;
+  const parsedPort = portArg ? Number(portArg.slice("--port=".length)) : NaN;
+  const bridgePort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4193;
+  const servePort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4194;
   const args = rawArgs.filter(
     (a) =>
       a !== "--yes" &&
       a !== "-y" &&
       a !== "--bridge" &&
       a !== "/bridge" &&
+      a !== "--serve" &&
+      a !== "/serve" &&
       !a.startsWith("--port="),
   );
   const oneShotPrompt = args.join(" ").trim();
@@ -255,6 +264,39 @@ export async function main() {
     process.exit(0);
   }
 
+  if (serveFlag) {
+    printBanner();
+    const gw = await startGatewayServer({
+      cwd,
+      port: servePort,
+      defaultConfig: config,
+      onLog: (m) => console.log(`  ${c.dim}${m}${c.reset}`),
+    });
+    console.log(`${c.green}${c.bold}Local OpenAI-Compatible Proxy Gateway Running!${c.reset}`);
+    console.log(`  ${c.bold}Base URL:${c.reset}   ${c.cyan}${gw.url}/v1${c.reset}`);
+    console.log(`  ${c.bold}Health:${c.reset}     ${c.cyan}${gw.url}/healthz${c.reset}`);
+    console.log(
+      `  ${c.bold}Models:${c.reset}     ${
+        Object.entries(gw.keyPools)
+          .filter(([, list]) => list.length > 0)
+          .map(([p, list]) => `${p}(${list.length} key${list.length === 1 ? "" : "s"})`)
+          .join(", ") || "none configured"
+      }`,
+    );
+    console.log(
+      `\n${c.dim}Point Cursor, Continue, or any OpenAI SDK at ${gw.url}/v1. Press Ctrl+C to stop.${c.reset}\n`,
+    );
+    await new Promise<void>((resolve) => {
+      const stop = async () => {
+        await gw.close();
+        resolve();
+      };
+      process.once("SIGINT", () => void stop());
+      process.once("SIGTERM", () => void stop());
+    });
+    process.exit(0);
+  }
+
   if (oneShotPrompt === "/help" || oneShotPrompt === "--help" || oneShotPrompt === "-h") {
     printBanner();
     console.log(`
@@ -262,10 +304,13 @@ ${c.bold}Usage:${c.reset}
   bhavya-code                       Interactive agentic chat (like Claude Code)
   bhavya-code "your instructions"   One-shot autonomous execution mode
   bhavya-code --bridge              Start loopback WebSocket terminal bridge (ws://127.0.0.1:4193)
+  bhavya-code --serve               Start local OpenAI-compatible API gateway (http://127.0.0.1:4194/v1)
+  bhavya-code doctor                Inspect env files, API key pools & shadowed config
 
 ${c.bold}Commands:${c.reset}
   /help       Show help
   /model      View all available AI models & switch by number
+  /doctor     Run environment & API key pool diagnostics
   /login      Sign in with your Bhavya AI account (syncs keys from web)
   /whoami     Check currently logged-in account
   /logout     Sign out of your Bhavya AI account
@@ -275,6 +320,12 @@ ${c.bold}Commands:${c.reset}
   /clear      Clear conversation history
   /exit       Exit CLI
 `);
+    process.exit(0);
+  }
+
+  if (oneShotPrompt === "doctor" || oneShotPrompt === "/doctor" || oneShotPrompt === "--doctor") {
+    const report = collectDoctorReport(cwd);
+    console.log(`\n${formatDoctorReport(report)}\n`);
     process.exit(0);
   }
 
@@ -470,12 +521,18 @@ ${c.bold}Available Providers:${c.reset}
   - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
   - ${c.cyan}nvidia${c.reset}      (Nemotron 3 Ultra 550B)
   - ${c.cyan}orcarouter${c.reset}  (Smart Router & Free models)
+  - ${c.cyan}cerebras${c.reset}    (Wafer-scale Llama 3.3 70B & Qwen 3)
+  - ${c.cyan}mistral${c.reset}     (Mistral Large, Small & Codestral)
 
 Usage: ${c.cyan}/provider groq${c.reset}
 `);
         continue;
       }
-      if (["groq", "gemini", "nvidia", "openrouter", "orcarouter"].includes(chosen)) {
+      if (
+        ["groq", "gemini", "nvidia", "openrouter", "orcarouter", "cerebras", "mistral"].includes(
+          chosen,
+        )
+      ) {
         const provider = chosen as CliConfig["provider"];
         const defaultModel = DEFAULT_CLI_MODELS[provider];
         saveGlobalKey("BHAVYA_PROVIDER", provider);
@@ -489,7 +546,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         );
       } else {
         console.log(
-          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, or orcarouter.${c.reset}\n`,
+          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, orcarouter, cerebras, or mistral.${c.reset}\n`,
         );
       }
       continue;
@@ -594,11 +651,18 @@ Usage: ${c.cyan}/provider groq${c.reset}
       continue;
     }
 
+    if (activeInput === "/doctor" || activeInput === "doctor") {
+      const report = collectDoctorReport(cwd);
+      console.log(`\n${formatDoctorReport(report)}\n`);
+      continue;
+    }
+
     if (activeInput === "/help") {
       console.log(`
 ${c.bold}Available Commands:${c.reset}
   ${c.cyan}/${c.reset}         - Open interactive command palette (dropdown)
   ${c.cyan}/model${c.reset}    - View all available AI models & switch by number
+  ${c.cyan}/doctor${c.reset}   - Run environment & API key pool diagnostics
   ${c.cyan}/login${c.reset}    - Sign in with Bhavya AI account (syncs keys from web)
   ${c.cyan}/status${c.reset}   - Display current workspace, provider, and model
   ${c.cyan}/summary${c.reset}  - Quick project architecture & git status summary

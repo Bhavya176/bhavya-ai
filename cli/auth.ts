@@ -176,6 +176,8 @@ export async function loginWithSupabase(
         else if (provider === "nvidia") envVar = "NVIDIA_API_KEY";
         else if (provider === "openrouter") envVar = "OPENROUTER_API_KEY";
         else if (provider === "orcarouter") envVar = "ORCAROUTER_API_KEY";
+        else if (provider === "cerebras") envVar = "CEREBRAS_API_KEY";
+        else if (provider === "mistral") envVar = "MISTRAL_API_KEY";
 
         if (envVar) {
           saveGlobalKey(envVar, resolvedKey);

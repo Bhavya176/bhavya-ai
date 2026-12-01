@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { ChatMessage, Conversation, Folder, MessageVersion } from "./types";
+import type { ReasoningEffort } from "./reasoningControl";
 import { DEFAULT_MODEL_ID } from "./models";
 import { indexedDbStorage } from "./indexedDbStorage";
 
@@ -24,6 +25,8 @@ interface ChatState {
   setSystemPrompt: (conversationId: string, prompt: string) => void;
   setTemperature: (conversationId: string, temperature: number) => void;
   setMaxTokens: (conversationId: string, maxTokens: number) => void;
+  setReasoningEffort: (conversationId: string, reasoningEffort: ReasoningEffort) => void;
+  setResponseFormatJson: (conversationId: string, responseFormatJson: boolean) => void;
   setFolder: (conversationId: string, folderId: string | null) => void;
   setAgent: (conversationId: string, agentId: string | null) => void;
   // Branching: save the current content as a variant, or restore a variant
@@ -232,6 +235,20 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({
           conversations: s.conversations.map((c) =>
             c.id === conversationId ? { ...c, maxTokens } : c,
+          ),
+        })),
+
+      setReasoningEffort: (conversationId, reasoningEffort) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, reasoningEffort } : c,
+          ),
+        })),
+
+      setResponseFormatJson: (conversationId, responseFormatJson) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, responseFormatJson } : c,
           ),
         })),
 

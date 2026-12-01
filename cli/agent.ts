@@ -1,6 +1,7 @@
 import { CLI_TOOLS, executeCliTool, type ConfirmToolAction } from "./tools.js";
 import { getSystemPrompt } from "./prompts.js";
 import type { CliConfig } from "./config.js";
+import { rescueInlineToolCalls, toRescueSpecs } from "../src/lib/toolCallRescue.js";
 
 export interface Message {
   role: "system" | "user" | "assistant" | "tool";
@@ -122,6 +123,22 @@ export class AgentSession {
           },
         };
       }
+      case "cerebras":
+        return {
+          url: "https://api.cerebras.ai/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+          },
+        };
+      case "mistral":
+        return {
+          url: "https://api.mistral.ai/v1/chat/completions",
+          headers: {
+            Authorization: `Bearer ${this.config.apiKey}`,
+            "Content-Type": "application/json",
+          },
+        };
     }
   }
 
@@ -169,6 +186,25 @@ export class AgentSession {
 
       if (!message) {
         throw new Error("No response message returned from model.");
+      }
+
+      if (
+        (!message.tool_calls || message.tool_calls.length === 0) &&
+        typeof message.content === "string" &&
+        message.content.length > 0
+      ) {
+        const rescued = rescueInlineToolCalls(message.content, toRescueSpecs(CLI_TOOLS));
+        if (rescued.toolCalls.length > 0) {
+          message.tool_calls = rescued.toolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function" as const,
+            function: {
+              name: tc.name,
+              arguments: tc.argsJson,
+            },
+          }));
+          message.content = rescued.cleanText || null;
+        }
       }
 
       this.messages.push(message);

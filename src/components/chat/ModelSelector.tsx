@@ -24,6 +24,7 @@ import { useAllModels } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useModelHealth } from "@/lib/useModelHealth";
 import { getModelStatus } from "@/lib/modelHealthAndFallback";
+import { computeQuotaSnapshot, useProviderQuotaStore } from "@/lib/providerQuota";
 import { cn } from "@/lib/utils";
 
 interface ModelSelectorProps {
@@ -81,6 +82,30 @@ const CATEGORIES: CategoryConfig[] = [
     description: "High-performance enterprise accelerated models via NVIDIA NIM",
     tag: "Enterprise NIM",
   },
+  {
+    id: "cerebras",
+    label: "Cerebras",
+    icon: "🧠",
+    badgeStyle: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30",
+    description: "Wafer-scale ultra-fast inference (2,000+ tok/s & 14.4K RPD free)",
+    tag: "Wafer-Scale",
+  },
+  {
+    id: "mistral",
+    label: "Mistral",
+    icon: "🌪️",
+    badgeStyle: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30",
+    description: "Mistral Large, Small & Codestral on La Plateforme free tier",
+    tag: "European AI",
+  },
+  {
+    id: "custom",
+    label: "Custom",
+    icon: "🔌",
+    badgeStyle: "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/30",
+    description: "Any OpenAI-compatible API, Together, Fireworks, Ollama, or LM Studio",
+    tag: "BYO Endpoint",
+  },
 ];
 
 export function ModelSelector({ value, onChange }: ModelSelectorProps) {
@@ -136,6 +161,9 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
       groq: 0,
       openrouter: 0,
       nvidia: 0,
+      cerebras: 0,
+      mistral: 0,
+      custom: 0,
     };
     for (const m of visible) {
       if (counts[m.provider] !== undefined) {
@@ -418,6 +446,11 @@ function ModelCard({
   onHide?: () => void;
 }) {
   const healthInfo = getModelStatus(model.id, health);
+  const usageEvents = useProviderQuotaStore((s) => s.usageEvents[model.id]);
+  const keyPoolCount = useSettingsStore((s) =>
+    Math.max(1, s.apiKeyPools[model.provider]?.length || (s.apiKeys[model.provider] ? 1 : 0)),
+  );
+  const quota = computeQuotaSnapshot(model, usageEvents, keyPoolCount);
 
   return (
     <div
@@ -462,20 +495,25 @@ function ModelCard({
               {model.badge}
             </span>
           )}
-          {model.rpd !== undefined && (
+          {(quota.rpdLimit ?? model.rpd) !== undefined && (
             <span
               className={cn(
                 "rounded px-1.5 py-0.2 text-[9px] font-mono border",
-                model.rpd >= 500
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                  : "bg-muted text-muted-foreground border-border/60",
+                quota.exhausted
+                  ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                  : quota.remainingRatio <= 0.25
+                    ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                    : (quota.rpdLimit ?? model.rpd ?? 0) >= 500
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                      : "bg-muted text-muted-foreground border-border/60",
               )}
-              title={`Free tier limit: ${model.rpm ?? "?"} RPM · ${model.tpm ?? "?"} TPM · ${model.rpd.toLocaleString()} RPD`}
+              title={`Daily quota: ${quota.rpdUsed.toLocaleString()}/${(quota.rpdLimit ?? model.rpd ?? 0).toLocaleString()} RPD${keyPoolCount > 1 ? ` (${keyPoolCount} pooled keys)` : ""} · ${model.rpm ? `${model.rpm * Math.max(1, keyPoolCount)} RPM` : "? RPM"} · ${model.tpm ?? "?"} TPM`}
             >
-              {model.rpm ? `${model.rpm} RPM · ` : ""}
-              {model.rpd >= 1000
-                ? `${(model.rpd / 1000).toFixed(1).replace(/\.0$/, "")}K`
-                : model.rpd}{" "}
+              {model.rpm ? `${model.rpm * Math.max(1, keyPoolCount)} RPM · ` : ""}
+              {quota.rpdUsed > 0 ? `${quota.rpdUsed}/` : ""}
+              {(quota.rpdLimit ?? model.rpd ?? 0) >= 1000
+                ? `${((quota.rpdLimit ?? model.rpd ?? 0) / 1000).toFixed(1).replace(/\.0$/, "")}K`
+                : (quota.rpdLimit ?? model.rpd)}{" "}
               RPD
             </span>
           )}

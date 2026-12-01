@@ -1,17 +1,147 @@
-// Heuristic auto-router: pick the cheapest capable model for a given prompt
-// and attachments. Runs entirely client-side, no extra API cost.
-import type { ModelDef } from "./models";
+// Heuristic & strategy-driven auto-router: pick the optimal model for a given prompt,
+// attachments, live telemetry, Elo ratings, health status, and remaining 4D quota.
+import type { ModelDef, Provider } from "./models";
+import type { RoutingStrategy } from "./settingsStore";
+import type { LeaderboardState } from "./leaderboardStore";
+import { computeQuotaSnapshot, useProviderQuotaStore } from "./providerQuota";
+import type { ModelHealth } from "./useModelHealth";
 import type { MessageImage } from "./types";
+
+export const ROUTING_STRATEGY_LABELS: Record<RoutingStrategy, string> = {
+  balanced: "Balanced",
+  fastest: "Fastest",
+  smartest: "Smartest",
+  reliable: "Reliable",
+  "high-quota": "High Quota",
+};
 
 interface RouteInput {
   prompt: string;
   images?: MessageImage[];
   models: ModelDef[];
+  strategy?: RoutingStrategy;
+  apiKeys?: Partial<Record<Provider, string>>;
+  health?: ModelHealth | null;
+  leaderboard?: LeaderboardState | null;
+  respectQuota?: boolean;
 }
 
 interface RouteResult {
   modelId: string;
   reason: string;
+}
+
+function getRemainingRpd(model: ModelDef): number {
+  const usage = useProviderQuotaStore.getState().usageEvents[model.id] ?? [];
+  const snap = computeQuotaSnapshot(model, usage, 1);
+  if (snap.rpdLimit !== undefined) {
+    return Math.max(0, snap.rpdLimit - snap.rpdUsed);
+  }
+  return model.rpd ?? 100;
+}
+
+function isQuotaExhausted(model: ModelDef): boolean {
+  const usage = useProviderQuotaStore.getState().usageEvents[model.id] ?? [];
+  return computeQuotaSnapshot(model, usage, 1).exhausted;
+}
+
+function isAccessibleModel(
+  model: ModelDef,
+  apiKeys?: Partial<Record<Provider, string>>,
+  health?: ModelHealth | null,
+): boolean {
+  if (apiKeys && !apiKeys[model.provider]) {
+    const serverFree =
+      (model.provider === "openrouter" &&
+        (model.id === "openrouter/free" || model.modelId.endsWith(":free"))) ||
+      (model.provider === "orcarouter" &&
+        (model.id === "orcarouter/free" || model.modelId.endsWith("-free")));
+    if (!serverFree) return false;
+  }
+  const healthEntry = health?.models?.[model.id] ?? health?.models?.[model.modelId];
+  if (healthEntry && healthEntry.ok === false && healthEntry.status !== 401) {
+    return false;
+  }
+  return true;
+}
+
+function pickByStrategy(
+  pool: ModelDef[],
+  strategy: Exclude<RoutingStrategy, "balanced">,
+  opts: {
+    codingIntent: boolean;
+    reasoningIntent: boolean;
+    leaderboard?: LeaderboardState | null;
+    health?: ModelHealth | null;
+  },
+): { model: ModelDef; reason: string } | null {
+  if (pool.length === 0) return null;
+
+  const scored = pool.map((m) => {
+    let score = 0;
+    const telemetry = opts.leaderboard?.telemetry?.[m.id];
+    const elo = opts.leaderboard?.models?.[m.id]?.rating ?? 1000;
+    const h = opts.health?.models?.[m.id] ?? opts.health?.models?.[m.modelId];
+
+    if (strategy === "fastest") {
+      if (telemetry?.avgTtftMs) {
+        score += Math.max(0, 4000 - telemetry.avgTtftMs) / 25;
+        score += (telemetry.avgTokensPerSec ?? 0) * 1.2;
+      }
+      if (m.provider === "groq") score += 90;
+      if (m.badge === "Fast") score += 55;
+      if (/flash|lightning|mini|lite|nano|2\.6b|4b|8b/i.test(m.id)) score += 35;
+      if (m.rpm) score += Math.min(40, m.rpm);
+    } else if (strategy === "smartest") {
+      score += (elo - 1000) * 0.6;
+      if (
+        m.badge === "Reasoning" ||
+        m.badge === "Flagship" ||
+        m.badge === "Best Quality" ||
+        /r1|thinking|reason|hy4|ultra-550b|gpt-oss-120b|hydrogen/i.test(m.id)
+      ) {
+        score += 65;
+      }
+      if (opts.codingIntent && /coder|deepseek|qwen|hy3|hy4|gpt-oss-120b/i.test(m.id)) {
+        score += 60;
+      }
+      if (
+        opts.reasoningIntent &&
+        /r1|hy4|ultra-550b|gpt-oss-120b|hydrogen|3\.8-flash/i.test(m.id)
+      ) {
+        score += 55;
+      }
+    } else if (strategy === "reliable") {
+      if (h?.ok === true) score += 100;
+      else if (h?.ok === false) score -= 200;
+      if (m.provider === "openrouter" && (m.badge === "100% Free" || m.id === "openrouter/free")) {
+        score += 45;
+      }
+      if (m.provider === "groq" || m.id === "gemini/gemini-3.5-flash-lite") score += 35;
+      if (m.rpd) score += Math.min(50, Math.log10(Math.max(1, m.rpd)) * 12);
+    } else if (strategy === "high-quota") {
+      const rem = getRemainingRpd(m);
+      score += Math.log10(Math.max(1, rem) + 1) * 55;
+      if (m.rpm) score += Math.min(45, m.rpm);
+      if (m.badge === "100% Free") score += 25;
+    }
+
+    // Small quality tie-breaker when metrics are identical
+    if (m.badge === "100% Free" || m.id === "openrouter/free") score += 4;
+    return { m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored[0]?.m;
+  if (!top) return null;
+
+  const reasonByStrategy: Record<Exclude<RoutingStrategy, "balanced">, string> = {
+    fastest: "fastest strategy → lowest latency / high-TPS model",
+    smartest: "smartest strategy → highest capability / Elo tier",
+    reliable: "reliable strategy → verified healthy & resilient model",
+    "high-quota": "high-quota strategy → largest remaining daily budget",
+  };
+  return { model: top, reason: reasonByStrategy[strategy] };
 }
 
 /** Find the first model whose id contains any of the keywords. */
@@ -27,9 +157,24 @@ function pick(models: ModelDef[], candidates: string[]): ModelDef | undefined {
   return undefined;
 }
 
-export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
+export function autoRoute({
+  prompt,
+  images,
+  models,
+  strategy = "balanced",
+  apiKeys,
+  health,
+  leaderboard,
+  respectQuota = false,
+}: RouteInput): RouteResult {
   const p = prompt.trim().toLowerCase();
   const tokens = p.split(/\s+/).filter(Boolean).length;
+
+  const nonImageOutputModels = models.filter((m) => !m.isImage);
+  const eligibleModels = nonImageOutputModels.filter(
+    (m) => isAccessibleModel(m, apiKeys, health) && (!respectQuota || !isQuotaExhausted(m)),
+  );
+  const workingModels = eligibleModels.length > 0 ? eligibleModels : models;
 
   // 1) Image intent → multimodal / tool capable model
   const imageIntent =
@@ -47,6 +192,23 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
 
   // 2) Vision (attached images, non-image-gen) → multimodal
   if (images && images.length > 0) {
+    if (strategy !== "balanced") {
+      const visionPool = workingModels.filter((m) =>
+        /gemini|vision|vl|gemma-4|openrouter\/free/i.test(m.id),
+      );
+      const picked = pickByStrategy(visionPool, strategy, {
+        codingIntent: false,
+        reasoningIntent: false,
+        leaderboard,
+        health,
+      });
+      if (picked) {
+        return {
+          modelId: picked.model.id,
+          reason: `image attached (${picked.reason})`,
+        };
+      }
+    }
     const m = pick(models, [
       "gemini/gemini-3.8-flash",
       "gemini/gemini-3.6-flash",
@@ -59,11 +221,28 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
     if (m) return { modelId: m.id, reason: "image attached → multimodal vision" };
   }
 
-  // 3) Coding-heavy → coder / strong reasoner
   const codingIntent =
     /```|\bcode\b|\bfunction\b|\bclass\b|\bcompile\b|\bdebug\b|\brefactor\b|\bstack trace\b|\btypescript\b|\bpython\b|\bjava(script)?\b|\brust\b|\bgolang\b|\bregex\b|\bsql\b|\balgorithm\b/.test(
       p,
     );
+  const reasoningIntent =
+    /\b(prove|derive|analy[sz]e|reason(ing)?|step[- ]by[- ]step|explain why|research|compare|trade[- ]off)\b/.test(
+      p,
+    ) || tokens > 120;
+
+  if (strategy !== "balanced") {
+    const picked = pickByStrategy(workingModels, strategy, {
+      codingIntent,
+      reasoningIntent,
+      leaderboard,
+      health,
+    });
+    if (picked) {
+      return { modelId: picked.model.id, reason: picked.reason };
+    }
+  }
+
+  // 3) Coding-heavy → coder / strong reasoner
   if (codingIntent) {
     const m = pick(models, [
       "openrouter/qwen-2.5-coder-32b",
@@ -80,10 +259,6 @@ export function autoRoute({ prompt, images, models }: RouteInput): RouteResult {
   }
 
   // 4) Complex reasoning / long analysis → Pro-tier
-  const reasoningIntent =
-    /\b(prove|derive|analy[sz]e|reason(ing)?|step[- ]by[- ]step|explain why|research|compare|trade[- ]off)\b/.test(
-      p,
-    ) || tokens > 120;
   if (reasoningIntent) {
     const m = pick(models, [
       "orcarouter/tencent-hy4-preview",
