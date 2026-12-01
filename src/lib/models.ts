@@ -2,7 +2,7 @@
 // Each model has a provider routing key consumed by the server function.
 
 export type Provider =
-  "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "cerebras" | "mistral" | "custom";
+  "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "mistral" | "custom";
 
 export interface ModelDef {
   id: string; // unique id used in UI + API
@@ -25,7 +25,6 @@ export const PROVIDER_LABELS: Record<Provider, string> = {
   nvidia: "NVIDIA NIM",
   gemini: "Google Gemini",
   orcarouter: "OrcaRouter",
-  cerebras: "Cerebras",
   mistral: "Mistral AI",
   custom: "Custom Endpoint",
 };
@@ -49,11 +48,6 @@ export const PROVIDER_KEY_HELP: Record<
   orcarouter: {
     url: "https://www.orcarouter.ai/console/api-keys",
     envVar: "ORCAROUTER_API_KEY",
-    needsUserKey: true,
-  },
-  cerebras: {
-    url: "https://cloud.cerebras.ai/",
-    envVar: "CEREBRAS_API_KEY",
     needsUserKey: true,
   },
   mistral: {
@@ -566,41 +560,6 @@ export const MODELS: ModelDef[] = [
     badge: "Free",
   },
 
-  // ---- Cerebras free tier (wafer-scale ultra-fast inference) ----
-  {
-    id: "cerebras/llama-3.3-70b",
-    label: "Llama 3.3 70B (Cerebras)",
-    provider: "cerebras",
-    modelId: "llama-3.3-70b",
-    description: "Wafer-scale Llama 3.3 70B at 2,000+ tok/s · 30 RPM / 14.4K RPD",
-    badge: "Ultra Fast",
-    rpm: 30,
-    rpd: 14400,
-    tpm: "60K",
-  },
-  {
-    id: "cerebras/qwen-3-32b",
-    label: "Qwen 3 32B (Cerebras)",
-    provider: "cerebras",
-    modelId: "qwen-3-32b",
-    description: "High-speed Qwen 3 32B for coding & math · 30 RPM / 14.4K RPD",
-    badge: "Fast",
-    rpm: 30,
-    rpd: 14400,
-    tpm: "60K",
-  },
-  {
-    id: "cerebras/llama3.1-8b",
-    label: "Llama 3.1 8B (Cerebras)",
-    provider: "cerebras",
-    modelId: "llama3.1-8b",
-    description: "Instant lightweight Llama 3.1 8B · 30 RPM / 14.4K RPD",
-    badge: "Instant",
-    rpm: 30,
-    rpd: 14400,
-    tpm: "60K",
-  },
-
   // ---- Mistral AI La Plateforme free tier ----
   {
     id: "mistral/mistral-large-latest",
@@ -660,16 +619,7 @@ export function getModel(id: string): ModelDef {
   const [providerSlug, ...rest] = id.split("/");
   const provider =
     (
-      [
-        "openrouter",
-        "groq",
-        "nvidia",
-        "gemini",
-        "orcarouter",
-        "cerebras",
-        "mistral",
-        "custom",
-      ] as Provider[]
+      ["openrouter", "groq", "nvidia", "gemini", "orcarouter", "mistral", "custom"] as Provider[]
     ).find((p) => p === providerSlug) ?? "openrouter";
   const tail = rest.join("/") || id;
   const label = tail

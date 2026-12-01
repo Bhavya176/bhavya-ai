@@ -4,8 +4,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { MODELS as APP_MODELS } from "../src/lib/models.js";
 
-export type CliProvider =
-  "groq" | "gemini" | "openrouter" | "nvidia" | "orcarouter" | "cerebras" | "mistral";
+export type CliProvider = "groq" | "gemini" | "openrouter" | "nvidia" | "orcarouter" | "mistral";
 
 export interface CliConfig {
   provider: CliProvider;
@@ -25,11 +24,10 @@ export interface CliModelEntry {
 const PROVIDER_SORT_ORDER: Record<string, number> = {
   groq: 1,
   gemini: 2,
-  cerebras: 3,
-  mistral: 4,
-  nvidia: 5,
-  openrouter: 6,
-  orcarouter: 7,
+  mistral: 3,
+  nvidia: 4,
+  openrouter: 5,
+  orcarouter: 6,
 };
 
 /**
@@ -84,7 +82,6 @@ export const DEFAULT_CLI_MODELS: Record<CliConfig["provider"], string> = {
   nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
   openrouter: "openrouter/free",
   orcarouter: "orcarouter/free",
-  cerebras: "llama-3.3-70b",
   mistral: "mistral-small-latest",
 };
 
@@ -139,7 +136,6 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
   const openRouterKey = getEnv("OPENROUTER_API_KEY");
   const nvidiaKey = getEnv("NVIDIA_API_KEY");
   const orcaRouterKey = getEnv("ORCAROUTER_API_KEY");
-  const cerebrasKey = getEnv("CEREBRAS_API_KEY");
   const mistralKey = getEnv("MISTRAL_API_KEY");
   const orcaRouterBaseUrl = getEnv("ORCAROUTER_BASE_URL") || "https://api.orcarouter.ai/v1";
   const preferredProvider = getEnv("BHAVYA_PROVIDER")?.toLowerCase();
@@ -152,7 +148,6 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
   }> = [
     { provider: "groq", apiKey: groqKey },
     { provider: "gemini", apiKey: geminiKey },
-    { provider: "cerebras", apiKey: cerebrasKey },
     { provider: "mistral", apiKey: mistralKey },
     { provider: "openrouter", apiKey: openRouterKey },
     { provider: "nvidia", apiKey: nvidiaKey },
@@ -193,9 +188,6 @@ export function detectProviderFromKey(key: string): {
   }
   if (trimmed.startsWith("sk-orca-") || trimmed.startsWith("orca-")) {
     return { provider: "orcarouter", envVar: "ORCAROUTER_API_KEY" };
-  }
-  if (trimmed.startsWith("csk-")) {
-    return { provider: "cerebras", envVar: "CEREBRAS_API_KEY" };
   }
   return { provider: "groq", envVar: "GROQ_API_KEY" };
 }

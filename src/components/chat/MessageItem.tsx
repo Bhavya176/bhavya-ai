@@ -1,4 +1,4 @@
-import { useState, useMemo, memo } from "react";
+import { useState, useMemo, useRef, memo } from "react";
 import {
   Check,
   Copy,
@@ -22,8 +22,14 @@ import {
   ChevronDown,
   ChevronUp,
   Table,
+  Zap,
+  ShieldCheck,
+  ShieldAlert,
+  Loader2,
+  MessageSquarePlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   DropdownMenu,
@@ -38,6 +44,14 @@ import { ToolCallList } from "./ToolCallList";
 import { useSpeechSynthesis } from "@/lib/voice";
 import { getModel } from "@/lib/models";
 import { useAllModels } from "@/lib/dynamicModels";
+import {
+  deriveSmartFollowUps,
+  MICRO_ACTIONS,
+  pickFastMicroActionModel,
+  type MicroActionDef,
+} from "@/lib/microActions";
+import { streamChat } from "@/lib/streamChat";
+import { useSettingsStore } from "@/lib/settingsStore";
 import type { ChatMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +64,7 @@ interface MessageItemProps {
   onBranch?: (message: ChatMessage) => void;
   onRetryWithModel?: (message: ChatMessage, modelId: string) => void;
   onSwitchVariant?: (messageId: string, direction: "prev" | "next") => void;
+  onFollowUp?: (prompt: string) => void;
 }
 
 export const MessageItem = memo(function MessageItem({
@@ -61,12 +76,27 @@ export const MessageItem = memo(function MessageItem({
   onBranch,
   onRetryWithModel,
   onSwitchVariant,
+  onFollowUp,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
+  const [microOutput, setMicroOutput] = useState<{
+    label: string;
+    text: string;
+    loading: boolean;
+  } | null>(null);
+  const [sideAskOpen, setSideAskOpen] = useState(false);
+  const [sideQuestion, setSideQuestion] = useState("");
+  const [sideAnswer, setSideAnswer] = useState<{
+    question: string;
+    text: string;
+    loading: boolean;
+  } | null>(null);
+  const sideAbortRef = useRef<AbortController | null>(null);
   const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
   const allModels = useAllModels();
+  const apiKeys = useSettingsStore((s) => s.apiKeys);
   const isUser = message.role === "user";
 
   const { cleanContent, reasoning } = useMemo(() => {
@@ -87,6 +117,96 @@ export const MessageItem = memo(function MessageItem({
 
     return { cleanContent: rawContent, reasoning: rawReasoning };
   }, [message.content, message.reasoning]);
+
+  const smartFollowUps = useMemo(() => {
+    if (isUser || !isLast || isStreaming) return [];
+    return deriveSmartFollowUps(cleanContent);
+  }, [isUser, isLast, isStreaming, cleanContent]);
+
+  const runMicroAction = async (action: MicroActionDef) => {
+    if (!cleanContent) return;
+    sideAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sideAbortRef.current = ctrl;
+    const baseModel = getModel(message.modelId || "");
+    const target = pickFastMicroActionModel(baseModel, allModels, apiKeys);
+    setMicroOutput({ label: `${action.label} (${target.label})`, text: "", loading: true });
+
+    let acc = "";
+    const res = await streamChat({
+      provider: target.provider,
+      modelId: target.modelId,
+      systemPrompt: action.instruction,
+      messages: [
+        {
+          id: `micro-${message.id}`,
+          role: "user",
+          content: cleanContent.slice(0, 6000),
+          createdAt: Date.now(),
+        },
+      ],
+      temperature: 0.2,
+      maxTokens: 700,
+      reasoningEffort: "off",
+      apiKey: apiKeys[target.provider],
+      signal: ctrl.signal,
+      onDelta: (chunk) => {
+        acc += chunk;
+        setMicroOutput({ label: `${action.label} (${target.label})`, text: acc, loading: true });
+      },
+    });
+    if (!ctrl.signal.aborted) {
+      setMicroOutput({
+        label: `${action.label} (${target.label})`,
+        text: res.ok ? acc || "Done." : `⚠️ ${res.error || "Unable to transform reply"}`,
+        loading: false,
+      });
+    }
+  };
+
+  const runSideAsk = async () => {
+    const q = sideQuestion.trim();
+    if (!q || !cleanContent) return;
+    sideAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    sideAbortRef.current = ctrl;
+    const baseModel = getModel(message.modelId || "");
+    const target = pickFastMicroActionModel(baseModel, allModels, apiKeys);
+    setSideAnswer({ question: q, text: "", loading: true });
+    setSideQuestion("");
+
+    let acc = "";
+    const res = await streamChat({
+      provider: target.provider,
+      modelId: target.modelId,
+      systemPrompt:
+        "Answer the user's quick side question concisely using ONLY the provided reference message context. Keep it focused and under 180 words.",
+      messages: [
+        {
+          id: `side-ctx-${message.id}`,
+          role: "user",
+          content: `Reference answer:\n${cleanContent.slice(0, 4500)}\n\nSide question: ${q}`,
+          createdAt: Date.now(),
+        },
+      ],
+      temperature: 0.3,
+      maxTokens: 500,
+      reasoningEffort: "off",
+      apiKey: apiKeys[target.provider],
+      signal: ctrl.signal,
+      onDelta: (chunk) => {
+        acc += chunk;
+        setSideAnswer({ question: q, text: acc, loading: true });
+      },
+    });
+    if (!ctrl.signal.aborted) {
+      setSideAnswer({
+        question: q,
+        text: res.ok ? acc || "No response." : `⚠️ ${res.error || "Side ask failed"}`,
+        loading: false,
+      });
+    }
+  };
 
   const copy = async () => {
     try {
@@ -241,6 +361,38 @@ export const MessageItem = memo(function MessageItem({
             {message.citations && message.citations.length > 0 && (
               <Citations items={message.citations} />
             )}
+            {!isUser && message.verification && (
+              <div
+                className={cn(
+                  "mt-2.5 flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]",
+                  message.verification.status === "caution"
+                    ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    : message.verification.status === "checking"
+                      ? "border-border/60 bg-muted/40 text-muted-foreground"
+                      : "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+                )}
+              >
+                {message.verification.status === "caution" ? (
+                  <ShieldAlert className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                ) : message.verification.status === "checking" ? (
+                  <Loader2 className="h-3.5 w-3.5 mt-0.5 shrink-0 animate-spin" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                )}
+                <div className="min-w-0 flex-1 leading-snug">
+                  <span className="font-semibold">
+                    {message.verification.status === "checking"
+                      ? `Cross-checking with ${message.verification.verifierLabel}`
+                      : message.verification.status === "caution"
+                        ? `Note from ${message.verification.verifierLabel}: `
+                        : `Verified by ${message.verification.verifierLabel}: `}
+                  </span>
+                  {message.verification.status !== "checking" && (
+                    <span>{message.verification.summary}</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -341,6 +493,34 @@ export const MessageItem = memo(function MessageItem({
             {!isUser && message.modelLabel && (
               <span className="ml-1 text-[11px] uppercase tracking-wide">{message.modelLabel}</span>
             )}
+            {!isUser && message.latencyStats && (
+              <span
+                className="ml-1 inline-flex items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                title={`Time to first token: ${message.latencyStats.ttftMs}ms · Throughput: ${message.latencyStats.tokensPerSec} tok/s`}
+              >
+                <Zap className="h-2.5 w-2.5" />
+                {(message.latencyStats.ttftMs / 1000).toFixed(2)}s
+                {message.latencyStats.tokensPerSec > 0
+                  ? ` · ${Math.round(message.latencyStats.tokensPerSec)} t/s`
+                  : ""}
+                {message.latencyStats.racedFrom ? ` · won race` : ""}
+              </span>
+            )}
+            {!isUser && message.cachedHit && (
+              <span className="ml-1 inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400 border border-sky-500/20">
+                <span>Instant Cache</span>
+                {onRegenerate && isLast && (
+                  <button
+                    type="button"
+                    onClick={onRegenerate}
+                    className="underline hover:text-sky-500 ml-0.5"
+                    title="Re-run live from AI model"
+                  >
+                    Refresh live
+                  </button>
+                )}
+              </span>
+            )}
             {!isUser && onSwitchVariant && message.variants && message.variants.length > 0 && (
               <div className="ml-1 flex items-center gap-0.5 text-[11px] text-muted-foreground">
                 <Button
@@ -364,6 +544,130 @@ export const MessageItem = memo(function MessageItem({
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
                 </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 1-Click Micro-Actions & Non-Polluting Side Ask */}
+        {!isUser && !editing && !(isStreaming && isLast) && cleanContent.length >= 60 && (
+          <div className="mt-2 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {MICRO_ACTIONS.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={() => void runMicroAction(act)}
+                  className="rounded-full border border-border/60 bg-background/70 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:text-foreground hover:border-primary/40 hover:bg-accent/60 transition-colors cursor-pointer"
+                >
+                  {act.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setSideAskOpen((v) => !v)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer",
+                  sideAskOpen
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border/60 bg-background/70 text-muted-foreground hover:text-foreground hover:border-primary/40",
+                )}
+                title="Ask a side question without adding tokens to the main thread"
+              >
+                <MessageSquarePlus className="h-3 w-3" />
+                <span>Side Ask</span>
+              </button>
+            </div>
+
+            {microOutput && (
+              <div className="rounded-xl border border-border/70 bg-muted/25 p-3 text-xs space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    {microOutput.loading && <Loader2 className="h-3 w-3 animate-spin" />}
+                    {microOutput.label}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sideAbortRef.current?.abort();
+                      setMicroOutput(null);
+                    }}
+                    className="hover:text-foreground"
+                    title="Close"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {microOutput.text && (
+                  <div className="prose-chat text-xs">
+                    <Markdown content={microOutput.text} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sideAskOpen && (
+              <div className="rounded-xl border border-primary/25 bg-muted/20 p-2.5 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={sideQuestion}
+                    onChange={(e) => setSideQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void runSideAsk();
+                      }
+                    }}
+                    placeholder="Ask a quick side question (keeps main chat context clean)…"
+                    className="h-7 text-xs flex-1"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={() => void runSideAsk()}
+                    disabled={!sideQuestion.trim()}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Ask
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7"
+                    onClick={() => {
+                      sideAbortRef.current?.abort();
+                      setSideAskOpen(false);
+                    }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+                {sideAnswer && (
+                  <div className="rounded-lg border border-border/50 bg-background/80 p-2 text-xs space-y-1">
+                    <div className="text-[10.5px] font-medium text-muted-foreground flex items-center gap-1.5">
+                      {sideAnswer.loading && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Q: {sideAnswer.question}</span>
+                    </div>
+                    <div className="prose-chat text-xs">
+                      <Markdown content={sideAnswer.text} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {smartFollowUps.length > 0 && onFollowUp && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                {smartFollowUps.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => onFollowUp(q)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-1 text-[11px] text-foreground/90 hover:bg-primary/10 hover:border-primary/40 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="h-2.5 w-2.5 text-primary shrink-0" />
+                    <span>{q}</span>
+                  </button>
+                ))}
               </div>
             )}
           </div>

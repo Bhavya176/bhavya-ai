@@ -8,7 +8,6 @@ describe("parseBulkEnvKeys", () => {
       'GEMINI_API_KEY="AIzaTestKeyPrimary123"',
       "GEMINI_API_KEY_2=AIzaTestKeySecondary456",
       "export GROQ_API_KEY='gsk_first_key_123,gsk_second_key_456'",
-      "CEREBRAS_API_KEY=csk-cerebras-789",
       "MISTRAL_API_KEY=mistral-secret-abc",
       "OPENAI_BASE_URL=https://api.together.xyz/v1",
       "OPENAI_MODEL=meta-llama/Llama-3.3-70B-Instruct-Turbo",
@@ -17,10 +16,9 @@ describe("parseBulkEnvKeys", () => {
     ].join("\n");
 
     const parsed = parseBulkEnvKeys(raw);
-    expect(parsed.keys).toHaveLength(7);
+    expect(parsed.keys).toHaveLength(6);
     expect(parsed.keys.filter((k) => k.provider === "gemini")).toHaveLength(2);
     expect(parsed.keys.filter((k) => k.provider === "groq")).toHaveLength(2);
-    expect(parsed.keys.find((k) => k.provider === "cerebras")?.key).toBe("csk-cerebras-789");
     expect(parsed.keys.find((k) => k.provider === "mistral")?.key).toBe("mistral-secret-abc");
     expect(parsed.keys.find((k) => k.provider === "custom")?.key).toBe("tok_custom_123");
     expect(parsed.customBaseUrl).toBe("https://api.together.xyz/v1");

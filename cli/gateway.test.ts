@@ -27,15 +27,14 @@ describe("CLI OpenAI Gateway & Doctor", () => {
       openrouter: [],
       nvidia: [],
       orcarouter: [],
-      cerebras: [{ key: "csk_1", cooldownUntil: 0 }],
-      mistral: [],
+      mistral: [{ key: "msk_1", cooldownUntil: 0 }],
     } as GatewayKeyPools;
 
-    expect(resolveTargetRoute("cerebras/llama-3.3-70b", pools, DEFAULT_CFG)).toEqual({
-      provider: "cerebras",
-      modelId: "llama-3.3-70b",
+    expect(resolveTargetRoute("mistral/mistral-small-latest", pools, DEFAULT_CFG)).toEqual({
+      provider: "mistral",
+      modelId: "mistral-small-latest",
     });
-    expect(resolveTargetRoute("llama-3.3-70b", pools, DEFAULT_CFG).provider).toBe("cerebras");
+    expect(resolveTargetRoute("mistral-small-latest", pools, DEFAULT_CFG).provider).toBe("mistral");
     expect(resolveTargetRoute("default", pools, DEFAULT_CFG)).toEqual({
       provider: "groq",
       modelId: "openai/gpt-oss-120b",
@@ -71,7 +70,6 @@ describe("CLI OpenAI Gateway & Doctor", () => {
       openrouter: [],
       nvidia: [],
       orcarouter: [],
-      cerebras: [],
       mistral: [],
     } as GatewayKeyPools;
 

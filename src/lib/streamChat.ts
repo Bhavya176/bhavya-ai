@@ -108,11 +108,120 @@ export interface StreamUsage {
   totalTokens: number;
 }
 
+export interface StreamMetrics {
+  ttftMs: number;
+  tokensPerSec: number;
+  durationMs: number;
+}
+
 export interface StreamChatResult {
   ok: boolean;
   error?: string;
   status?: number;
   usage?: StreamUsage;
+  metrics?: StreamMetrics;
+}
+
+const DIRECT_BYOK_URLS: Partial<Record<Provider, string>> = {
+  openrouter: "https://openrouter.ai/api/v1/chat/completions",
+  groq: "https://api.groq.com/openai/v1/chat/completions",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+  mistral: "https://api.mistral.ai/v1/chat/completions",
+};
+
+/**
+ * Builds a clean OpenAI-compatible payload & headers for direct-from-browser BYOK
+ * or local loopback endpoints without server round-trips.
+ */
+export function buildDirectOpenAiPayload(
+  body: Record<string, unknown>,
+  provider: string,
+  apiKey: string | undefined,
+): { headers: Record<string, string>; payload: Record<string, unknown> } {
+  const directMessages: Array<Record<string, unknown>> = [];
+  if (typeof body.systemPrompt === "string" && body.systemPrompt.trim()) {
+    directMessages.push({ role: "system", content: body.systemPrompt.trim() });
+  }
+  if (typeof body.searchContext === "string" && body.searchContext.trim()) {
+    directMessages.push({
+      role: "system",
+      content: "Web search context (cite inline with [n]):\n\n" + body.searchContext.trim(),
+    });
+  }
+  if (Array.isArray(body.messages)) {
+    for (const m of body.messages as Array<Record<string, unknown>>) {
+      if (m.role === "tool") {
+        directMessages.push({
+          role: "tool",
+          content: typeof m.content === "string" ? m.content : "",
+          tool_call_id: m.tool_call_id,
+          ...(m.name ? { name: m.name } : {}),
+        });
+        continue;
+      }
+      const images = Array.isArray(m.images) ? (m.images as Array<{ dataUrl?: string }>) : [];
+      const files = Array.isArray(m.files)
+        ? (m.files as Array<{ name?: string; extractedText?: string }>)
+        : [];
+      const textFiles = files.filter((f) => Boolean(f?.extractedText));
+      let content: unknown = typeof m.content === "string" ? m.content : "";
+      if (images.length > 0 || textFiles.length > 0) {
+        const parts: Array<Record<string, unknown>> = [];
+        if (typeof m.content === "string" && m.content.trim()) {
+          parts.push({ type: "text", text: m.content });
+        }
+        for (const f of textFiles) {
+          parts.push({
+            type: "text",
+            text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---`,
+          });
+        }
+        for (const img of images) {
+          if (img?.dataUrl) {
+            parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+          }
+        }
+        content = parts.length > 0 ? parts : "";
+      }
+      directMessages.push({
+        role: m.role,
+        content,
+        ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
+      });
+    }
+  }
+
+  const isImageModel = /image/i.test(String(body.modelId ?? ""));
+  const payload: Record<string, unknown> = {
+    model: body.modelId,
+    messages: directMessages,
+    stream: true,
+    ...(isImageModel ? { modalities: ["image", "text"] } : {}),
+    ...(typeof body.temperature === "number" ? { temperature: body.temperature } : {}),
+    ...(typeof body.maxTokens === "number" && body.maxTokens > 0 && !isImageModel
+      ? { max_tokens: body.maxTokens }
+      : {}),
+    ...(Array.isArray(body.tools) && body.tools.length > 0
+      ? { tools: body.tools, tool_choice: "auto" }
+      : {}),
+    ...(body.responseFormatJson && !isImageModel
+      ? { response_format: { type: "json_object" } }
+      : {}),
+    ...buildReasoningUpstreamPatch(
+      provider,
+      String(body.modelId ?? ""),
+      body.reasoningEffort as ReasoningEffort | undefined,
+    ),
+  };
+
+  const directHeaders: Record<string, string> = { "Content-Type": "application/json" };
+  if (apiKey) directHeaders["Authorization"] = `Bearer ${apiKey}`;
+  if (provider === "gemini" && apiKey) directHeaders["x-goog-api-key"] = apiKey;
+  if (provider === "openrouter") {
+    directHeaders["HTTP-Referer"] = "https://bhavya.ai";
+    directHeaders["X-Title"] = "Bhavya AI";
+  }
+  return { headers: directHeaders, payload };
 }
 
 export interface AccumulatedToolCall {
@@ -278,76 +387,96 @@ async function streamRoundWithSignal(
   finishReason?: string;
   toolCalls: AccumulatedToolCall[];
   usage?: StreamUsage;
+  metrics?: StreamMetrics;
 }> {
+  const roundStart = performance.now();
   let currentApiKey = apiKey;
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (currentApiKey) headers["x-user-api-key"] = currentApiKey;
-  // Attach Supabase session so /api/chat can authorize the user when using
-  // the server's API key (prevents anonymous credit drain).
-  try {
-    const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-  } catch {
-    /* ignore */
+
+  const customBaseUrl = typeof body.customBaseUrl === "string" ? body.customBaseUrl.trim() : "";
+  const isDirectLoopback = body.provider === "custom" && isLoopbackEndpointUrl(customBaseUrl);
+  const directProviderUrl =
+    typeof body.provider === "string" ? DIRECT_BYOK_URLS[body.provider as Provider] : undefined;
+  const hasPdfAttachments =
+    Array.isArray(body.messages) &&
+    (body.messages as Array<{ files?: Array<{ mimeType?: string; extractedText?: string }> }>).some(
+      (m) => m.files?.some((f) => f.mimeType === "application/pdf" && !f.extractedText),
+    );
+  const canTryDirectByok =
+    Boolean(currentApiKey) &&
+    Boolean(directProviderUrl) &&
+    !hasPdfAttachments &&
+    useSettingsStore.getState().directByokMode;
+
+  let directCorsFallback = false;
+
+  // Skip Supabase session lookup entirely when BYOK key or loopback is used to remove auth latency
+  if (!currentApiKey && !isDirectLoopback) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+    } catch {
+      /* ignore */
+    }
   }
 
   let resp: Response | null = null;
   const MAX_RETRIES = 2;
-  const customBaseUrl = typeof body.customBaseUrl === "string" ? body.customBaseUrl.trim() : "";
-  const isDirectLoopback = body.provider === "custom" && isLoopbackEndpointUrl(customBaseUrl);
-
-  const buildDirectLoopbackRequest = () => {
-    const cleanBase = customBaseUrl.replace(/\/+$/, "");
-    const url = cleanBase.endsWith("/chat/completions")
-      ? cleanBase
-      : `${cleanBase}/chat/completions`;
-    const directMessages: Array<Record<string, unknown>> = [];
-    if (typeof body.systemPrompt === "string" && body.systemPrompt.trim()) {
-      directMessages.push({ role: "system", content: body.systemPrompt.trim() });
-    }
-    if (Array.isArray(body.messages)) {
-      for (const m of body.messages as Array<Record<string, unknown>>) {
-        directMessages.push({
-          role: m.role,
-          content: typeof m.content === "string" ? m.content : "",
-          ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
-          ...(m.tool_call_id ? { tool_call_id: m.tool_call_id } : {}),
-          ...(m.name ? { name: m.name } : {}),
-        });
-      }
-    }
-    const payload: Record<string, unknown> = {
-      model: body.modelId,
-      messages: directMessages,
-      stream: true,
-      ...(typeof body.temperature === "number" ? { temperature: body.temperature } : {}),
-      ...(typeof body.maxTokens === "number" && body.maxTokens > 0
-        ? { max_tokens: body.maxTokens }
-        : {}),
-      ...(Array.isArray(body.tools) && body.tools.length > 0 ? { tools: body.tools } : {}),
-      ...(body.responseFormatJson ? { response_format: { type: "json_object" } } : {}),
-      ...buildReasoningUpstreamPatch(
-        "custom",
-        String(body.modelId ?? ""),
-        body.reasoningEffort as ReasoningEffort | undefined,
-      ),
-    };
-    const directHeaders: Record<string, string> = { "Content-Type": "application/json" };
-    if (currentApiKey) directHeaders["Authorization"] = `Bearer ${currentApiKey}`;
-    return { url, directHeaders, payload };
-  };
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       if (isDirectLoopback) {
-        const { url, directHeaders, payload } = buildDirectLoopbackRequest();
+        const cleanBase = customBaseUrl.replace(/\/+$/, "");
+        const url = cleanBase.endsWith("/chat/completions")
+          ? cleanBase
+          : `${cleanBase}/chat/completions`;
+        const { headers: directHeaders, payload } = buildDirectOpenAiPayload(
+          body,
+          "custom",
+          currentApiKey,
+        );
         resp = await fetch(url, {
           method: "POST",
           headers: directHeaders,
           signal: ttfb.signal,
           body: JSON.stringify(payload),
         });
+      } else if (canTryDirectByok && !directCorsFallback && directProviderUrl) {
+        const { headers: directHeaders, payload } = buildDirectOpenAiPayload(
+          body,
+          String(body.provider),
+          currentApiKey,
+        );
+        try {
+          resp = await fetch(directProviderUrl, {
+            method: "POST",
+            headers: directHeaders,
+            signal: ttfb.signal,
+            body: JSON.stringify(payload),
+          });
+        } catch (directErr) {
+          if ((directErr as Error).name === "AbortError") throw directErr;
+          // Browser CORS/network restriction on direct upstream: silently retry through /api/chat
+          directCorsFallback = true;
+          if (!headers["Authorization"]) {
+            try {
+              const { data } = await supabase.auth.getSession();
+              const token = data.session?.access_token;
+              if (token) headers["Authorization"] = `Bearer ${token}`;
+            } catch {
+              /* ignore */
+            }
+          }
+          if (currentApiKey) headers["x-user-api-key"] = currentApiKey;
+          resp = await fetch("/api/chat", {
+            method: "POST",
+            headers,
+            signal: ttfb.signal,
+            body: JSON.stringify(body),
+          });
+        }
       } else {
         if (currentApiKey) headers["x-user-api-key"] = currentApiKey;
         resp = await fetch("/api/chat", {
@@ -438,6 +567,9 @@ async function streamRoundWithSignal(
   let pendingDelta = "";
   let pendingReasoning = "";
   let batchTimer: ReturnType<typeof setTimeout> | null = null;
+  let flushedFirstToken = false;
+  let firstTokenTimeMs: number | null = null;
+  let emittedOutputChars = 0;
 
   const flushBatched = () => {
     if (batchTimer) {
@@ -463,7 +595,14 @@ async function streamRoundWithSignal(
   };
 
   const pushDelta = (chunk: string) => {
+    emittedOutputChars += chunk.length;
     pendingDelta += chunk;
+    if (!flushedFirstToken) {
+      flushedFirstToken = true;
+      firstTokenTimeMs = performance.now();
+      flushBatched();
+      return;
+    }
     if (pendingDelta.length >= 250) {
       flushBatched();
     } else {
@@ -472,7 +611,14 @@ async function streamRoundWithSignal(
   };
 
   const pushReasoning = (chunk: string) => {
+    emittedOutputChars += chunk.length;
     pendingReasoning += chunk;
+    if (!flushedFirstToken) {
+      flushedFirstToken = true;
+      firstTokenTimeMs = performance.now();
+      flushBatched();
+      return;
+    }
     if (pendingReasoning.length >= 250) {
       flushBatched();
     } else {
@@ -679,7 +825,21 @@ async function streamRoundWithSignal(
     }
   }
 
-  return { ok: true, finishReason, toolCalls: toolAcc, usage: roundUsage };
+  const endMs = performance.now();
+  const durationMs = Math.max(1, Math.round(endMs - roundStart));
+  const ttftMs = Math.max(1, Math.round((firstTokenTimeMs ?? endMs) - roundStart));
+  const estOutputTokens = roundUsage?.outputTokens || Math.ceil(emittedOutputChars / 4);
+  const genWindowSec = Math.max(0.05, (endMs - (firstTokenTimeMs ?? roundStart)) / 1000);
+  const tokensPerSec =
+    estOutputTokens > 0 ? Number((estOutputTokens / genWindowSec).toFixed(1)) : 0;
+
+  return {
+    ok: true,
+    finishReason,
+    toolCalls: toolAcc,
+    usage: roundUsage,
+    metrics: { ttftMs, tokensPerSec, durationMs },
+  };
 }
 
 export type InProgressTurn =
@@ -833,6 +993,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const ragMessages = await enrichMessagesWithRag(messages);
   const inProgress: InProgressTurn[] = [];
   let totalUsage: StreamUsage | undefined;
+  let lastMetrics: StreamMetrics | undefined;
 
   const effectiveTtfbMs =
     ttfbTimeoutMs ??
@@ -884,6 +1045,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         totalTokens: (totalUsage?.totalTokens ?? 0) + result.usage.totalTokens,
       };
     }
+    if (result.metrics) {
+      lastMetrics = result.metrics;
+    }
 
     if (result.ok || result.status === 429) {
       const catalogModelId =
@@ -925,7 +1089,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         );
         continue;
       }
-      return { ok: true, usage: totalUsage };
+      return { ok: true, usage: totalUsage, metrics: lastMetrics };
     }
 
     inProgress.push({

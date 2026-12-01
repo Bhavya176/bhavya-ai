@@ -29,9 +29,10 @@ interface ChatState {
   setResponseFormatJson: (conversationId: string, responseFormatJson: boolean) => void;
   setFolder: (conversationId: string, folderId: string | null) => void;
   setAgent: (conversationId: string, agentId: string | null) => void;
-  // Branching: save the current content as a variant, or restore a variant
+  // Branching: save the current content as a variant, restore a variant, or fork into a new chat
   saveVariant: (conversationId: string, messageId: string, variant: MessageVersion) => void;
   switchVariant: (conversationId: string, messageId: string, direction: "prev" | "next") => void;
+  forkConversationFromMessage: (conversationId: string, messageId: string) => string | null;
   // Folders
   createFolder: (name: string, emoji?: string) => string;
   deleteFolder: (id: string) => void;
@@ -344,12 +345,43 @@ export const useChatStore = create<ChatState>()(
                   modelLabel: v.modelLabel,
                   generatedImages: v.generatedImages,
                   citations: v.citations ?? m.citations,
+                  latencyStats: v.latencyStats ?? m.latencyStats,
                   variantIndex: next,
                 };
               }),
             };
           }),
         }));
+      },
+
+      forkConversationFromMessage: (conversationId, messageId) => {
+        const curActive = get().conversations.find((c) => c.id === conversationId);
+        if (!curActive) return null;
+        const idx = curActive.messages.findIndex((m) => m.id === messageId);
+        if (idx < 0) return null;
+        const slice = curActive.messages.slice(0, idx + 1);
+        const now = Date.now();
+        const newId = uid();
+        const branched: Conversation = {
+          id: newId,
+          title: `${curActive.title} (branch)`.slice(0, 60),
+          modelId: curActive.modelId,
+          systemPrompt: curActive.systemPrompt,
+          temperature: curActive.temperature,
+          maxTokens: curActive.maxTokens,
+          reasoningEffort: curActive.reasoningEffort,
+          responseFormatJson: curActive.responseFormatJson,
+          agentId: curActive.agentId,
+          folderId: curActive.folderId,
+          createdAt: now,
+          updatedAt: now,
+          messages: slice.map((m) => ({ ...m, id: uid() })),
+        };
+        set((s) => ({
+          conversations: [branched, ...s.conversations],
+          activeId: newId,
+        }));
+        return newId;
       },
 
       createFolder: (name, emoji = "📁") => {

@@ -52,6 +52,18 @@ export interface MessageFile {
   ragDocId?: string;
 }
 
+export interface MessageLatencyStats {
+  ttftMs: number;
+  tokensPerSec: number;
+  racedFrom?: string;
+}
+
+export interface MessageVerification {
+  status: "checking" | "verified" | "caution" | "error";
+  summary: string;
+  verifierLabel: string;
+}
+
 export interface MessageVersion {
   content: string;
   reasoning?: string;
@@ -59,6 +71,7 @@ export interface MessageVersion {
   modelLabel?: string;
   generatedImages?: MessageImage[];
   citations?: Citation[];
+  latencyStats?: MessageLatencyStats;
   createdAt: number;
 }
 
@@ -87,6 +100,12 @@ export interface ChatMessage {
   toolInvocations?: ToolInvocation[];
   /** Streaming "thinking" / reasoning content from reasoning models. */
   reasoning?: string;
+  /** Live TTFT / throughput speed recorded for this response. */
+  latencyStats?: MessageLatencyStats;
+  /** True when answered instantaneously from local semantic cache. */
+  cachedHit?: boolean;
+  /** Optional silent secondary-model verification verdict. */
+  verification?: MessageVerification;
   /** All saved response versions, including the currently generated response
    * after a regeneration. `content` is the currently selected projection. */
   variants?: MessageVersion[];

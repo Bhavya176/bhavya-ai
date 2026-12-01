@@ -32,7 +32,6 @@ async function getHealth(force = false): Promise<HealthCache> {
   const geminiKey = Boolean(process.env.GEMINI_API_KEY);
   const nvidiaKey = Boolean(process.env.NVIDIA_API_KEY);
   const orcaRouterKey = Boolean(process.env.ORCAROUTER_API_KEY);
-  const cerebrasKey = Boolean(process.env.CEREBRAS_API_KEY);
   const mistralKey = Boolean(process.env.MISTRAL_API_KEY);
   const customKey = Boolean(process.env.CUSTOM_API_KEY);
 
@@ -55,9 +54,6 @@ async function getHealth(force = false): Promise<HealthCache> {
     } else if (m.provider === "orcarouter" && !orcaRouterKey) {
       ok = false;
       error = "Requires OrcaRouter API key";
-    } else if (m.provider === "cerebras" && !cerebrasKey) {
-      ok = false;
-      error = "Requires Cerebras API key";
     } else if (m.provider === "mistral" && !mistralKey) {
       ok = false;
       error = "Requires Mistral API key";

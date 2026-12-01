@@ -21,7 +21,6 @@ const ENV_PREFIX_TO_PROVIDER: Array<[RegExp, Provider]> = [
   [/^(OPENROUTER_API_KEY)(?:_(\d+))?$/i, "openrouter"],
   [/^(NVIDIA_API_KEY|NIM_API_KEY)(?:_(\d+))?$/i, "nvidia"],
   [/^(ORCAROUTER_API_KEY)(?:_(\d+))?$/i, "orcarouter"],
-  [/^(CEREBRAS_API_KEY)(?:_(\d+))?$/i, "cerebras"],
   [/^(MISTRAL_API_KEY)(?:_(\d+))?$/i, "mistral"],
   [/^(CUSTOM_API_KEY|OPENAI_API_KEY)(?:_(\d+))?$/i, "custom"],
 ];
@@ -33,7 +32,6 @@ export function detectBareKeyProvider(rawKey: string): Provider | null {
   if (k.startsWith("sk-or-")) return "openrouter";
   if (k.startsWith("nvapi-")) return "nvidia";
   if (k.startsWith("sk-orca-") || k.startsWith("orca-")) return "orcarouter";
-  if (k.startsWith("csk-")) return "cerebras";
   return null;
 }
 

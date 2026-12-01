@@ -70,4 +70,36 @@ describe("useChatStore", () => {
     expect(persisted.conversations.map((c) => c.id)).toEqual([permId]);
     expect(persisted.activeId).toBe(permId);
   });
+
+  it("forks a conversation from a specific message while preserving settings", () => {
+    const convId = useChatStore.getState().createConversation("gemini/gemini-3.8-flash");
+    useChatStore.getState().setReasoningEffort(convId, "high");
+    useChatStore.getState().setResponseFormatJson(convId, true);
+    useChatStore.getState().addMessage(convId, {
+      id: "u1",
+      role: "user",
+      content: "Turn 1",
+      createdAt: 1,
+    });
+    useChatStore.getState().addMessage(convId, {
+      id: "a1",
+      role: "assistant",
+      content: "Reply 1",
+      createdAt: 2,
+    });
+    useChatStore.getState().addMessage(convId, {
+      id: "u2",
+      role: "user",
+      content: "Turn 2",
+      createdAt: 3,
+    });
+
+    const branchId = useChatStore.getState().forkConversationFromMessage(convId, "a1");
+    expect(branchId).not.toBeNull();
+    const branch = useChatStore.getState().conversations.find((c) => c.id === branchId);
+    expect(branch?.messages.map((m) => m.content)).toEqual(["Turn 1", "Reply 1"]);
+    expect(branch?.reasoningEffort).toBe("high");
+    expect(branch?.responseFormatJson).toBe(true);
+    expect(useChatStore.getState().activeId).toBe(branchId);
+  });
 });

@@ -52,6 +52,11 @@ export interface AppSettings {
     baseUrl: string;
     modelId: string;
   };
+  directByokMode: boolean;
+  turboRaceMode: boolean;
+  semanticCacheEnabled: boolean;
+  quotaShieldEnabled: boolean;
+  autoVerifyEnabled: boolean;
 }
 
 interface SettingsState extends AppSettings {
@@ -80,6 +85,11 @@ interface SettingsState extends AppSettings {
   setCompressionMode: (mode: CompressionMode) => void;
   setDefaultReasoningEffort: (effort: ReasoningEffort) => void;
   setCustomEndpoint: (patch: Partial<AppSettings["customEndpoint"]>) => void;
+  setDirectByokMode: (enabled: boolean) => void;
+  setTurboRaceMode: (enabled: boolean) => void;
+  setSemanticCacheEnabled: (enabled: boolean) => void;
+  setQuotaShieldEnabled: (enabled: boolean) => void;
+  setAutoVerifyEnabled: (enabled: boolean) => void;
 }
 
 function buildEffectivePool(
@@ -120,6 +130,11 @@ export const useSettingsStore = create<SettingsState>()(
         baseUrl: "",
         modelId: "",
       },
+      directByokMode: true,
+      turboRaceMode: true,
+      semanticCacheEnabled: true,
+      quotaShieldEnabled: true,
+      autoVerifyEnabled: false,
 
       setApiKey: (provider, key) => {
         const clean = key.trim();
@@ -262,6 +277,11 @@ export const useSettingsStore = create<SettingsState>()(
         set((s) => ({
           customEndpoint: { ...s.customEndpoint, ...patch },
         })),
+      setDirectByokMode: (directByokMode) => set({ directByokMode }),
+      setTurboRaceMode: (turboRaceMode) => set({ turboRaceMode }),
+      setSemanticCacheEnabled: (semanticCacheEnabled) => set({ semanticCacheEnabled }),
+      setQuotaShieldEnabled: (quotaShieldEnabled) => set({ quotaShieldEnabled }),
+      setAutoVerifyEnabled: (autoVerifyEnabled) => set({ autoVerifyEnabled }),
     }),
     {
       name: "bhavya-ai-settings-v1",

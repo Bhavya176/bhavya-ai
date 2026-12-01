@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildDirectOpenAiPayload,
   buildMessagesForRound,
   createLinkedTimeoutSignal,
   createThinkTagParser,
@@ -133,5 +134,40 @@ describe("createLinkedTimeoutSignal", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("buildDirectOpenAiPayload", () => {
+  it("constructs Gemini headers, search context, and structured JSON mode for direct BYOK calls", () => {
+    const { headers, payload } = buildDirectOpenAiPayload(
+      {
+        modelId: "gemini-3.8-flash",
+        systemPrompt: "Be concise.",
+        searchContext: "[1] Docs example",
+        responseFormatJson: true,
+        reasoningEffort: "low",
+        messages: [
+          {
+            role: "user",
+            content: "What is in this screenshot?",
+            images: [{ dataUrl: "data:image/png;base64,AAA" }],
+          },
+        ],
+      },
+      "gemini",
+      "AIza-test",
+    );
+
+    expect(headers.Authorization).toBe("Bearer AIza-test");
+    expect(headers["x-goog-api-key"]).toBe("AIza-test");
+    expect(payload.model).toBe("gemini-3.8-flash");
+    expect(payload.response_format).toEqual({ type: "json_object" });
+    expect(payload.reasoning_effort).toBe("low");
+    expect(Array.isArray(payload.messages)).toBe(true);
+    expect((payload.messages as Array<{ role: string }>).map((m) => m.role)).toEqual([
+      "system",
+      "system",
+      "user",
+    ]);
   });
 });

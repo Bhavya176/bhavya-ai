@@ -174,6 +174,8 @@ export function ChatInput({
   const apiKeyPools = useSettingsStore((s) => s.apiKeyPools);
   const routingStrategy = useSettingsStore((s) => s.routingStrategy);
   const setRoutingStrategy = useSettingsStore((s) => s.setRoutingStrategy);
+  const turboRaceMode = useSettingsStore((s) => s.turboRaceMode);
+  const setTurboRaceMode = useSettingsStore((s) => s.setTurboRaceMode);
   const prompts = usePromptsStore((s) => s.prompts);
   const resolveModel = useResolveModel();
   const model = resolveModel(modelId);
@@ -869,6 +871,27 @@ export function ChatInput({
                   ))}
                 </select>
               )}
+
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setTurboRaceMode(!turboRaceMode)}
+                title={
+                  turboRaceMode
+                    ? "Turbo Race ON: races a backup provider if no token arrives in 2.4s"
+                    : "Turbo Race OFF: click to race backup providers for faster first tokens"
+                }
+                className={cn(
+                  "h-7 gap-1 rounded-full px-2 text-xs font-medium transition-all shrink-0",
+                  turboRaceMode
+                    ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-500/20"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <Zap className="h-3 w-3" />
+                <span>Race</span>
+              </Button>
 
               {/* 4. Prompt Enhancer Tooltip */}
               <Tooltip>

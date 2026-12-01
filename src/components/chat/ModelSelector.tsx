@@ -83,14 +83,6 @@ const CATEGORIES: CategoryConfig[] = [
     tag: "Enterprise NIM",
   },
   {
-    id: "cerebras",
-    label: "Cerebras",
-    icon: "🧠",
-    badgeStyle: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30",
-    description: "Wafer-scale ultra-fast inference (2,000+ tok/s & 14.4K RPD free)",
-    tag: "Wafer-Scale",
-  },
-  {
     id: "mistral",
     label: "Mistral",
     icon: "🌪️",
@@ -161,7 +153,6 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
       groq: 0,
       openrouter: 0,
       nvidia: 0,
-      cerebras: 0,
       mistral: 0,
       custom: 0,
     };

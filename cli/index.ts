@@ -67,7 +67,6 @@ ${c.cyan}${c.bold}╔═══════════════════�
   const providers = [
     { key: "groq", header: "⚡ GROQ (Ultra-fast LPU)" },
     { key: "gemini", header: "✨ GOOGLE GEMINI" },
-    { key: "cerebras", header: "🧠 CEREBRAS (2,000+ tok/s)" },
     { key: "mistral", header: "🌪️ MISTRAL AI" },
     { key: "nvidia", header: "🟢 NVIDIA NIM" },
     { key: "openrouter", header: "🌐 OPENROUTER" },
@@ -521,18 +520,13 @@ ${c.bold}Available Providers:${c.reset}
   - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
   - ${c.cyan}nvidia${c.reset}      (Nemotron 3 Ultra 550B)
   - ${c.cyan}orcarouter${c.reset}  (Smart Router & Free models)
-  - ${c.cyan}cerebras${c.reset}    (Wafer-scale Llama 3.3 70B & Qwen 3)
   - ${c.cyan}mistral${c.reset}     (Mistral Large, Small & Codestral)
 
 Usage: ${c.cyan}/provider groq${c.reset}
 `);
         continue;
       }
-      if (
-        ["groq", "gemini", "nvidia", "openrouter", "orcarouter", "cerebras", "mistral"].includes(
-          chosen,
-        )
-      ) {
+      if (["groq", "gemini", "nvidia", "openrouter", "orcarouter", "mistral"].includes(chosen)) {
         const provider = chosen as CliConfig["provider"];
         const defaultModel = DEFAULT_CLI_MODELS[provider];
         saveGlobalKey("BHAVYA_PROVIDER", provider);
@@ -546,7 +540,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         );
       } else {
         console.log(
-          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, orcarouter, cerebras, or mistral.${c.reset}\n`,
+          `\n${c.red}Unknown provider: '${chosen}'. Choose groq, gemini, nvidia, openrouter, orcarouter, or mistral.${c.reset}\n`,
         );
       }
       continue;

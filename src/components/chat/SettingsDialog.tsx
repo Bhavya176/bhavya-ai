@@ -38,6 +38,7 @@ import { ROUTING_STRATEGY_LABELS } from "@/lib/autoRoute";
 import { useAllModels, useDynamicModels } from "@/lib/dynamicModels";
 import { DEFAULT_MODEL_ID, PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
 import { parseBulkEnvKeys } from "@/lib/envKeyParser";
+import { useResponseCacheStore } from "@/lib/responseCache";
 import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
 import { useChatStore } from "@/lib/chatStore";
@@ -56,7 +57,6 @@ const KEY_PROVIDERS: Provider[] = [
   "groq",
   "nvidia",
   "orcarouter",
-  "cerebras",
   "mistral",
 ];
 
@@ -708,7 +708,7 @@ function BulkEnvImporter() {
             value={rawEnv}
             onChange={(e) => setRawEnv(e.target.value)}
             placeholder={
-              "GEMINI_API_KEY=AIza...\nGEMINI_API_KEY_2=AIza...\nGROQ_API_KEY=gsk_...\nCEREBRAS_API_KEY=csk-...\nMISTRAL_API_KEY=..."
+              "GEMINI_API_KEY=AIza...\nGEMINI_API_KEY_2=AIza...\nGROQ_API_KEY=gsk_...\nMISTRAL_API_KEY=..."
             }
             rows={4}
             className="font-mono text-[11px] resize-y"
@@ -811,6 +811,11 @@ function DefaultsPanel() {
     customFallbackChains,
     compressionMode,
     defaultReasoningEffort,
+    directByokMode,
+    turboRaceMode,
+    semanticCacheEnabled,
+    quotaShieldEnabled,
+    autoVerifyEnabled,
     setDefaultSystemPrompt,
     setDefaultTemperature,
     setDefaultMaxTokens,
@@ -820,7 +825,14 @@ function DefaultsPanel() {
     clearCustomFallbackChain,
     setCompressionMode,
     setDefaultReasoningEffort,
+    setDirectByokMode,
+    setTurboRaceMode,
+    setSemanticCacheEnabled,
+    setQuotaShieldEnabled,
+    setAutoVerifyEnabled,
   } = useSettingsStore();
+  const cachedEntriesCount = useResponseCacheStore((s) => s.entries.length);
+  const clearResponseCache = useResponseCacheStore((s) => s.clearAll);
 
   const allModels = useAllModels();
   const [chainSourceId, setChainSourceId] = useState<string>(DEFAULT_MODEL_ID);
@@ -1125,6 +1137,168 @@ function DefaultsPanel() {
               {REASONING_EFFORT_LABELS[key]}
             </Button>
           ))}
+        </div>
+      </div>
+
+      {/* Speed, Racing & Smart Protection */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-3 mt-2">
+        <Label className="text-sm font-semibold text-foreground">
+          Speed, Turbo Racing & Smart Shielding
+        </Label>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">Direct BYOK Fast Path</p>
+            <p className="text-[11px] text-muted-foreground">
+              Connects directly from browser when using your own OpenRouter, Groq, Gemini, or
+              Mistral keys (skips server hop, falls back cleanly on CORS blocks).
+            </p>
+          </div>
+          <Switch checked={directByokMode} onCheckedChange={setDirectByokMode} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Turbo Race Mode (Parallel First-Token Hedging)
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              If your primary model does not start streaming within 2.4s, races a backup model in
+              parallel and cancels the slower stream.
+            </p>
+          </div>
+          <Switch checked={turboRaceMode} onCheckedChange={setTurboRaceMode} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">Pre-Flight Quota & TPM Shield</p>
+            <p className="text-[11px] text-muted-foreground">
+              Redirects exhausted RPD models or oversized prompts away from low-TPM models before
+              hitting 429/413 errors.
+            </p>
+          </div>
+          <Switch checked={quotaShieldEnabled} onCheckedChange={setQuotaShieldEnabled} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-foreground">Instant 0ms Semantic Cache</p>
+              {cachedEntriesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearResponseCache();
+                    toast.success("Cleared local semantic answer cache");
+                  }}
+                  className="text-[10px] underline text-muted-foreground hover:text-destructive"
+                >
+                  Clear ({cachedEntriesCount})
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Replies in 0ms for repeated standalone technical questions using local Indexed/storage
+              cache (excludes time-sensitive/tool prompts).
+            </p>
+          </div>
+          <Switch checked={semanticCacheEnabled} onCheckedChange={setSemanticCacheEnabled} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Silent Fast + Dual-Model Fact Check
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Streams fast replies immediately, then runs a lightweight background cross-check on a
+              secondary model to flag potential caveats.
+            </p>
+          </div>
+          <Switch checked={autoVerifyEnabled} onCheckedChange={setAutoVerifyEnabled} />
+        </div>
+      </div>
+
+      {/* Speed, Racing & Smart Protection */}
+      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-3 mt-2">
+        <Label className="text-sm font-semibold text-foreground">
+          Speed, Turbo Racing & Smart Shielding
+        </Label>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">Direct BYOK Fast Path</p>
+            <p className="text-[11px] text-muted-foreground">
+              Connects directly from browser when using your own OpenRouter, Groq, Gemini, or
+              Mistral keys (skips server hop, falls back cleanly on CORS blocks).
+            </p>
+          </div>
+          <Switch checked={directByokMode} onCheckedChange={setDirectByokMode} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Turbo Race Mode (Parallel First-Token Hedging)
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              If your primary model does not start streaming within 2.4s, races a backup model in
+              parallel and cancels the slower stream.
+            </p>
+          </div>
+          <Switch checked={turboRaceMode} onCheckedChange={setTurboRaceMode} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Pre-Flight Quota & TPM Shield
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Redirects exhausted RPD models or oversized prompts away from low-TPM models before
+              hitting 429/413 errors.
+            </p>
+          </div>
+          <Switch checked={quotaShieldEnabled} onCheckedChange={setQuotaShieldEnabled} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-foreground">Instant 0ms Semantic Cache</p>
+              {cachedEntriesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearResponseCache();
+                    toast.success("Cleared local semantic answer cache");
+                  }}
+                  className="text-[10px] underline text-muted-foreground hover:text-destructive"
+                >
+                  Clear ({cachedEntriesCount})
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Replies in 0ms for repeated standalone technical questions using local Indexed/storage
+              cache (excludes time-sensitive/tool prompts).
+            </p>
+          </div>
+          <Switch checked={semanticCacheEnabled} onCheckedChange={setSemanticCacheEnabled} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">
+              Silent Fast + Dual-Model Fact Check
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Streams fast replies immediately, then runs a lightweight background cross-check on a
+              secondary model to flag potential caveats.
+            </p>
+          </div>
+          <Switch checked={autoVerifyEnabled} onCheckedChange={setAutoVerifyEnabled} />
         </div>
       </div>
     </>

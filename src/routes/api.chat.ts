@@ -24,8 +24,7 @@ import {
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
 import { isBlockedHost, isPrivateIPv4, validateCustomBaseUrl } from "@/lib/ssrfGuard";
 
-type Provider =
-  "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "cerebras" | "mistral" | "custom";
+type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "mistral" | "custom";
 
 type ContentPart =
   | { type: "text"; text: string }
@@ -113,16 +112,7 @@ const inboundMessageSchema = z.object({
 });
 
 const chatBodySchema = z.object({
-  provider: z.enum([
-    "openrouter",
-    "groq",
-    "nvidia",
-    "gemini",
-    "orcarouter",
-    "cerebras",
-    "mistral",
-    "custom",
-  ]),
+  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter", "mistral", "custom"]),
   modelId: z
     .string()
     .min(1)
@@ -264,12 +254,6 @@ const PROVIDER_CONFIG: Record<
       : "https://api.orcarouter.ai/v1/chat/completions",
     envVar: "ORCAROUTER_API_KEY",
     label: "OrcaRouter",
-    userKeyAllowed: true,
-  },
-  cerebras: {
-    url: "https://api.cerebras.ai/v1/chat/completions",
-    envVar: "CEREBRAS_API_KEY",
-    label: "Cerebras",
     userKeyAllowed: true,
   },
   mistral: {

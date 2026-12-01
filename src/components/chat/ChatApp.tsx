@@ -51,11 +51,16 @@ import {
   getFallbackModel,
   isOutageOrRateLimitError,
 } from "@/lib/modelHealthAndFallback";
+import { evaluateQuotaShield } from "@/lib/quotaShield";
+import { useProviderQuotaStore } from "@/lib/providerQuota";
+import { findCachedResponse, isPromptCacheable, useResponseCacheStore } from "@/lib/responseCache";
+import { runSpeculativeRace, type RaceStreamSink } from "@/lib/turboRace";
 import { getMode, type ModeId } from "@/lib/modes";
 import { autoRoute } from "@/lib/autoRoute";
-import { getLeaderboard } from "@/lib/leaderboardStore";
+import { getLeaderboard, recordBenchmarkTelemetry } from "@/lib/leaderboardStore";
 
-import { streamChat } from "@/lib/streamChat";
+import { streamChat, type StreamChatResult } from "@/lib/streamChat";
+import { chooseVerifierModel, runSilentVerification } from "@/lib/backgroundVerify";
 import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch";
 import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
@@ -85,9 +90,11 @@ export function ChatApp() {
   const setModel = useChatStore((s) => s.setModel);
   const saveVariant = useChatStore((s) => s.saveVariant);
   const switchVariant = useChatStore((s) => s.switchVariant);
+  const forkConversationFromMessage = useChatStore((s) => s.forkConversationFromMessage);
   const setAgent = useChatStore((s) => s.setAgent);
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
+  const apiKeyPools = useSettingsStore((s) => s.apiKeyPools);
   const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
   const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
   const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
@@ -96,6 +103,10 @@ export function ChatApp() {
   const autoModelFallback = useSettingsStore((s) => s.autoModelFallback);
   const routingStrategy = useSettingsStore((s) => s.routingStrategy);
   const customFallbackChains = useSettingsStore((s) => s.customFallbackChains);
+  const turboRaceMode = useSettingsStore((s) => s.turboRaceMode);
+  const semanticCacheEnabled = useSettingsStore((s) => s.semanticCacheEnabled);
+  const quotaShieldEnabled = useSettingsStore((s) => s.quotaShieldEnabled);
+  const autoVerifyEnabled = useSettingsStore((s) => s.autoVerifyEnabled);
   const { health: modelHealth } = useModelHealth();
   const memoryEnabled = useMemoryStore((s) => s.enabled);
   const memoryFacts = useMemoryStore((s) => s.facts);
@@ -264,6 +275,7 @@ export function ChatApp() {
     overrideModelId?: string,
     activeMode?: ModeId,
     replaceMessageId?: string,
+    bypassCache = false,
   ) => {
     const conv = useChatStore.getState().conversations.find((c) => c.id === conversationId);
     if (!conv) return;
@@ -346,7 +358,40 @@ export function ChatApp() {
       agent?.temperature ??
       (activeMode || mode ? modeDef.temperature : defaultTemperature);
 
-    const executeAttempt = (targetModel: ModelDef, systemPromptOverride?: string) => {
+    const defaultSink: RaceStreamSink = {
+      onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
+      onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
+      onImage: (img) => {
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const existing = cur?.generatedImages ?? [];
+        updateMessage(conversationId, assistantId, {
+          generatedImages: [...existing, img],
+        });
+      },
+      onToolEvent: (inv: ToolInvocation) => {
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        const existing = cur?.toolInvocations ?? [];
+        const idx = existing.findIndex((t) => t.id === inv.id);
+        const next =
+          idx >= 0
+            ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
+            : [...existing, inv];
+        updateMessage(conversationId, assistantId, { toolInvocations: next });
+      },
+    };
+
+    const executeAttempt = (
+      targetModel: ModelDef,
+      systemPromptOverride?: string,
+      attemptSignal?: AbortSignal,
+      sink: RaceStreamSink = defaultSink,
+    ) => {
       const effectiveModelId =
         targetModel.provider === "custom" && customEndpoint.modelId.trim()
           ? customEndpoint.modelId.trim()
@@ -365,38 +410,123 @@ export function ChatApp() {
         apiKey: apiKeys[targetModel.provider],
         searchContext,
         enableTools: enableTools || isWorkspaceActive,
-        signal: ctrl.signal,
-        onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
-        onReasoning: (chunk) => appendToReasoning(conversationId, assistantId, chunk),
-        onImage: (img) => {
-          const cur = useChatStore
-            .getState()
-            .conversations.find((c) => c.id === conversationId)
-            ?.messages.find((mm) => mm.id === assistantId);
-          const existing = cur?.generatedImages ?? [];
-          updateMessage(conversationId, assistantId, {
-            generatedImages: [...existing, img],
-          });
-        },
-        onToolEvent: (inv: ToolInvocation) => {
-          const cur = useChatStore
-            .getState()
-            .conversations.find((c) => c.id === conversationId)
-            ?.messages.find((mm) => mm.id === assistantId);
-          const existing = cur?.toolInvocations ?? [];
-          const idx = existing.findIndex((t) => t.id === inv.id);
-          const next =
-            idx >= 0
-              ? existing.map((t, i) => (i === idx ? { ...t, ...inv } : t))
-              : [...existing, inv];
-          updateMessage(conversationId, assistantId, { toolInvocations: next });
-        },
+        signal: attemptSignal ?? ctrl.signal,
+        onDelta: sink.onDelta,
+        onReasoning: sink.onReasoning,
+        onImage: sink.onImage,
+        onToolEvent: sink.onToolEvent,
       });
     };
 
     try {
+      const lastUserMsg = [...history].reverse().find((x) => x.role === "user");
+      const hasMediaOrFiles = history.some(
+        (x) => (x.images?.length ?? 0) > 0 || (x.files?.length ?? 0) > 0,
+      );
+      const cacheEligible = isPromptCacheable({
+        prompt: lastUserMsg?.content ?? "",
+        historyLength: history.length,
+        hasImages: hasMediaOrFiles,
+        hasFiles: hasMediaOrFiles,
+        webSearch: Boolean(searchContext),
+        enableTools: Boolean(enableTools || isWorkspaceActive),
+        responseFormatJson: Boolean(conv.responseFormatJson),
+        bypassCache: bypassCache || Boolean(replaceMessageId),
+      });
+
+      if (semanticCacheEnabled && cacheEligible && lastUserMsg?.content) {
+        const hit = findCachedResponse(lastUserMsg.content);
+        if (hit) {
+          updateMessage(conversationId, assistantId, {
+            content: hit.entry.content,
+            modelId: hit.entry.modelId,
+            modelLabel: hit.entry.modelLabel,
+            cachedHit: true,
+            latencyStats: { ttftMs: 1, tokensPerSec: 0 },
+          });
+          return;
+        }
+      }
+
       let activeModel = m;
-      let result = await executeAttempt(activeModel);
+      if (quotaShieldEnabled) {
+        const quotaState = useProviderQuotaStore.getState();
+        const keyPoolCounts = Object.fromEntries(
+          Object.entries(apiKeyPools).map(([p, list]) => [p, list?.length ?? 0]),
+        );
+        const shield = evaluateQuotaShield({
+          selectedModel: activeModel,
+          allModels: allModelsList,
+          history,
+          systemPrompt: finalSystem,
+          apiKeys,
+          keyPoolCounts,
+          health: modelHealth,
+          cooldowns: quotaState.cooldowns,
+          usageEvents: quotaState.usageEvents,
+          customChains: customFallbackChains,
+        });
+        if (shield.shielded) {
+          activeModel = shield.model;
+          setModel(conversationId, activeModel.id);
+          updateMessage(conversationId, assistantId, {
+            modelId: activeModel.id,
+            modelLabel: activeModel.label,
+          });
+          if (shield.summary) {
+            toast.info(shield.summary, { duration: 3500 });
+          }
+        }
+      }
+
+      let racedFromLabel: string | undefined;
+      let result: StreamChatResult;
+      const canTurboRace =
+        turboRaceMode &&
+        !replaceMessageId &&
+        !activeModel.isImage &&
+        activeModel.provider !== "custom" &&
+        !enableTools &&
+        !isWorkspaceActive;
+
+      if (canTurboRace) {
+        const hedgeCandidate = getFallbackModel(
+          activeModel.id,
+          allModelsList,
+          apiKeys,
+          modelHealth,
+          new Set([activeModel.id]),
+          customFallbackChains,
+        );
+        const raceOutcome = await runSpeculativeRace<StreamChatResult>({
+          primaryModel: activeModel,
+          hedgeModel: hedgeCandidate,
+          parentSignal: ctrl.signal,
+          downstream: defaultSink,
+          isOk: (r) => r.ok,
+          runAttempt: (target, sig, sink) => executeAttempt(target, finalSystem, sig, sink),
+          onWinnerDeclared: ({ winner, winnerModel, racedFrom }) => {
+            if (winner === "hedge") {
+              activeModel = winnerModel;
+              racedFromLabel = racedFrom?.label;
+              setModel(conversationId, winnerModel.id);
+              updateMessage(conversationId, assistantId, {
+                modelId: winnerModel.id,
+                modelLabel: winnerModel.label,
+              });
+              if (racedFrom) {
+                toast.info(`⚡ Turbo Race: ${winnerModel.label} answered first`, {
+                  duration: 2400,
+                });
+              }
+            }
+          },
+        });
+        activeModel = raceOutcome.model;
+        result = raceOutcome.result;
+      } else {
+        result = await executeAttempt(activeModel);
+      }
 
       if (!result.ok) {
         if (ctrl.signal.aborted) return;
@@ -499,11 +629,59 @@ export function ChatApp() {
         return;
       }
 
+      if (result.metrics) {
+        updateMessage(conversationId, assistantId, {
+          latencyStats: {
+            ttftMs: result.metrics.ttftMs,
+            tokensPerSec: result.metrics.tokensPerSec,
+            ...(racedFromLabel ? { racedFrom: racedFromLabel } : {}),
+          },
+        });
+        recordBenchmarkTelemetry([
+          {
+            modelId: activeModel.id,
+            ttftMs: result.metrics.ttftMs,
+            tokensPerSec: result.metrics.tokensPerSec,
+            outputTokens:
+              result.usage?.outputTokens ??
+              Math.ceil(
+                (useChatStore
+                  .getState()
+                  .conversations.find((c) => c.id === conversationId)
+                  ?.messages.find((mm) => mm.id === assistantId)?.content.length ?? 0) / 4,
+              ),
+          },
+        ]);
+      }
+
       // Fire-and-forget cloud usage log
       const finalMsg = useChatStore
         .getState()
         .conversations.find((c) => c.id === conversationId)
         ?.messages.find((mm) => mm.id === assistantId);
+
+      if (
+        semanticCacheEnabled &&
+        lastUserMsg?.content &&
+        finalMsg?.content &&
+        !finalMsg.cachedHit &&
+        isPromptCacheable({
+          prompt: lastUserMsg.content,
+          historyLength: history.length,
+          hasImages: hasMediaOrFiles,
+          hasFiles: hasMediaOrFiles,
+          webSearch: Boolean(searchContext),
+          enableTools: Boolean(enableTools || isWorkspaceActive),
+          responseFormatJson: Boolean(conv.responseFormatJson),
+        })
+      ) {
+        useResponseCacheStore.getState().saveEntry({
+          prompt: lastUserMsg.content,
+          content: finalMsg.content,
+          modelId: activeModel.id,
+          modelLabel: activeModel.label,
+        });
+      }
       void logUsage({
         modelId: activeModel.id,
         provider: activeModel.provider,
@@ -521,12 +699,46 @@ export function ChatApp() {
           modelLabel: finalMsg.modelLabel,
           generatedImages: finalMsg.generatedImages,
           citations: finalMsg.citations,
+          latencyStats: finalMsg.latencyStats,
           createdAt: finalMsg.createdAt,
         };
         updateMessage(conversationId, assistantId, {
           variants: [finalVersion, ...(finalMsg.variants ?? [])],
           variantIndex: 0,
         });
+      }
+
+      if (
+        autoVerifyEnabled &&
+        !activeModel.isImage &&
+        finalMsg?.content &&
+        finalMsg.content.length >= 120 &&
+        !finalMsg.cachedHit &&
+        lastUserMsg?.content
+      ) {
+        const verifier = chooseVerifierModel({
+          primaryModel: activeModel,
+          allModels: allModelsList,
+          apiKeys,
+          health: modelHealth,
+        });
+        if (verifier) {
+          updateMessage(conversationId, assistantId, {
+            verification: {
+              status: "checking",
+              summary: "Checking accuracy in background…",
+              verifierLabel: verifier.label,
+            },
+          });
+          void runSilentVerification({
+            userPrompt: lastUserMsg.content,
+            assistantAnswer: finalMsg.content,
+            verifierModel: verifier,
+            apiKeys,
+          }).then((verdict) => {
+            updateMessage(conversationId, assistantId, { verification: verdict });
+          });
+        }
       }
     } finally {
       if (abortRef.current === ctrl) {
@@ -664,6 +876,10 @@ export function ChatApp() {
     };
     saveVariant(curActive.id, oldAssistant.id, variant);
     const newHistory = msgs.slice(0, cutIndex);
+    const prevUserMsg = [...newHistory].reverse().find((m) => m.role === "user");
+    if (prevUserMsg?.content) {
+      useResponseCacheStore.getState().invalidatePrompt(prevUserMsg.content);
+    }
     truncateAfter(curActive.id, oldAssistant.id);
     const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
     await runCompletionRef.current(
@@ -675,6 +891,7 @@ export function ChatApp() {
       undefined,
       undefined,
       oldAssistant.id,
+      true,
     );
   }, [saveVariant, truncateAfter]);
 
@@ -753,35 +970,18 @@ export function ChatApp() {
     [addMessage, truncateAfter],
   );
 
-  const handleBranch = useCallback((msg: ChatMessage) => {
-    const state = useChatStore.getState();
-    const curActive = state.conversations.find((c) => c.id === state.activeId);
-    if (!curActive) return;
-    const idx = curActive.messages.findIndex((m) => m.id === msg.id);
-    if (idx < 0) return;
-    const slice = curActive.messages.slice(0, idx + 1);
-    const now = Date.now();
-    const newId =
-      typeof crypto !== "undefined" && "randomUUID" in crypto
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2);
-    const branched: Conversation = {
-      id: newId,
-      title: `${curActive.title} (branch)`.slice(0, 60),
-      modelId: curActive.modelId,
-      systemPrompt: curActive.systemPrompt,
-      temperature: curActive.temperature,
-      maxTokens: curActive.maxTokens,
-      createdAt: now,
-      updatedAt: now,
-      messages: slice.map((m) => ({ ...m, id: newMessageId() })),
-    };
-    useChatStore.setState((s) => ({
-      conversations: [branched, ...s.conversations],
-      activeId: newId,
-    }));
-    toast.success("Branched into a new chat");
-  }, []);
+  const handleBranch = useCallback(
+    (msg: ChatMessage) => {
+      const state = useChatStore.getState();
+      const curActive = state.conversations.find((c) => c.id === state.activeId);
+      if (!curActive) return;
+      const forkedId = forkConversationFromMessage(curActive.id, msg.id);
+      if (forkedId) {
+        toast.success("Branched into a new chat");
+      }
+    },
+    [forkConversationFromMessage],
+  );
 
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
@@ -958,6 +1158,11 @@ export function ChatApp() {
                           onSwitchVariant={
                             m.role === "assistant" && (m.variants?.length ?? 0) > 0
                               ? handleSwitchVariant
+                              : undefined
+                          }
+                          onFollowUp={
+                            m.role === "assistant" && i === messages.length - 1
+                              ? (prompt) => void handleSend(prompt)
                               : undefined
                           }
                         />

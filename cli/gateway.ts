@@ -24,7 +24,6 @@ const PROVIDER_ENV_VARS: Record<CliProvider, string> = {
   openrouter: "OPENROUTER_API_KEY",
   nvidia: "NVIDIA_API_KEY",
   orcarouter: "ORCAROUTER_API_KEY",
-  cerebras: "CEREBRAS_API_KEY",
   mistral: "MISTRAL_API_KEY",
 };
 
@@ -129,8 +128,6 @@ export function getProviderEndpoint(
       );
       return { url: `${base}/chat/completions`, headers: baseHeaders };
     }
-    case "cerebras":
-      return { url: "https://api.cerebras.ai/v1/chat/completions", headers: baseHeaders };
     case "mistral":
       return { url: "https://api.mistral.ai/v1/chat/completions", headers: baseHeaders };
   }

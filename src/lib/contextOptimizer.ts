@@ -19,12 +19,83 @@ export interface ContextOptimizationOptions {
   compressionMode?: CompressionMode;
 }
 
+function tokenizeHistory(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9_\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
+}
+
+const DECISION_SIGNAL_RE =
+  /\b(must|never|always|prefer|decision|agreed|schema|endpoint|constraint|requirement|use|fix(?:ed)?|error|bug|port|api)\b/i;
+
+function selectRelevantMiddleTurns(
+  intermediateMessages: ChatMessage[],
+  latestQuery: string,
+  maxItems = 8,
+): string[] {
+  if (intermediateMessages.length === 0) return [];
+  const queryTerms = tokenizeHistory(latestQuery);
+  const N = intermediateMessages.length;
+
+  const df: Record<string, number> = {};
+  for (const term of queryTerms) {
+    let count = 0;
+    for (const m of intermediateMessages) {
+      if ((m.content || "").toLowerCase().includes(term)) count++;
+    }
+    df[term] = count;
+  }
+
+  const avgDl =
+    intermediateMessages.reduce((acc, m) => acc + (m.content?.length ?? 0), 0) / Math.max(1, N);
+  const k1 = 1.2;
+  const b = 0.75;
+
+  const scored = intermediateMessages.map((m, idx) => {
+    const text = (m.content || "").trim();
+    if (!text) return { idx, m, score: -1 };
+    const tokens = tokenizeHistory(text);
+    const docLen = Math.max(1, text.length);
+    let score = 0;
+
+    for (const term of queryTerms) {
+      const tfCount = tokens.filter((t) => t === term).length;
+      if (tfCount > 0) {
+        const docFreq = df[term] ?? 0;
+        const idf = Math.log((N - docFreq + 0.5) / (docFreq + 0.5) + 1);
+        const tf =
+          (tfCount * (k1 + 1)) / (tfCount + k1 * (1 - b + (b * docLen) / Math.max(1, avgDl)));
+        score += idf * tf;
+      }
+    }
+
+    if (DECISION_SIGNAL_RE.test(text)) score += 1.2;
+    if (m.role === "user") score += 0.4;
+    return { idx, m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score || b.idx - a.idx);
+  const chosen = scored
+    .filter((s) => s.score >= 0)
+    .slice(0, maxItems)
+    .sort((a, b) => a.idx - b.idx);
+
+  return chosen.map(({ m }) => {
+    const clean = (m.content || "").replace(/\s+/g, " ").trim().slice(0, 220);
+    const who = m.role === "user" ? "User" : "AI";
+    return `${who} (#${intermediateMessages.indexOf(m) + 1}): "${clean}${clean.length >= 220 ? "…" : ""}"`;
+  });
+}
+
 /**
  * Optimizes chat history for the LLM context window:
  * 1. Applies optional deterministic prompt/log compression (lossless or standard).
  * 2. If history is short (<= keepRecentCount or low token total), returns compressed history.
- * 3. If history is long, preserves the root initial prompt (Turn 0), condenses
- *    intermediate turns into an informational recap turn, and preserves the latest N turns intact.
+ * 3. If history is long, preserves the root initial prompt (Turn 0), retrieves the most relevant
+ *    earlier turns & pinned decisions via BM25 into a compact memory recap turn, and preserves
+ *    the latest N turns intact.
  */
 export function optimizeChatContext(
   messages: ChatMessage[],
@@ -71,25 +142,13 @@ export function optimizeChatContext(
     return workingMessages;
   }
 
-  // Build a concise summary bullet list of intermediate topics/exchanges
-  const condensedSummaries: string[] = [];
-  for (let i = 0; i < intermediateMessages.length; i++) {
-    const m = intermediateMessages[i];
-    if (m.role === "user") {
-      const line = m.content.trim().split("\n")[0].slice(0, 100);
-      if (line) condensedSummaries.push(`User asked: "${line}"`);
-    } else if (m.role === "assistant" && m.content) {
-      const line = m.content.trim().split("\n")[0].slice(0, 100);
-      if (line) condensedSummaries.push(`AI responded: "${line}…"`);
-    }
-  }
+  const latestUserQuery =
+    [...recentMessages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const condensedSummaries = selectRelevantMiddleTurns(intermediateMessages, latestUserQuery, 8);
 
   const summaryContent =
-    `[Summary of ${intermediateMessages.length} earlier turns in this thread:\n` +
-    condensedSummaries
-      .slice(0, 8)
-      .map((s) => `• ${s}`)
-      .join("\n") +
+    `[Summary of ${intermediateMessages.length} earlier turns (BM25 smart memory recall):\n` +
+    condensedSummaries.map((s) => `• ${s}`).join("\n") +
     "\n... (prior conversation context compressed for brevity)]";
 
   const intermediateSummaryMsg: ChatMessage = {

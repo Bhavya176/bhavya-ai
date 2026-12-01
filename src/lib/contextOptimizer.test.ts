@@ -27,4 +27,35 @@ describe("contextOptimizer", () => {
     expect(out[7].id).toBe("m-15");
     expect(estimateTokens("abcd")).toBe(1);
   });
+
+  it("uses BM25 smart recall to surface topic-relevant middle turns across long chats", () => {
+    const filler = Array.from({ length: 18 }, (_, i) => ({
+      id: `filler-${i}`,
+      role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      content: `General CSS spacing discussion turn ${i} padding margin flex`,
+      createdAt: i + 10,
+    }));
+    const msgs: ChatMessage[] = [
+      { id: "root", role: "user", content: "Let us design the backend.", createdAt: 1 },
+      ...filler.slice(0, 10),
+      {
+        id: "pg-decision",
+        role: "assistant",
+        content:
+          "Important architecture decision: PostgreSQL connection pool max=25 and idleTimeoutMillis=30000.",
+        createdAt: 50,
+      },
+      ...filler.slice(10),
+      {
+        id: "latest-q",
+        role: "user",
+        content: "Why did PostgreSQL connection pool fail earlier?",
+        createdAt: 100,
+      },
+    ];
+
+    const out = optimizeChatContext(msgs, { maxHistoryTokens: 50, keepRecentCount: 4 });
+    expect(out[1]?.id).toBe("_context_summary_");
+    expect(out[1]?.content).toContain("PostgreSQL connection pool");
+  });
 });

@@ -123,14 +123,6 @@ export class AgentSession {
           },
         };
       }
-      case "cerebras":
-        return {
-          url: "https://api.cerebras.ai/v1/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-        };
       case "mistral":
         return {
           url: "https://api.mistral.ai/v1/chat/completions",
