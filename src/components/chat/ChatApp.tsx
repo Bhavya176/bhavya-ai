@@ -43,6 +43,7 @@ import { indexedDbStorage } from "@/lib/indexedDbStorage";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useMemoryStore, buildMemoryPrompt } from "@/lib/memoryStore";
 import { useAgentsStore } from "@/lib/agentsStore";
+import { buildWebMcpToolBundle, useMcpStore } from "@/lib/mcpStore";
 import { DEFAULT_MODEL_ID, type ModelDef } from "@/lib/models";
 import { useAllModels, useResolveModel } from "@/lib/dynamicModels";
 import { useModelHealth } from "@/lib/useModelHealth";
@@ -282,6 +283,7 @@ export function ChatApp() {
 
     // If an agent is active for this conversation, use its model/mode/temp/system prompt
     const agent = agents.find((a) => a.id === conv.agentId) ?? null;
+    const mcpBundle = buildWebMcpToolBundle(useMcpStore.getState().servers, agent?.mcpServerIds);
     const effectiveModelId = overrideModelId ?? agent?.modelId ?? conv.modelId;
     const m = resolveModel(effectiveModelId);
     const assistantId = replaceMessageId ?? newMessageId();
@@ -410,6 +412,12 @@ export function ChatApp() {
         apiKey: apiKeys[targetModel.provider],
         searchContext,
         enableTools: enableTools || isWorkspaceActive,
+        extraTools: mcpBundle.toolDefs.length > 0 ? mcpBundle.toolDefs : undefined,
+        onExecuteExtraTool:
+          mcpBundle.toolDefs.length > 0
+            ? async (name, argsJson, sig) =>
+                mcpBundle.hasMcpTool(name) ? mcpBundle.executeMcpTool(name, argsJson, sig) : null
+            : undefined,
         signal: attemptSignal ?? ctrl.signal,
         onDelta: sink.onDelta,
         onReasoning: sink.onReasoning,
@@ -429,7 +437,7 @@ export function ChatApp() {
         hasImages: hasMediaOrFiles,
         hasFiles: hasMediaOrFiles,
         webSearch: Boolean(searchContext),
-        enableTools: Boolean(enableTools || isWorkspaceActive),
+        enableTools: Boolean(enableTools || isWorkspaceActive || mcpBundle.toolDefs.length > 0),
         responseFormatJson: Boolean(conv.responseFormatJson),
         bypassCache: bypassCache || Boolean(replaceMessageId),
       });
@@ -487,7 +495,8 @@ export function ChatApp() {
         !activeModel.isImage &&
         activeModel.provider !== "custom" &&
         !enableTools &&
-        !isWorkspaceActive;
+        !isWorkspaceActive &&
+        mcpBundle.toolDefs.length === 0;
 
       if (canTurboRace) {
         const hedgeCandidate = getFallbackModel(
@@ -671,7 +680,7 @@ export function ChatApp() {
           hasImages: hasMediaOrFiles,
           hasFiles: hasMediaOrFiles,
           webSearch: Boolean(searchContext),
-          enableTools: Boolean(enableTools || isWorkspaceActive),
+          enableTools: Boolean(enableTools || isWorkspaceActive || mcpBundle.toolDefs.length > 0),
           responseFormatJson: Boolean(conv.responseFormatJson),
         })
       ) {

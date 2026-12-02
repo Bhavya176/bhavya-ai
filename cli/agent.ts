@@ -2,6 +2,7 @@ import { CLI_TOOLS, executeCliTool, type ConfirmToolAction } from "./tools.js";
 import { getSystemPrompt } from "./prompts.js";
 import type { CliConfig } from "./config.js";
 import { rescueInlineToolCalls, toRescueSpecs } from "../src/lib/toolCallRescue.js";
+import { CliMcpManager } from "./mcpClient.js";
 
 export interface Message {
   role: "system" | "user" | "assistant" | "tool";
@@ -22,14 +23,24 @@ export class AgentSession {
   private messages: Message[] = [];
   private config: CliConfig;
   private confirmToolAction?: ConfirmToolAction;
+  private mcpManager: CliMcpManager;
 
   constructor(config: CliConfig, confirmToolAction?: ConfirmToolAction) {
     this.config = config;
     this.confirmToolAction = confirmToolAction;
+    this.mcpManager = new CliMcpManager(config.cwd);
     this.messages.push({
       role: "system",
       content: getSystemPrompt(config.cwd),
     });
+  }
+
+  public getMcpManager(): CliMcpManager {
+    return this.mcpManager;
+  }
+
+  public async dispose(): Promise<void> {
+    await this.mcpManager.closeAll();
   }
 
   public getHistory(): Message[] {
@@ -146,6 +157,10 @@ export class AgentSession {
       content: userPrompt,
     });
 
+    await this.mcpManager.ensureInitialized(onStatus);
+    const mcpTools = this.mcpManager.getToolDefs();
+    const allTools = mcpTools.length > 0 ? [...CLI_TOOLS, ...mcpTools] : CLI_TOOLS;
+
     const maxSteps = 25; // prevent runaway loops
     let step = 0;
 
@@ -161,7 +176,7 @@ export class AgentSession {
         body: JSON.stringify({
           model: this.config.model,
           messages: payloadMessages,
-          tools: CLI_TOOLS,
+          tools: allTools,
           tool_choice: "auto",
           temperature: 0.1, // low temperature for precise code operations
         }),
@@ -185,7 +200,7 @@ export class AgentSession {
         typeof message.content === "string" &&
         message.content.length > 0
       ) {
-        const rescued = rescueInlineToolCalls(message.content, toRescueSpecs(CLI_TOOLS));
+        const rescued = rescueInlineToolCalls(message.content, toRescueSpecs(allTools));
         if (rescued.toolCalls.length > 0) {
           message.tool_calls = rescued.toolCalls.map((tc) => ({
             id: tc.id,
@@ -223,12 +238,9 @@ export class AgentSession {
 
         onStatus?.(`⚡ [${fnName}] ${argPreview}`);
 
-        const result = await executeCliTool(
-          fnName,
-          fnArgs,
-          this.config.cwd,
-          this.confirmToolAction,
-        );
+        const result = this.mcpManager.hasTool(fnName)
+          ? await this.mcpManager.executeTool(fnName, fnArgs, this.confirmToolAction)
+          : await executeCliTool(fnName, fnArgs, this.config.cwd, this.confirmToolAction);
 
         this.messages.push({
           role: "tool",

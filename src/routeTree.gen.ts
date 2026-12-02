@@ -20,6 +20,7 @@ import { Route as ApiFetchUrlRouteImport } from './routes/api.fetch-url'
 import { Route as ApiGenerateImageRouteImport } from './routes/api.generate-image'
 import { Route as ApiGithubRepoRouteImport } from './routes/api.github-repo'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
+import { Route as ApiMcpRouteImport } from './routes/api.mcp'
 import { Route as ApiSearchRouteImport } from './routes/api.search'
 import { Route as ShareShareIdRouteImport } from './routes/share.$shareId'
 import { Route as ApiPublicHooksRefreshModelsRouteImport } from './routes/api.public.hooks.refresh-models'
@@ -79,6 +80,11 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
   path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSearchRoute = ApiSearchRouteImport.update({
   id: '/api/search',
   path: '/api/search',
@@ -108,6 +114,7 @@ export interface FileRoutesByFullPath {
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByTo {
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
@@ -141,6 +149,7 @@ export interface FileRoutesById {
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/search': typeof ApiSearchRoute
   '/share/$shareId': typeof ShareShareIdRoute
   '/api/public/hooks/refresh-models': typeof ApiPublicHooksRefreshModelsRoute
@@ -159,6 +168,7 @@ export interface FileRouteTypes {
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
+    | '/api/mcp'
     | '/api/search'
     | '/share/$shareId'
     | '/api/public/hooks/refresh-models'
@@ -175,6 +185,7 @@ export interface FileRouteTypes {
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
+    | '/api/mcp'
     | '/api/search'
     | '/share/$shareId'
     | '/api/public/hooks/refresh-models'
@@ -191,6 +202,7 @@ export interface FileRouteTypes {
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
+    | '/api/mcp'
     | '/api/search'
     | '/share/$shareId'
     | '/api/public/hooks/refresh-models'
@@ -208,6 +220,7 @@ export interface RootRouteChildren {
   ApiGenerateImageRoute: typeof ApiGenerateImageRoute
   ApiGithubRepoRoute: typeof ApiGithubRepoRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiSearchRoute: typeof ApiSearchRoute
   ShareShareIdRoute: typeof ShareShareIdRoute
   ApiPublicHooksRefreshModelsRoute: typeof ApiPublicHooksRefreshModelsRoute
@@ -292,6 +305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/search': {
       id: '/api/search'
       path: '/api/search'
@@ -328,6 +348,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiGenerateImageRoute: ApiGenerateImageRoute,
   ApiGithubRepoRoute: ApiGithubRepoRoute,
   ApiHealthRoute: ApiHealthRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiSearchRoute: ApiSearchRoute,
   ShareShareIdRoute: ShareShareIdRoute,
   ApiPublicHooksRefreshModelsRoute: ApiPublicHooksRefreshModelsRoute,

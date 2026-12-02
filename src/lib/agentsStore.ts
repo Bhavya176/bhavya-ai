@@ -2,9 +2,15 @@
 // model, mode, and temperature. Stored in localStorage.
 
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
 import { DEFAULT_MODEL_ID } from "./models";
 import type { ModeId } from "./modes";
+
+const noopStorage: StateStorage = {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
+};
 
 export interface Agent {
   id: string;
@@ -15,6 +21,8 @@ export interface Agent {
   modelId: string;
   mode: ModeId;
   temperature: number;
+  /** Optional list of bound MCP server IDs allowed for this agent. Omit/empty = inherit all enabled servers. */
+  mcpServerIds?: string[];
   createdAt: number;
 }
 
@@ -117,7 +125,9 @@ export const useAgentsStore = create<AgentsState>()(
     }),
     {
       name: "bhavya-ai-agents-v1",
-      storage: createJSONStorage(() => localStorage),
+      storage: createJSONStorage(() =>
+        typeof localStorage !== "undefined" ? localStorage : noopStorage,
+      ),
     },
   ),
 );

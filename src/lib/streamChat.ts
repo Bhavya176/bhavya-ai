@@ -11,6 +11,17 @@ import { rescueInlineToolCalls, toRescueSpecs } from "./toolCallRescue";
 import { compressSystemPrompt } from "./promptCompression";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "./reasoningControl";
 import { isLoopbackEndpointUrl } from "./ssrfGuard";
+import type { OpenAiToolDef } from "./mcpTypes";
+
+export interface ExtraToolExecResult {
+  ok: boolean;
+  output: string;
+  display?: string;
+  images?: MessageImage[];
+  diff?: string;
+  checkpointId?: string;
+  filePath?: string;
+}
 
 export interface StreamChatParams {
   provider: Provider;
@@ -26,6 +37,14 @@ export interface StreamChatParams {
   searchContext?: string;
   /** Enable function calling with the built-in tools. */
   enableTools?: boolean;
+  /** Optional dynamic OpenAI-format tools (e.g. Web MCP server tools). */
+  extraTools?: OpenAiToolDef[];
+  /** Optional dispatcher for extraTools; returns null to fall back to built-in executeTool. */
+  onExecuteExtraTool?: (
+    name: string,
+    argsJson: string,
+    signal?: AbortSignal,
+  ) => Promise<ExtraToolExecResult | null>;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
   onImage?: (img: MessageImage) => void;
@@ -944,6 +963,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     apiKey,
     searchContext,
     enableTools,
+    extraTools,
+    onExecuteExtraTool,
     signal,
     onDelta,
     onImage,
@@ -1005,6 +1026,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const MAX_ROUNDS = 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
+  const mergedTools = [...(enableTools ? TOOL_DEFS : []), ...(extraTools ?? [])];
+  const hasTools = mergedTools.length > 0;
+
   for (let round = 0; round < MAX_ROUNDS; round++) {
     activeApiKey = useSettingsStore.getState().apiKeys[provider] ?? activeApiKey;
     const body: Record<string, unknown> = {
@@ -1022,7 +1046,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         inProgress,
       ),
     };
-    if (enableTools) body.tools = TOOL_DEFS;
+    if (hasTools) body.tools = mergedTools;
 
     let assistantTextThisRound = "";
     const result = await streamRound(
@@ -1061,8 +1085,8 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     if (!result.ok) return { ok: false, error: result.error, status: result.status };
 
     let tcs = result.toolCalls.filter((t) => t.name);
-    if (tcs.length === 0 && enableTools && assistantTextThisRound) {
-      const rescued = rescueInlineToolCalls(assistantTextThisRound, toRescueSpecs(TOOL_DEFS));
+    if (tcs.length === 0 && hasTools && assistantTextThisRound) {
+      const rescued = rescueInlineToolCalls(assistantTextThisRound, toRescueSpecs(mergedTools));
       if (rescued.toolCalls.length > 0) {
         tcs = rescued.toolCalls;
         assistantTextThisRound = rescued.cleanText;
@@ -1103,7 +1127,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         return { ok: false, error: "Cancelled" };
       }
       onToolEvent?.({ id: tc.id, name: tc.name, argsJson: tc.argsJson, status: "running" });
-      const exec = await executeTool(tc.name, tc.argsJson, signal);
+      const extraExec = onExecuteExtraTool
+        ? await onExecuteExtraTool(tc.name, tc.argsJson, signal)
+        : null;
+      const exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal));
       if (signal?.aborted) {
         return { ok: false, error: "Cancelled" };
       }

@@ -15,6 +15,8 @@ import {
   RefreshCw,
   Ghost,
   Plus,
+  Plug,
+  Copy,
 } from "lucide-react";
 import {
   Dialog,
@@ -39,6 +41,8 @@ import { useAllModels, useDynamicModels } from "@/lib/dynamicModels";
 import { DEFAULT_MODEL_ID, PROVIDER_KEY_HELP, PROVIDER_LABELS, type Provider } from "@/lib/models";
 import { parseBulkEnvKeys } from "@/lib/envKeyParser";
 import { useResponseCacheStore } from "@/lib/responseCache";
+import { useMcpStore } from "@/lib/mcpStore";
+import { isLoopbackEndpointUrl } from "@/lib/ssrfGuard";
 import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
 import { useChatStore } from "@/lib/chatStore";
@@ -48,7 +52,7 @@ import { useKeyVaultStore } from "@/lib/keyVault";
 interface SettingsDialogProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
-  defaultTab?: "keys" | "defaults" | "appearance" | "storage";
+  defaultTab?: "keys" | "defaults" | "appearance" | "storage" | "mcp";
 }
 
 const KEY_PROVIDERS: Provider[] = [
@@ -95,15 +99,20 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
 
         <Tabs
           value={activeTab}
-          onValueChange={(v) => setActiveTab(v as "keys" | "defaults" | "appearance" | "storage")}
+          onValueChange={(v) =>
+            setActiveTab(v as "keys" | "defaults" | "appearance" | "storage" | "mcp")
+          }
           className="mt-2"
         >
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="keys" className="text-xs">
               API Keys
             </TabsTrigger>
             <TabsTrigger value="defaults" className="text-xs">
               Defaults
+            </TabsTrigger>
+            <TabsTrigger value="mcp" className="text-xs">
+              MCP Tools
             </TabsTrigger>
             <TabsTrigger value="storage" className="text-xs">
               Storage
@@ -238,6 +247,11 @@ export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: Sett
           {/* TAB 2: Chat Defaults */}
           <TabsContent value="defaults" className="mt-4 space-y-5">
             <DefaultsPanel />
+          </TabsContent>
+
+          {/* TAB 2B: MCP Servers (Model Context Protocol) */}
+          <TabsContent value="mcp" className="mt-4 space-y-4">
+            <McpServersPanel />
           </TabsContent>
 
           {/* TAB 3: Storage & Sync (Cloud vs Local) */}
@@ -1252,9 +1266,7 @@ function DefaultsPanel() {
 
         <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
           <div className="space-y-0.5">
-            <p className="text-xs font-medium text-foreground">
-              Pre-Flight Quota & TPM Shield
-            </p>
+            <p className="text-xs font-medium text-foreground">Pre-Flight Quota & TPM Shield</p>
             <p className="text-[11px] text-muted-foreground">
               Redirects exhausted RPD models or oversized prompts away from low-TPM models before
               hitting 429/413 errors.
@@ -1302,6 +1314,325 @@ function DefaultsPanel() {
         </div>
       </div>
     </>
+  );
+}
+
+const CLI_MCP_JSON_SNIPPET = `{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    }
+  }
+}`;
+
+const IDE_MCP_SERVER_SNIPPET = `{
+  "mcpServers": {
+    "bhavya-code": {
+      "command": "bhavya-code",
+      "args": ["--mcp", "--cwd", "/path/to/your/project"]
+    }
+  }
+}`;
+
+function parseOptionalAuthHeaders(raw: string): Record<string, string> | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0 && !trimmed.toLowerCase().startsWith("bearer ")) {
+    const headerName = trimmed.slice(0, colonIdx).trim();
+    const headerVal = trimmed.slice(colonIdx + 1).trim();
+    if (headerName && headerVal) {
+      return { [headerName]: headerVal };
+    }
+  }
+  const authValue = /^bearer\s+/i.test(trimmed) ? trimmed : `Bearer ${trimmed}`;
+  return { Authorization: authValue };
+}
+
+function McpServersPanel() {
+  const { servers, addServer, removeServer, toggleServer, syncServerTools } = useMcpStore();
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const [authInput, setAuthInput] = useState("");
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  const handleAddServer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedUrl = url.trim();
+    if (!trimmedName || !trimmedUrl) {
+      toast.error("Please enter both a server name and URL.");
+      return;
+    }
+    const isHttps = trimmedUrl.toLowerCase().startsWith("https://");
+    if (!isHttps && !isLoopbackEndpointUrl(trimmedUrl)) {
+      toast.error("MCP URL must use HTTPS (or http://localhost / http://127.0.0.1).");
+      return;
+    }
+
+    setAdding(true);
+    try {
+      const headers = parseOptionalAuthHeaders(authInput);
+      const id = addServer({
+        name: trimmedName,
+        transport: "http",
+        url: trimmedUrl,
+        headers,
+        enabled: true,
+      });
+      setName("");
+      setUrl("");
+      setAuthInput("");
+      setSyncingId(id);
+      const res = await syncServerTools(id);
+      if (res.ok) {
+        toast.success(`Connected "${trimmedName}" (${res.count} tools discovered).`);
+      } else {
+        toast.warning(`Added "${trimmedName}", but sync failed: ${res.error || "Unknown error"}`);
+      }
+    } finally {
+      setSyncingId(null);
+      setAdding(false);
+    }
+  };
+
+  const handleSync = async (id: string, srvName: string) => {
+    setSyncingId(id);
+    try {
+      const res = await syncServerTools(id);
+      if (res.ok) {
+        toast.success(`Synced "${srvName}": ${res.count} tool(s) ready.`);
+      } else {
+        toast.error(res.error || `Failed to sync "${srvName}".`);
+      }
+    } finally {
+      setSyncingId(null);
+    }
+  };
+
+  const handleCopySnippet = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copied.`);
+    } catch {
+      toast.error("Could not access clipboard.");
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-border bg-secondary/20 p-3 space-y-1">
+        <div className="flex items-center gap-2">
+          <Plug className="h-4 w-4 text-primary" />
+          <span className="text-sm font-semibold text-foreground">
+            MCP Tool Servers (Streamable HTTP / SSE)
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          Connect remote HTTPS or local{" "}
+          <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">http://localhost</code> MCP
+          servers so chat models and custom Agents can invoke external tools directly. Loopback
+          servers run directly from your browser; remote HTTPS endpoints go through the SSRF-guarded
+          proxy.
+        </p>
+      </div>
+
+      {/* Add new HTTP MCP server */}
+      <form
+        onSubmit={handleAddServer}
+        className="rounded-lg border border-border bg-card p-3.5 space-y-3"
+      >
+        <div className="text-xs font-medium text-foreground">Add MCP Server</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">Server Name</Label>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. GitHub / Local Docs"
+              className="h-8 text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-[11px] text-muted-foreground">MCP Endpoint URL</Label>
+            <Input
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://... or http://localhost:3333/mcp"
+              className="h-8 font-mono text-xs"
+            />
+          </div>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-[11px] text-muted-foreground">
+            Bearer Token or Header (optional)
+          </Label>
+          <Input
+            type="password"
+            value={authInput}
+            onChange={(e) => setAuthInput(e.target.value)}
+            placeholder="ghp_... or X-Api-Key: secret"
+            className="h-8 font-mono text-xs"
+          />
+        </div>
+        <div className="flex justify-end">
+          <Button type="submit" size="sm" disabled={adding} className="h-8 gap-1.5 text-xs">
+            <Plus className="h-3.5 w-3.5" />
+            {adding ? "Connecting…" : "Add & Discover Tools"}
+          </Button>
+        </div>
+      </form>
+
+      {/* Configured servers list */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-muted-foreground">
+            Configured Servers ({servers.length})
+          </span>
+        </div>
+
+        {servers.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
+            No MCP servers configured yet. Add one above, or attach servers per Agent from the Agent
+            Picker.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {servers.map((srv) => {
+              const isSyncing = syncingId === srv.id;
+              return (
+                <div key={srv.id} className="rounded-lg border border-border bg-card p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {srv.name}
+                        </span>
+                        <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {srv.tools.length} {srv.tools.length === 1 ? "tool" : "tools"}
+                        </span>
+                        {srv.headers && Object.keys(srv.headers).length > 0 && (
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+                            Auth
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {srv.url || srv.command}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7"
+                        title="Sync / Discover tools"
+                        disabled={isSyncing}
+                        onClick={() => void handleSync(srv.id, srv.name)}
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin text-primary" : ""}`}
+                        />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                        title="Remove server"
+                        onClick={() => {
+                          removeServer(srv.id);
+                          toast.info(`Removed "${srv.name}".`);
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                      <Switch
+                        checked={srv.enabled}
+                        onCheckedChange={(v) => toggleServer(srv.id, v)}
+                        aria-label={`Enable ${srv.name}`}
+                      />
+                    </div>
+                  </div>
+
+                  {srv.lastError && (
+                    <p className="text-[11px] text-destructive break-all">{srv.lastError}</p>
+                  )}
+
+                  {srv.tools.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {srv.tools.map((tool) => (
+                        <span
+                          key={tool.name}
+                          title={tool.description || tool.name}
+                          className="rounded border border-border/70 bg-secondary/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/90"
+                        >
+                          {tool.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* CLI & External IDE Integration Reference */}
+      <div className="rounded-lg border border-border/80 bg-secondary/15 p-3 space-y-2.5">
+        <div className="text-xs font-semibold text-foreground">
+          Bhavya Code CLI & IDE Integration
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-muted-foreground">
+              1. Give CLI access to stdio MCP tools (
+              <code className="font-mono">.bhavya-code/mcp.json</code>):
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[11px] gap-1"
+              onClick={() => void handleCopySnippet(CLI_MCP_JSON_SNIPPET, "mcp.json snippet")}
+            >
+              <Copy className="h-3 w-3" />
+              Copy
+            </Button>
+          </div>
+          <pre className="overflow-x-auto rounded bg-background/80 p-2 font-mono text-[10px] text-muted-foreground border border-border/50">
+            {CLI_MCP_JSON_SNIPPET}
+          </pre>
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-muted-foreground">
+              2. Turn Claude Desktop / Cursor / ChatGPT into a coding agent on any folder (or run{" "}
+              <code className="font-mono">bhavya-code --mcp-http --cwd .</code> for URL mode):
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 text-[11px] gap-1"
+              onClick={() =>
+                void handleCopySnippet(IDE_MCP_SERVER_SNIPPET, "bhavya-code --mcp config")
+              }
+            >
+              <Copy className="h-3 w-3" />
+              Copy
+            </Button>
+          </div>
+          <pre className="overflow-x-auto rounded bg-background/80 p-2 font-mono text-[10px] text-muted-foreground border border-border/50">
+            {IDE_MCP_SERVER_SNIPPET}
+          </pre>
+        </div>
+      </div>
+    </div>
   );
 }
 

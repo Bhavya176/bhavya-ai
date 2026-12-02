@@ -1,5 +1,6 @@
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import fs from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_CLI_MODELS,
@@ -17,6 +18,8 @@ import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./
 import { startBridgeServer } from "./bridge.js";
 import { startGatewayServer } from "./gateway.js";
 import { collectDoctorReport, formatDoctorReport } from "./doctor.js";
+import { startHttpMcpServer, startStdioMcpServer } from "./mcpServer.js";
+import { loadCliMcpConfig } from "./mcpClient.js";
 
 // ANSI escape codes for styling
 const c = {
@@ -171,30 +174,100 @@ async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Prom
   return true;
 }
 
-export async function main() {
-  const cwd = process.cwd();
-  let config = loadConfig(cwd);
+export interface ParsedCliFlags {
+  autoApprove: boolean;
+  bridgeFlag: boolean;
+  serveFlag: boolean;
+  mcpFlag: boolean;
+  mcpHttpFlag: boolean;
+  readOnly: boolean;
+  port?: number;
+  token?: string;
+  cwdOverride?: string;
+  positionalArgs: string[];
+}
 
+export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
+  let autoApprove = process.env.BHAVYA_AUTO_APPROVE === "1";
+  let bridgeFlag = false;
+  let serveFlag = false;
+  let mcpFlag = false;
+  let mcpHttpFlag = false;
+  let readOnly = false;
+  let port: number | undefined;
+  let token = process.env.BHAVYA_MCP_TOKEN?.trim() || undefined;
+  let cwdOverride: string | undefined;
+  const positionalArgs: string[] = [];
+
+  for (let i = 0; i < rawArgs.length; i++) {
+    const a = rawArgs[i];
+    if (a === "--yes" || a === "-y") {
+      autoApprove = true;
+    } else if (a === "--bridge" || a === "/bridge") {
+      bridgeFlag = true;
+    } else if (a === "--serve" || a === "/serve") {
+      serveFlag = true;
+    } else if (a === "--mcp" || a === "/mcp") {
+      mcpFlag = true;
+    } else if (a === "--mcp-http" || a === "/mcp-http") {
+      mcpHttpFlag = true;
+    } else if (a === "--read-only" || a === "--readonly") {
+      readOnly = true;
+    } else if (a.startsWith("--port=")) {
+      const n = Number(a.slice("--port=".length));
+      if (Number.isFinite(n) && n > 0) port = n;
+    } else if (a === "--port" && rawArgs[i + 1]) {
+      const n = Number(rawArgs[++i]);
+      if (Number.isFinite(n) && n > 0) port = n;
+    } else if (a.startsWith("--token=")) {
+      token = a.slice("--token=".length).trim() || undefined;
+    } else if (a === "--token" && rawArgs[i + 1]) {
+      token = rawArgs[++i].trim() || undefined;
+    } else if (a.startsWith("--cwd=") || a.startsWith("--project=")) {
+      const idx = a.indexOf("=");
+      cwdOverride = a.slice(idx + 1).trim() || undefined;
+    } else if ((a === "--cwd" || a === "--project") && rawArgs[i + 1]) {
+      cwdOverride = rawArgs[++i].trim() || undefined;
+    } else {
+      positionalArgs.push(a);
+    }
+  }
+
+  return {
+    autoApprove,
+    bridgeFlag,
+    serveFlag,
+    mcpFlag,
+    mcpHttpFlag,
+    readOnly,
+    port,
+    token,
+    cwdOverride,
+    positionalArgs,
+  };
+}
+
+export async function main() {
   const rawArgs = process.argv.slice(2);
-  const autoApprove =
-    rawArgs.includes("--yes") || rawArgs.includes("-y") || process.env.BHAVYA_AUTO_APPROVE === "1";
-  const bridgeFlag = rawArgs.includes("--bridge") || rawArgs.includes("/bridge");
-  const serveFlag = rawArgs.includes("--serve") || rawArgs.includes("/serve");
-  const portArg = rawArgs.find((a) => a.startsWith("--port="));
-  const parsedPort = portArg ? Number(portArg.slice("--port=".length)) : NaN;
-  const bridgePort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4193;
-  const servePort = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 4194;
-  const args = rawArgs.filter(
-    (a) =>
-      a !== "--yes" &&
-      a !== "-y" &&
-      a !== "--bridge" &&
-      a !== "/bridge" &&
-      a !== "--serve" &&
-      a !== "/serve" &&
-      !a.startsWith("--port="),
-  );
-  const oneShotPrompt = args.join(" ").trim();
+  const flags = extractCliFlags(rawArgs);
+  const cwd = flags.cwdOverride ? path.resolve(process.cwd(), flags.cwdOverride) : process.cwd();
+
+  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
+    console.error(`Error: Target workspace directory does not exist: ${cwd}`);
+    process.exit(1);
+  }
+
+  let config = loadConfig(cwd);
+  const { autoApprove, bridgeFlag, serveFlag, mcpFlag, mcpHttpFlag } = flags;
+  const bridgePort = flags.port ?? 4193;
+  const servePort = flags.port ?? 4194;
+  const mcpHttpPort = flags.port ?? 4195;
+  const oneShotPrompt = flags.positionalArgs.join(" ").trim();
+
+  if (mcpFlag) {
+    await startStdioMcpServer({ cwd, config, readOnly: flags.readOnly });
+    process.exit(0);
+  }
 
   let activeRl: readline.Interface | null = null;
   const confirmToolAction: ConfirmToolAction = async (action) => {
@@ -296,6 +369,38 @@ export async function main() {
     process.exit(0);
   }
 
+  if (mcpHttpFlag) {
+    printBanner();
+    const mcpSrv = await startHttpMcpServer({
+      cwd,
+      port: mcpHttpPort,
+      token: flags.token,
+      readOnly: flags.readOnly,
+      config,
+      onLog: (m) => console.log(`  ${c.dim}${m}${c.reset}`),
+    });
+    console.log(`${c.green}${c.bold}Local Coding MCP HTTP Server Running!${c.reset}`);
+    console.log(`  ${c.bold}Workspace:${c.reset}     ${mcpSrv.cwd}`);
+    console.log(
+      `  ${c.bold}Access Mode:${c.reset}   ${flags.readOnly ? c.yellow + "Read-only" : c.green + "Full Coding (read/write/edit/run)"}${c.reset}`,
+    );
+    console.log(`  ${c.bold}Tools Ready:${c.reset}   ${mcpSrv.toolCount} MCP tools`);
+    console.log(`  ${c.bold}MCP Endpoint:${c.reset}  ${c.cyan}${mcpSrv.url}${c.reset}`);
+    console.log(`  ${c.bold}Bearer Token:${c.reset}  ${c.yellow}${mcpSrv.token}${c.reset}`);
+    console.log(
+      `\n${c.dim}Connect in Bhavya AI → Settings → MCP Tools (paste URL + Bearer token), or tunnel via cloudflared/ngrok for ChatGPT/Claude Web. Press Ctrl+C to stop.${c.reset}\n`,
+    );
+    await new Promise<void>((resolve) => {
+      const stop = async () => {
+        await mcpSrv.close();
+        resolve();
+      };
+      process.once("SIGINT", () => void stop());
+      process.once("SIGTERM", () => void stop());
+    });
+    process.exit(0);
+  }
+
   if (oneShotPrompt === "/help" || oneShotPrompt === "--help" || oneShotPrompt === "-h") {
     printBanner();
     console.log(`
@@ -304,7 +409,14 @@ ${c.bold}Usage:${c.reset}
   bhavya-code "your instructions"   One-shot autonomous execution mode
   bhavya-code --bridge              Start loopback WebSocket terminal bridge (ws://127.0.0.1:4193)
   bhavya-code --serve               Start local OpenAI-compatible API gateway (http://127.0.0.1:4194/v1)
+  bhavya-code --mcp [--cwd <dir>]   Run stdio coding MCP server for Claude Desktop / Cursor / IDEs
+  bhavya-code --mcp-http [--cwd <dir>] Start Streamable HTTP coding MCP server (http://127.0.0.1:4195/mcp)
   bhavya-code doctor                Inspect env files, API key pools & shadowed config
+
+${c.bold}MCP Flags:${c.reset}
+  --cwd <dir> / --project <dir>     Bind MCP tools strictly to target folder
+  --read-only                       Disable write_file, edit_file, and run_command over MCP
+  --port=<n> / --token=<secret>     Override port or Bearer token for --mcp-http
 
 ${c.bold}Commands:${c.reset}
   /help       Show help
@@ -378,12 +490,14 @@ ${c.bold}Commands:${c.reset}
 
   if (oneShotPrompt === "/status" || oneShotPrompt === "--status") {
     const user = getLoggedInUser();
+    const mcpCfg = loadCliMcpConfig(cwd);
     console.log(`
 ${c.bold}Workspace:${c.reset} ${cwd}
 ${c.bold}Account:${c.reset}   ${user ? user.email : "(Not logged in)"}
 ${c.bold}Provider:${c.reset}  ${config.provider}
 ${c.bold}Model:${c.reset}     ${getModelDisplayLabel(config)}
 ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
+${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((s) => s.name).join(", ") : "(none)"}
 `);
     process.exit(0);
   }
@@ -409,8 +523,10 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
       const response = await session.runTurn(oneShotPrompt, onStatus);
       const elapsed = ((Date.now() - start) / 1000).toFixed(1);
       console.log(`\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${response}\n`);
+      await session.dispose();
       process.exit(0);
     } catch (err: unknown) {
+      await session.dispose();
       console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
       process.exit(1);
     }
@@ -426,6 +542,12 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
   console.log(
     `${c.dim}Model:${c.reset}     ${c.cyan}${getModelDisplayLabel(config)}${c.reset} ${c.dim}(via ${config.provider})${c.reset}`,
   );
+  const initialMcpCfg = loadCliMcpConfig(cwd);
+  if (initialMcpCfg.servers.length > 0) {
+    console.log(
+      `${c.dim}MCP Tools:${c.reset} ${c.green}${initialMcpCfg.servers.map((s) => s.name).join(", ")}${c.reset}`,
+    );
+  }
 
   const rl = readline.createInterface({ input, output });
   activeRl = rl;
@@ -483,6 +605,7 @@ ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"
     if (activeInput === "/login" || activeInput === "login") {
       const ok = await handleInteractiveLogin(rl, cwd);
       if (ok) {
+        await session.dispose();
         config = loadConfig(cwd);
         session = new AgentSession(config, confirmToolAction);
         console.log(`${c.dim}Using provider: ${config.provider} (${config.model})${c.reset}\n`);
@@ -533,6 +656,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         saveGlobalKey("BHAVYA_MODEL", defaultModel);
         process.env.BHAVYA_PROVIDER = provider;
         process.env.BHAVYA_MODEL = defaultModel;
+        await session.dispose();
         config = loadConfig(cwd);
         session = new AgentSession(config, confirmToolAction);
         console.log(
@@ -601,6 +725,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         saveGlobalKey("BHAVYA_MODEL", targetModel.id);
         process.env.BHAVYA_PROVIDER = targetModel.provider;
         process.env.BHAVYA_MODEL = targetModel.id;
+        await session.dispose();
         config = loadConfig(cwd);
         session = new AgentSession(config, confirmToolAction);
         console.log(
@@ -635,6 +760,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
       if (keyToSave.trim()) {
         const detected = detectProviderFromKey(keyToSave.trim());
         saveGlobalKey(detected.envVar, keyToSave.trim());
+        await session.dispose();
         config = loadConfig(cwd);
         session = new AgentSession(config, confirmToolAction);
         console.log(`\n${c.green}✓ Saved ${detected.envVar} to ~/.bhavya-code.env!${c.reset}`);
@@ -677,6 +803,16 @@ ${c.bold}Example Tasks:${c.reset}
 
     if (activeInput === "/status") {
       const user = getLoggedInUser();
+      const mcpCfg = loadCliMcpConfig(cwd);
+      const activeStatuses = session.getMcpManager().getServerStatuses();
+      const mcpLabel =
+        activeStatuses.length > 0
+          ? activeStatuses
+              .map((s) => (s.error ? `${s.name} (err)` : `${s.name} (${s.toolCount} tools)`))
+              .join(", ")
+          : mcpCfg.servers.length > 0
+            ? `${mcpCfg.servers.map((s) => s.name).join(", ")} (lazy-init on next prompt)`
+            : "(none)";
       console.log(`
 ${c.bold}Status:${c.reset}
   Workspace: ${cwd}
@@ -684,6 +820,7 @@ ${c.bold}Status:${c.reset}
   Provider:  ${config.provider}
   Model:     ${getModelDisplayLabel(config)}
   API Key:   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
+  MCP JSON:  ${mcpLabel}
 `);
       continue;
     }
@@ -705,6 +842,7 @@ ${c.bold}Status:${c.reset}
     }
   }
 
+  await session.dispose();
   rl.close();
 }
 

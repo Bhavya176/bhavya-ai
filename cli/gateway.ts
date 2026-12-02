@@ -212,6 +212,54 @@ function readJsonBody(
   });
 }
 
+export async function fetchWithPoolRotation(
+  provider: CliProvider,
+  pool: GatewayPoolKey[],
+  payload: Record<string, unknown>,
+  fetchFn: typeof fetch = fetch,
+  onRotate?: (nextIndex: number, total: number) => void,
+): Promise<{ response?: Response; status?: number; error?: string }> {
+  if (pool.length === 0) {
+    return {
+      status: 401,
+      error: `No API key configured for provider '${provider}' (${PROVIDER_ENV_VARS[provider]}).`,
+    };
+  }
+
+  const now = Date.now();
+  const orderedKeys = [
+    ...pool.filter((k) => k.cooldownUntil <= now),
+    ...pool.filter((k) => k.cooldownUntil > now),
+  ];
+
+  let lastUpstream: Response | undefined;
+  for (let i = 0; i < orderedKeys.length; i++) {
+    const entry = orderedKeys[i];
+    const endpoint = getProviderEndpoint(provider, entry.key);
+    try {
+      const upstreamResp = await fetchFn(endpoint.url, {
+        method: "POST",
+        headers: endpoint.headers,
+        body: JSON.stringify(payload),
+      });
+      lastUpstream = upstreamResp;
+
+      if (upstreamResp.status === 429 && i < orderedKeys.length - 1) {
+        entry.cooldownUntil = Date.now() + 60_000;
+        onRotate?.(i + 2, orderedKeys.length);
+        continue;
+      }
+      return { response: upstreamResp };
+    } catch (err) {
+      if (i === orderedKeys.length - 1) {
+        return { status: 502, error: (err as Error).message };
+      }
+    }
+  }
+
+  return lastUpstream ? { response: lastUpstream } : { status: 502, error: "No upstream response" };
+}
+
 export interface GatewayServerHandle {
   port: number;
   url: string;
@@ -288,55 +336,24 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
         opts.defaultConfig,
       );
       const pool = keyPools[route.provider] ?? [];
-      if (pool.length === 0) {
-        sendJson(res, 401, {
-          error: {
-            message: `No API key configured for provider '${route.provider}' (${PROVIDER_ENV_VARS[route.provider]}).`,
-          },
+      const rotated = await fetchWithPoolRotation(
+        route.provider,
+        pool,
+        { ...body, model: route.modelId },
+        fetchFn,
+        (nextIdx, total) =>
+          opts.onLog?.(
+            `[gateway] 429 from ${route.provider}, rotating to next pooled key (${nextIdx}/${total})`,
+          ),
+      );
+
+      if (!rotated.response) {
+        sendJson(res, rotated.status ?? 502, {
+          error: { message: rotated.error ?? "No upstream response" },
         });
         return;
       }
-
-      const now = Date.now();
-      const orderedKeys = [
-        ...pool.filter((k) => k.cooldownUntil <= now),
-        ...pool.filter((k) => k.cooldownUntil > now),
-      ];
-
-      let lastUpstream: Response | null = null;
-      for (let i = 0; i < orderedKeys.length; i++) {
-        const entry = orderedKeys[i];
-        const endpoint = getProviderEndpoint(route.provider, entry.key);
-        const upstreamPayload = { ...body, model: route.modelId };
-
-        try {
-          const upstreamResp = await fetchFn(endpoint.url, {
-            method: "POST",
-            headers: endpoint.headers,
-            body: JSON.stringify(upstreamPayload),
-          });
-          lastUpstream = upstreamResp;
-
-          if (upstreamResp.status === 429 && i < orderedKeys.length - 1) {
-            entry.cooldownUntil = Date.now() + 60_000;
-            opts.onLog?.(
-              `[gateway] 429 from ${route.provider}, rotating to next pooled key (${i + 2}/${orderedKeys.length})`,
-            );
-            continue;
-          }
-          break;
-        } catch (err) {
-          if (i === orderedKeys.length - 1) {
-            sendJson(res, 502, { error: { message: (err as Error).message } });
-            return;
-          }
-        }
-      }
-
-      if (!lastUpstream) {
-        sendJson(res, 502, { error: { message: "No upstream response" } });
-        return;
-      }
+      const lastUpstream = rotated.response;
 
       const contentType = lastUpstream.headers.get("content-type") || "application/json";
       res.writeHead(lastUpstream.status, {

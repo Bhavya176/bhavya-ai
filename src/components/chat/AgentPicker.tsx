@@ -2,7 +2,7 @@
 // Shown as a dropdown from the chat header.
 
 import { useState } from "react";
-import { Sparkles, Plus, Trash2, Bot } from "lucide-react";
+import { Sparkles, Plus, Trash2, Bot, Plug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -22,6 +22,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useAgentsStore, type Agent } from "@/lib/agentsStore";
+import { useMcpStore } from "@/lib/mcpStore";
 import { useAllModels } from "@/lib/dynamicModels";
 import type { ModeId } from "@/lib/modes";
 import { MODES } from "@/lib/modes";
@@ -37,6 +38,7 @@ const EMOJIS = ["🤖", "🔍", "✍️", "📚", "💡", "🎓", "🚀", "🎨"
 
 export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
   const { agents, addAgent, deleteAgent, setActiveAgent } = useAgentsStore();
+  const mcpServers = useMcpStore((s) => s.servers);
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [emoji, setEmoji] = useState("🤖");
@@ -45,9 +47,14 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
   const [modelId, setModelId] = useState("");
   const [mode, setMode] = useState<ModeId>("default");
   const [temperature, setTemperature] = useState(0.7);
+  const [selectedMcpIds, setSelectedMcpIds] = useState<string[]>([]);
   const allModels = useAllModels();
 
   const activeAgent = agents.find((a) => a.id === activeAgentId) ?? null;
+
+  const toggleMcpBinding = (id: string) => {
+    setSelectedMcpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   const handleCreate = () => {
     if (!name.trim()) {
@@ -66,6 +73,7 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
       modelId: modelId || allModels[0]?.id || "openrouter/deepseek-v3",
       mode,
       temperature,
+      ...(selectedMcpIds.length > 0 ? { mcpServerIds: selectedMcpIds } : {}),
     });
     toast.success(`Agent "${name.trim()}" created`);
     setName("");
@@ -74,6 +82,7 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
     setSystemPrompt("");
     setMode("default");
     setTemperature(0.7);
+    setSelectedMcpIds([]);
     setCreateOpen(false);
   };
 
@@ -124,7 +133,14 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
             >
               <span className="mr-2 text-base leading-none">{a.emoji}</span>
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm font-medium">{a.name}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-sm font-medium">{a.name}</span>
+                  {a.mcpServerIds && a.mcpServerIds.length > 0 && (
+                    <span className="rounded bg-primary/10 px-1 py-0.2 text-[9px] font-semibold text-primary">
+                      {a.mcpServerIds.length} MCP
+                    </span>
+                  )}
+                </div>
                 <span className="truncate text-[11px] text-muted-foreground">{a.description}</span>
               </div>
               <button
@@ -252,6 +268,34 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                   ))}
               </select>
             </div>
+            {mcpServers.length > 0 && (
+              <div>
+                <label className="mb-1 flex items-center gap-1.5 text-xs font-medium">
+                  <Plug className="h-3.5 w-3.5 text-primary" />
+                  <span>Attach MCP Tool Servers (optional)</span>
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {mcpServers.map((srv) => {
+                    const active = selectedMcpIds.includes(srv.id);
+                    return (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        onClick={() => toggleMcpBinding(srv.id)}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                          active
+                            ? "border-primary bg-primary/15 text-primary font-medium"
+                            : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {srv.name} ({srv.tools.length} tools)
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setCreateOpen(false)}>
