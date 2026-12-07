@@ -57,14 +57,14 @@ export function selectDefaultCouncilConfig(
   const seen = new Set<string>();
   const addIfUnique = (id: string) => {
     if (!id || seen.has(id)) return;
-    if (!MODELS.some((m) => m.id === id && !m.isImage)) return;
+    if (!MODELS.some((m) => m.id === id && !m.isImage && !m.isAgent)) return;
     seen.add(id);
     candidates.push(id);
   };
 
   // Start with active model if it's a valid text model
   const active = getModel(currentModelId);
-  if (!active.isImage && MODELS.some((m) => m.id === currentModelId)) {
+  if (!active.isImage && !active.isAgent && MODELS.some((m) => m.id === currentModelId)) {
     addIfUnique(currentModelId);
   }
 

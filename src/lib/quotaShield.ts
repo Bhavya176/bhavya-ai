@@ -95,7 +95,7 @@ export function evaluateQuotaShield(opts: {
     now = Date.now(),
   } = opts;
 
-  if (selectedModel.isImage || selectedModel.provider === "custom") {
+  if (selectedModel.isImage || selectedModel.isAgent || selectedModel.provider === "custom") {
     return { shielded: false, model: selectedModel, originalModel: selectedModel };
   }
 
@@ -149,7 +149,7 @@ export function evaluateQuotaShield(opts: {
     }
   }
   for (const m of allModels) {
-    if (!m.isImage && m.provider !== "custom" && !seen.has(m.id)) {
+    if (!m.isImage && !m.isAgent && m.provider !== "custom" && !seen.has(m.id)) {
       seen.add(m.id);
       orderedCandidates.push(m);
     }

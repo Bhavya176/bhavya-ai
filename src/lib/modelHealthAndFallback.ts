@@ -50,6 +50,12 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
 
   // Google Gemini models (fall back from scarce 20-RPD models into high-quota 500-RPD / 14.4K-RPD models)
+  "gemini/antigravity": [
+    "gemini/gemini-4-hydrogen",
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash-lite",
+    "openrouter/free",
+  ],
   "gemini/gemini-4-hydrogen": [
     "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",

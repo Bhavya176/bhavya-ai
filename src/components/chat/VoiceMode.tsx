@@ -20,6 +20,7 @@ import {
   Maximize2,
   Eye,
   Code2,
+  Radio,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -41,6 +42,13 @@ import { createVoiceCanvasFilter, type LiveVoiceCanvasArtifact } from "@/lib/voi
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { ModelSelector } from "./ModelSelector";
 import type { ChatMessage } from "@/lib/types";
+import {
+  DEFAULT_GEMINI_LIVE_MODEL_ID,
+  GEMINI_LIVE_MODELS,
+  GEMINI_LIVE_VOICES,
+  type GeminiLiveVoiceName,
+} from "@/lib/geminiLive";
+import { GeminiLiveAudioSession } from "@/lib/geminiLiveSession";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -134,6 +142,29 @@ export function VoiceMode({
   const [liveArtifact, setLiveArtifact] = useState<LiveVoiceCanvasArtifact | null>(null);
   const [canvasTab, setCanvasTab] = useState<"preview" | "code">("preview");
 
+  // Voice Engine: Classic (STT + Chat + Browser TTS) vs. Gemini Live Native Audio (WebSocket PCM)
+  const [voiceEngine, setVoiceEngine] = useState<"classic" | "gemini-live">(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("bhavya:voice-engine") === "gemini-live"
+        ? "gemini-live"
+        : "classic";
+    }
+    return "classic";
+  });
+  const [liveModelId, setLiveModelId] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("bhavya:gemini-live-model") || DEFAULT_GEMINI_LIVE_MODEL_ID;
+    }
+    return DEFAULT_GEMINI_LIVE_MODEL_ID;
+  });
+  const [liveVoiceName, setLiveVoiceName] = useState<GeminiLiveVoiceName>(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("bhavya:gemini-live-voice") as GeminiLiveVoiceName | null;
+      if (saved && GEMINI_LIVE_VOICES.includes(saved)) return saved;
+    }
+    return "Kore";
+  });
+
   // Voice Language & Preferences
   const [voiceLang, setVoiceLang] = useState<string>(() => {
     if (typeof window !== "undefined") {
@@ -164,6 +195,11 @@ export function VoiceMode({
   speakerMutedRef.current = speakerMuted;
   const splitCanvasOpenRef = useRef(splitCanvasOpen);
   splitCanvasOpenRef.current = splitCanvasOpen;
+  const liveSessionRef = useRef<GeminiLiveAudioSession | null>(null);
+  const liveInputAccRef = useRef("");
+  const liveOutputAccRef = useRef("");
+  const liveAssistantIdRef = useRef<string | null>(null);
+  const liveCanvasFilterRef = useRef<ReturnType<typeof createVoiceCanvasFilter> | null>(null);
 
   const { voices, speak: testSpeak } = useSpeechSynthesis();
 
@@ -375,7 +411,7 @@ export function VoiceMode({
     {
       lang: voiceLang,
       continuous: true,
-      autoRestart: phase === "listening" && !micMuted,
+      autoRestart: voiceEngine === "classic" && phase === "listening" && !micMuted,
       onError: (err) => {
         if (err.toLowerCase().includes("not-allowed")) {
           setError(
@@ -387,17 +423,239 @@ export function VoiceMode({
     },
   );
 
-  // Auto-listen when in idle state without active errors or mic mute
+  const activeLiveModelDef = useMemo(
+    () => GEMINI_LIVE_MODELS.find((m) => m.id === liveModelId) ?? GEMINI_LIVE_MODELS[0],
+    [liveModelId],
+  );
+
+  const stopLiveSession = useCallback(() => {
+    if (liveSessionRef.current) {
+      liveSessionRef.current.dispose();
+      liveSessionRef.current = null;
+    }
+    liveInputAccRef.current = "";
+    liveOutputAccRef.current = "";
+    liveAssistantIdRef.current = null;
+    liveCanvasFilterRef.current = null;
+  }, []);
+
+  const startLiveSession = useCallback(async () => {
+    stopLiveSession();
+    setError(null);
+    setTranscript("");
+    setAiResponse("");
+    setMicMuted(false);
+    setPhase("thinking");
+
+    const langName =
+      voiceLang === "gu-IN" ? "Gujarati" : voiceLang === "hi-IN" ? "Hindi" : "English";
+
+    const liveSystemInstruction = activeLiveModelDef.isTranslate
+      ? [
+          `You are a real-time simultaneous voice interpreter in Bhavya AI.`,
+          `Translate everything the user says smoothly into natural spoken ${langName}.`,
+          `Speak only the translation immediately without extra preambles.`,
+          defaultSystemPrompt || "",
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : [
+          `You are Bhavya AI in a natural, ultra-low-latency Gemini Live voice session.`,
+          `Speak naturally in ${langName} unless the user switches languages.`,
+          `Keep answers concise, warm, and conversational (1-3 sentences unless asked for detail).`,
+          splitCanvasOpenRef.current
+            ? "If asked for a diagram or code preview, give a short 1-sentence spoken intro and keep code concise."
+            : "",
+          defaultSystemPrompt || "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+
+    const session = new GeminiLiveAudioSession({
+      modelId: liveModelId,
+      voiceName: liveVoiceName,
+      systemInstruction: liveSystemInstruction,
+      apiKey: apiKeys.gemini,
+      callbacks: {
+        onStatus: (status) => {
+          if (status === "connecting") setPhase("thinking");
+          else if (status === "listening") setPhase("listening");
+          else if (status === "speaking") setPhase("speaking");
+          else if (status === "closed") setPhase("idle");
+        },
+        onInputTranscript: (chunk) => {
+          liveInputAccRef.current += chunk;
+          setTranscript(liveInputAccRef.current);
+        },
+        onThought: (chunk) => {
+          if (!liveAssistantIdRef.current) {
+            const assistantId = newMessageId();
+            liveAssistantIdRef.current = assistantId;
+            addMessage(conversationId, {
+              id: assistantId,
+              role: "assistant",
+              content: "",
+              modelId: `gemini/${liveModelId}`,
+              modelLabel: activeLiveModelDef.label,
+              createdAt: Date.now(),
+            });
+          }
+          appendToReasoning(conversationId, liveAssistantIdRef.current, chunk);
+        },
+        onOutputTranscript: (chunk) => {
+          const userSpoken = liveInputAccRef.current.trim();
+          if (userSpoken && !liveAssistantIdRef.current) {
+            addMessage(conversationId, {
+              id: newMessageId(),
+              role: "user",
+              content: userSpoken,
+              createdAt: Date.now(),
+            });
+            liveInputAccRef.current = "";
+          }
+          if (!liveAssistantIdRef.current) {
+            const assistantId = newMessageId();
+            liveAssistantIdRef.current = assistantId;
+            liveCanvasFilterRef.current = createVoiceCanvasFilter();
+            addMessage(conversationId, {
+              id: assistantId,
+              role: "assistant",
+              content: "",
+              modelId: `gemini/${liveModelId}`,
+              modelLabel: activeLiveModelDef.label,
+              createdAt: Date.now(),
+            });
+          }
+          liveOutputAccRef.current += chunk;
+          appendToMessage(conversationId, liveAssistantIdRef.current, chunk);
+          if (liveCanvasFilterRef.current) {
+            const { artifact } = liveCanvasFilterRef.current.push(chunk);
+            if (artifact) {
+              setLiveArtifact(artifact);
+              if (!splitCanvasOpenRef.current) setSplitCanvasOpen(true);
+            }
+            setAiResponse(liveCanvasFilterRef.current.getSpokenText());
+          } else {
+            setAiResponse(liveOutputAccRef.current);
+          }
+        },
+        onModelText: (chunk) => {
+          if (!liveCanvasFilterRef.current) {
+            liveCanvasFilterRef.current = createVoiceCanvasFilter();
+          }
+          const { artifact } = liveCanvasFilterRef.current.push(chunk);
+          if (artifact) {
+            setLiveArtifact(artifact);
+            if (!splitCanvasOpenRef.current) setSplitCanvasOpen(true);
+          }
+        },
+        onInterrupted: () => {
+          liveOutputAccRef.current = "";
+          liveAssistantIdRef.current = null;
+          liveCanvasFilterRef.current = null;
+          setAiResponse("");
+        },
+        onTurnComplete: () => {
+          if (liveCanvasFilterRef.current) {
+            const flushed = liveCanvasFilterRef.current.flush();
+            if (flushed.artifact) {
+              setLiveArtifact(flushed.artifact);
+              if (!splitCanvasOpenRef.current) setSplitCanvasOpen(true);
+            }
+            setAiResponse(liveCanvasFilterRef.current.getSpokenText());
+          }
+          liveInputAccRef.current = "";
+          liveOutputAccRef.current = "";
+          liveAssistantIdRef.current = null;
+          liveCanvasFilterRef.current = null;
+        },
+        onError: (msg) => {
+          setError(msg);
+          setPhase("idle");
+        },
+      },
+    });
+
+    session.setSpeakerMuted(speakerMutedRef.current);
+    liveSessionRef.current = session;
+    try {
+      await session.connect();
+    } catch (err) {
+      if (liveSessionRef.current === session) {
+        stopLiveSession();
+      }
+      setError((err as Error).message || "Could not start Gemini Live Audio session");
+      setPhase("idle");
+    }
+  }, [
+    activeLiveModelDef,
+    addMessage,
+    apiKeys.gemini,
+    appendToMessage,
+    appendToReasoning,
+    conversationId,
+    defaultSystemPrompt,
+    liveModelId,
+    liveVoiceName,
+    stopLiveSession,
+    voiceLang,
+  ]);
+
+  // Connect / teardown Gemini Live session when switching engine/model/voice/language
   useEffect(() => {
-    if (phase === "idle" && srOk && !micMuted && !error) {
+    if (voiceEngine === "gemini-live") {
+      stopSR();
+      cancelTTS();
+      abortRef.current?.abort();
+      void startLiveSession();
+      return () => {
+        stopLiveSession();
+      };
+    }
+    stopLiveSession();
+  }, [
+    voiceEngine,
+    liveModelId,
+    liveVoiceName,
+    stopSR,
+    cancelTTS,
+    startLiveSession,
+    stopLiveSession,
+  ]);
+
+  // Classic auto-listen when in idle state without active errors or mic mute
+  useEffect(() => {
+    if (voiceEngine === "classic" && phase === "idle" && srOk && !micMuted && !error) {
       setPhase("listening");
       setTranscript("");
       latestTranscriptRef.current = "";
       startSR(voiceLang);
     }
-  }, [phase, srOk, micMuted, error, startSR, voiceLang]);
+  }, [voiceEngine, phase, srOk, micMuted, error, startSR, voiceLang]);
 
   const handleInterruptOrToggle = () => {
+    if (voiceEngine === "gemini-live") {
+      const sess = liveSessionRef.current;
+      if (!sess) {
+        void startLiveSession();
+        return;
+      }
+      if (phase === "speaking") {
+        sess.stopPlayback();
+        return;
+      }
+      if (phase === "listening" && !micMuted) {
+        sess.setMicMuted(true);
+        setMicMuted(true);
+        setPhase("idle");
+      } else {
+        sess.setMicMuted(false);
+        setMicMuted(false);
+        setPhase("listening");
+      }
+      return;
+    }
+
     if (silenceTimerRef.current) {
       clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
@@ -446,21 +704,23 @@ export function VoiceMode({
 
   const handleExit = useCallback(() => {
     if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+    stopLiveSession();
     stopSR();
     cancelTTS();
     abortRef.current?.abort();
     onExit();
-  }, [stopSR, cancelTTS, onExit]);
+  }, [stopLiveSession, stopSR, cancelTTS, onExit]);
 
   // Cleanup on unmount
   useEffect(() => {
     return () => {
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current);
+      stopLiveSession();
       stopSR();
       cancelTTS();
       abortRef.current?.abort();
     };
-  }, [stopSR, cancelTTS]);
+  }, [stopLiveSession, stopSR, cancelTTS]);
 
   // Handle ESC key to exit
   useEffect(() => {
@@ -482,13 +742,24 @@ export function VoiceMode({
     } catch {
       /* ignore */
     }
-    if (phase === "listening") {
+    if (voiceEngine === "classic" && phase === "listening") {
       stopSR();
       setTranscript("");
       latestTranscriptRef.current = "";
       setTimeout(() => {
         startSR(code);
       }, 150);
+    }
+  };
+
+  const handleSwitchEngine = (next: "classic" | "gemini-live") => {
+    setVoiceEngine(next);
+    setError(null);
+    setMicMuted(false);
+    try {
+      localStorage.setItem("bhavya:voice-engine", next);
+    } catch {
+      /* ignore */
     }
   };
 
@@ -537,15 +808,66 @@ export function VoiceMode({
           splitCanvasOpen ? "max-w-6xl" : "max-w-xl",
         )}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500 animate-pulse" />
-          <ModelSelector
-            value={currentModelId}
-            onChange={(newId) => {
-              setCurrentModelId(newId);
-              onModelChange?.(newId);
-            }}
-          />
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="flex items-center rounded-full border border-border/70 bg-card/60 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => handleSwitchEngine("classic")}
+              className={cn(
+                "rounded-full px-2.5 py-1 font-medium transition-all",
+                voiceEngine === "classic"
+                  ? "bg-primary text-primary-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Classic
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchEngine("gemini-live")}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium transition-all",
+                voiceEngine === "gemini-live"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              title="Real-time Gemini Live Audio WebSocket (Unlimited RPD)"
+            >
+              <Radio className="h-3 w-3" />
+              <span>Gemini Live</span>
+            </button>
+          </div>
+
+          {voiceEngine === "classic" ? (
+            <ModelSelector
+              value={currentModelId}
+              onChange={(newId) => {
+                setCurrentModelId(newId);
+                onModelChange?.(newId);
+              }}
+            />
+          ) : (
+            <select
+              value={liveModelId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setLiveModelId(nextId);
+                try {
+                  localStorage.setItem("bhavya:gemini-live-model", nextId);
+                } catch {
+                  /* ignore */
+                }
+              }}
+              aria-label="Gemini Live Model"
+              className="max-w-[210px] rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              {GEMINI_LIVE_MODELS.map((lm) => (
+                <option key={lm.id} value={lm.id}>
+                  {lm.label} ({lm.tpm} TPM)
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Language Switcher Pills */}
@@ -607,66 +929,113 @@ export function VoiceMode({
       {/* Voice Customization Settings Drawer */}
       {settingsOpen && (
         <div className="w-full max-w-md rounded-2xl border border-border bg-card/90 p-4 shadow-xl backdrop-blur-md animate-in slide-in-from-top-4 duration-200 space-y-3 z-10">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-semibold flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-primary" /> Voice Quality & Speed
-            </h4>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={handleTestVoice}
-              className="h-7 text-[11px] gap-1 px-2.5"
-            >
-              <Play className="h-3 w-3" /> Test Voice
-            </Button>
-          </div>
-
-          {/* Voice Dropdown */}
-          <div className="space-y-1">
-            <label className="text-[11px] text-muted-foreground font-medium">
-              Speech Voice ({availableVoices.length} detected)
-            </label>
-            <select
-              value={activeVoice?.name || ""}
-              onChange={(e) => handleSelectVoice(e.target.value)}
-              className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              {availableVoices.length > 0 ? (
-                availableVoices.map((v) => (
-                  <option key={v.name} value={v.name}>
-                    {v.name} {v.default ? "(System Default)" : ""}
-                  </option>
-                ))
-              ) : (
-                <option value="">Default Browser Voice</option>
-              )}
-            </select>
-          </div>
-
-          {/* Speed Pills */}
-          <div className="space-y-1">
-            <label className="text-[11px] text-muted-foreground font-medium">Speech Speed</label>
-            <div className="flex items-center gap-1.5">
-              {[
-                { label: "Normal (1.0x)", val: 1.0 },
-                { label: "Crisp (1.1x)", val: 1.1 },
-                { label: "Fast (1.25x)", val: 1.25 },
-              ].map((speed) => (
-                <button
-                  key={speed.val}
-                  onClick={() => handleSelectRate(speed.val)}
-                  className={cn(
-                    "flex-1 rounded-lg border py-1 text-[11px] font-medium transition-all",
-                    speechRate === speed.val
-                      ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                      : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
-                  )}
+          {voiceEngine === "gemini-live" ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold flex items-center gap-1.5">
+                  <Radio className="h-3.5 w-3.5 text-emerald-500" /> Gemini Live Neural Voice
+                </h4>
+                <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                  {activeLiveModelDef.badge}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">{activeLiveModelDef.description}</p>
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground font-medium">
+                  Studio Voice Persona
+                </label>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {GEMINI_LIVE_VOICES.map((vn) => (
+                    <button
+                      key={vn}
+                      type="button"
+                      onClick={() => {
+                        setLiveVoiceName(vn);
+                        try {
+                          localStorage.setItem("bhavya:gemini-live-voice", vn);
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                      className={cn(
+                        "rounded-lg border py-1 text-[11px] font-medium transition-all",
+                        liveVoiceName === vn
+                          ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                          : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
+                      )}
+                    >
+                      {vn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-semibold flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" /> Voice Quality & Speed
+                </h4>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleTestVoice}
+                  className="h-7 text-[11px] gap-1 px-2.5"
                 >
-                  {speed.label}
-                </button>
-              ))}
-            </div>
-          </div>
+                  <Play className="h-3 w-3" /> Test Voice
+                </Button>
+              </div>
+
+              {/* Voice Dropdown */}
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground font-medium">
+                  Speech Voice ({availableVoices.length} detected)
+                </label>
+                <select
+                  value={activeVoice?.name || ""}
+                  onChange={(e) => handleSelectVoice(e.target.value)}
+                  className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                >
+                  {availableVoices.length > 0 ? (
+                    availableVoices.map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.name} {v.default ? "(System Default)" : ""}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Default Browser Voice</option>
+                  )}
+                </select>
+              </div>
+
+              {/* Speed Pills */}
+              <div className="space-y-1">
+                <label className="text-[11px] text-muted-foreground font-medium">
+                  Speech Speed
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { label: "Normal (1.0x)", val: 1.0 },
+                    { label: "Crisp (1.1x)", val: 1.1 },
+                    { label: "Fast (1.25x)", val: 1.25 },
+                  ].map((speed) => (
+                    <button
+                      key={speed.val}
+                      onClick={() => handleSelectRate(speed.val)}
+                      className={cn(
+                        "flex-1 rounded-lg border py-1 text-[11px] font-medium transition-all",
+                        speechRate === speed.val
+                          ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                          : "border-border bg-muted/40 text-muted-foreground hover:bg-muted",
+                      )}
+                    >
+                      {speed.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -730,16 +1099,31 @@ export function VoiceMode({
           {/* Status Text with Language Indicator */}
           <div className="text-center space-y-1">
             <p className="text-base font-semibold text-foreground">
-              {phase === "listening" && `Listening in ${activeLangDef.nativeLabel}…`}
-              {phase === "thinking" && "Thinking & generating response…"}
+              {phase === "listening" &&
+                (voiceEngine === "gemini-live" && activeLiveModelDef.isTranslate
+                  ? `Live Translating → ${activeLangDef.nativeLabel}…`
+                  : `Listening in ${activeLangDef.nativeLabel}…`)}
+              {phase === "thinking" &&
+                (voiceEngine === "gemini-live"
+                  ? "Connecting to Gemini Live Audio…"
+                  : "Thinking & generating response…")}
               {phase === "speaking" && "Speaking response… (tap orb to interrupt)"}
-              {phase === "idle" && (micMuted ? "Microphone muted" : "Tap orb to speak")}
+              {phase === "idle" &&
+                (micMuted
+                  ? "Microphone muted"
+                  : voiceEngine === "gemini-live"
+                    ? "Tap orb to connect Gemini Live"
+                    : "Tap orb to speak")}
             </p>
             <p className="text-xs text-muted-foreground">
               {phase === "listening"
-                ? "Pause speaking to send automatically"
+                ? voiceEngine === "gemini-live"
+                  ? "Live bidirectional audio active — speak anytime, interrupt mid-sentence"
+                  : "Pause speaking to send automatically"
                 : phase === "speaking"
-                  ? "Tap anywhere to interrupt and speak"
+                  ? voiceEngine === "gemini-live"
+                    ? "Just start speaking or tap orb to barge in"
+                    : "Tap anywhere to interrupt and speak"
                   : splitCanvasOpen
                     ? "Try asking in Gujarati, Hindi, or English for a diagram or UI"
                     : ""}
@@ -861,7 +1245,13 @@ export function VoiceMode({
                         size="sm"
                         variant="outline"
                         className="h-7 text-[11px]"
-                        onClick={() => void handleSendPrompt(sample)}
+                        onClick={() => {
+                          if (voiceEngine === "gemini-live" && liveSessionRef.current) {
+                            liveSessionRef.current.sendTextTurn(sample);
+                          } else {
+                            void handleSendPrompt(sample);
+                          }
+                        }}
                       >
                         {sample}
                       </Button>
@@ -917,7 +1307,9 @@ export function VoiceMode({
           className="h-11 rounded-full px-4 gap-2 text-xs"
           onClick={() => {
             const next = !speakerMuted;
-            if (next && phase === "speaking") {
+            if (voiceEngine === "gemini-live") {
+              liveSessionRef.current?.setSpeakerMuted(next);
+            } else if (next && phase === "speaking") {
               cancelTTS();
               setPhase("idle");
             }
@@ -928,7 +1320,7 @@ export function VoiceMode({
           <span>{speakerMuted ? "Unmute AI" : "Mute AI"}</span>
         </Button>
 
-        {transcript && phase === "listening" && (
+        {voiceEngine === "classic" && transcript && phase === "listening" && (
           <Button
             size="lg"
             variant="default"

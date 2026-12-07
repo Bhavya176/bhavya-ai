@@ -23,6 +23,12 @@ import {
 } from "@/lib/llmObservability";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
 import { isBlockedHost, isPrivateIPv4, validateCustomBaseUrl } from "@/lib/ssrfGuard";
+import {
+  buildInteractionsRequestPayload,
+  GEMINI_INTERACTIONS_SSE_URL,
+  isGeminiAgentModel,
+  transformInteractionsSseToOpenAiSse,
+} from "@/lib/geminiInteractions";
 
 type Provider = "openrouter" | "groq" | "nvidia" | "gemini" | "orcarouter" | "mistral" | "custom";
 
@@ -602,21 +608,39 @@ export const Route = createFileRoute("/api/chat")({
         );
 
         const startTime = Date.now();
-        const baseHeaders: Record<string, string> = {
-          Authorization: `Bearer ${apiKey}`,
-          ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
-          "Content-Type": "application/json",
-          ...(provider === "openrouter"
-            ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
-            : {}),
-        };
+        const isAgentModel = isGeminiAgentModel(provider, modelId);
+        const baseHeaders: Record<string, string> = isAgentModel
+          ? {
+              "x-goog-api-key": apiKey,
+              "Content-Type": "application/json",
+              Accept: "text/event-stream",
+            }
+          : {
+              Authorization: `Bearer ${apiKey}`,
+              ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
+              "Content-Type": "application/json",
+              ...(provider === "openrouter"
+                ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
+                : {}),
+            };
         const obsHeaders = injectObservabilityHeaders(baseHeaders, {
           provider,
           modelId,
           userId,
         });
         const targetUrl =
-          provider === "custom" ? resolvedCustomTargetUrl : getObservabilityUrl(cfg.url, provider);
+          provider === "custom"
+            ? resolvedCustomTargetUrl
+            : getObservabilityUrl(isAgentModel ? GEMINI_INTERACTIONS_SSE_URL : cfg.url, provider);
+
+        const initialUpstreamPayload = isAgentModel
+          ? buildInteractionsRequestPayload({
+              modelId,
+              messages,
+              systemPrompt,
+              searchContext,
+            })
+          : upstreamBody;
 
         const doFetch = (body: Record<string, unknown>) =>
           fetch(targetUrl, {
@@ -631,10 +655,15 @@ export const Route = createFileRoute("/api/chat")({
 
         let upstream: Response;
         try {
-          upstream = await doFetch(upstreamBody);
+          upstream = await doFetch(initialUpstreamPayload);
 
           // If OpenRouter returns 404 with a suggested replacement slug (e.g. model moved from free to paid):
-          if (!upstream.ok && upstream.status === 404 && provider === "openrouter") {
+          if (
+            !isAgentModel &&
+            !upstream.ok &&
+            upstream.status === 404 &&
+            provider === "openrouter"
+          ) {
             const peek = await upstream
               .clone()
               .text()
@@ -659,7 +688,12 @@ export const Route = createFileRoute("/api/chat")({
           }
 
           // Some models (GPT-5 family) require `max_completion_tokens` instead of `max_tokens`.
-          if (!upstream.ok && upstream.status === 400 && "max_tokens" in upstreamBody) {
+          if (
+            !isAgentModel &&
+            !upstream.ok &&
+            upstream.status === 400 &&
+            "max_tokens" in upstreamBody
+          ) {
             const peek = await upstream
               .clone()
               .text()
@@ -673,7 +707,12 @@ export const Route = createFileRoute("/api/chat")({
           }
 
           // Fallback gracefully if an upstream rejects `response_format`
-          if (!upstream.ok && upstream.status === 400 && "response_format" in upstreamBody) {
+          if (
+            !isAgentModel &&
+            !upstream.ok &&
+            upstream.status === 400 &&
+            "response_format" in upstreamBody
+          ) {
             const peek = await upstream
               .clone()
               .text()
@@ -795,14 +834,16 @@ export const Route = createFileRoute("/api/chat")({
           );
         }
 
-        // All providers use OpenAI-compatible endpoints, so streams are
-        // standard SSE — no custom parsing needed.
+        // Transform managed agent Interactions SSE to OpenAI SSE; other providers speak OpenAI SSE natively.
+        const sourceStream = isAgentModel
+          ? transformInteractionsSseToOpenAiSse(upstream.body, modelId)
+          : upstream.body;
 
         // Wrap upstream body in a safe ReadableStream so client cancellations/aborts
         // are handled cleanly without unhandled AbortError exceptions in Node/srvx.
         const safeStream = new ReadableStream({
           async start(controller) {
-            const reader = upstream.body!.getReader();
+            const reader = sourceStream.getReader();
             try {
               while (true) {
                 const { done, value } = await reader.read();
@@ -828,7 +869,7 @@ export const Route = createFileRoute("/api/chat")({
             }
           },
           cancel(reason) {
-            upstream.body?.cancel(reason).catch(() => {});
+            sourceStream.cancel(reason).catch(() => {});
           },
         });
 

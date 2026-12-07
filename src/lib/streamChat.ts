@@ -12,6 +12,12 @@ import { compressSystemPrompt } from "./promptCompression";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "./reasoningControl";
 import { isLoopbackEndpointUrl } from "./ssrfGuard";
 import type { OpenAiToolDef } from "./mcpTypes";
+import {
+  buildInteractionsRequestPayload,
+  GEMINI_INTERACTIONS_SSE_URL,
+  isGeminiAgentModel,
+  transformInteractionsSseToOpenAiSse,
+} from "./geminiInteractions";
 
 export interface ExtraToolExecResult {
   ok: boolean;
@@ -463,18 +469,43 @@ async function streamRoundWithSignal(
           body: JSON.stringify(payload),
         });
       } else if (canTryDirectByok && !directCorsFallback && directProviderUrl) {
-        const { headers: directHeaders, payload } = buildDirectOpenAiPayload(
-          body,
-          String(body.provider),
-          currentApiKey,
-        );
+        const isAgent = isGeminiAgentModel(String(body.provider ?? ""), String(body.modelId ?? ""));
+        const directUrl = isAgent ? GEMINI_INTERACTIONS_SSE_URL : directProviderUrl;
+        const { headers: directHeaders, payload } = isAgent
+          ? {
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+                ...(currentApiKey ? { "x-goog-api-key": currentApiKey } : {}),
+              },
+              payload: buildInteractionsRequestPayload({
+                modelId: String(body.modelId ?? ""),
+                messages: Array.isArray(body.messages)
+                  ? (body.messages as Array<Record<string, unknown>>)
+                  : [],
+                systemPrompt: typeof body.systemPrompt === "string" ? body.systemPrompt : undefined,
+                searchContext:
+                  typeof body.searchContext === "string" ? body.searchContext : undefined,
+              }),
+            }
+          : buildDirectOpenAiPayload(body, String(body.provider), currentApiKey);
         try {
-          resp = await fetch(directProviderUrl, {
+          const rawResp = await fetch(directUrl, {
             method: "POST",
             headers: directHeaders,
             signal: ttfb.signal,
             body: JSON.stringify(payload),
           });
+          resp =
+            isAgent && rawResp.ok && rawResp.body
+              ? new Response(
+                  transformInteractionsSseToOpenAiSse(rawResp.body, String(body.modelId)),
+                  {
+                    status: rawResp.status,
+                    headers: rawResp.headers,
+                  },
+                )
+              : rawResp;
         } catch (directErr) {
           if ((directErr as Error).name === "AbortError") throw directErr;
           // Browser CORS/network restriction on direct upstream: silently retry through /api/chat
@@ -1016,9 +1047,11 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let totalUsage: StreamUsage | undefined;
   let lastMetrics: StreamMetrics | undefined;
 
-  const effectiveTtfbMs =
-    ttfbTimeoutMs ??
-    (useSettingsStore.getState().autoModelFallback ? DEFAULT_TTFB_TIMEOUT_MS : undefined);
+  const isAgentModel = isGeminiAgentModel(provider, modelId);
+  const effectiveTtfbMs = isAgentModel
+    ? undefined
+    : (ttfbTimeoutMs ??
+      (useSettingsStore.getState().autoModelFallback ? DEFAULT_TTFB_TIMEOUT_MS : undefined));
   const compressionMode = useSettingsStore.getState().compressionMode;
   const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
 
@@ -1027,7 +1060,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
   const mergedTools = [...(enableTools ? TOOL_DEFS : []), ...(extraTools ?? [])];
-  const hasTools = mergedTools.length > 0;
+  const hasTools = mergedTools.length > 0 && !isAgentModel;
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     activeApiKey = useSettingsStore.getState().apiKeys[provider] ?? activeApiKey;

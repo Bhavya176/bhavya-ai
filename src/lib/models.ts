@@ -17,6 +17,8 @@ export interface ModelDef {
   tpm?: string;
   /** image-generation model — needs `modalities: ["image","text"]` */
   isImage?: boolean;
+  /** Autonomous managed agent running on Gemini Interactions API (`/v1beta/interactions`). */
+  isAgent?: boolean;
 }
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
@@ -396,6 +398,19 @@ export const MODELS: ModelDef[] = [
     rpm: 5,
     rpd: 20,
     tpm: "250K",
+  },
+  {
+    id: "gemini/antigravity",
+    label: "Antigravity Agent",
+    provider: "gemini",
+    modelId: "antigravity-preview-09-2026",
+    description:
+      "Google's autonomous cloud sandbox agent (multi-step reasoning & code execution · 60 RPM · 100K TPM · 100 RPD)",
+    badge: "Agent · 100/d",
+    rpm: 60,
+    rpd: 100,
+    tpm: "100K",
+    isAgent: true,
   },
   {
     id: "gemini/gemini-3.8-flash",

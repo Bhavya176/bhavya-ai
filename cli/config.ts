@@ -35,7 +35,9 @@ const PROVIDER_SORT_ORDER: Record<string, number> = {
  * Automatically synced with Bhavya AI web app (src/lib/models.ts).
  * Any model added or removed in Bhavya AI is instantly reflected in bhavya-code CLI.
  */
-export const POPULAR_CLI_MODELS: CliModelEntry[] = APP_MODELS.filter((m) => !m.isImage)
+export const POPULAR_CLI_MODELS: CliModelEntry[] = APP_MODELS.filter(
+  (m) => !m.isImage && !m.isAgent,
+)
   .map((m) => ({
     id: m.modelId,
     label: m.label,

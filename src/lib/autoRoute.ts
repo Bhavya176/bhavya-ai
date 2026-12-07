@@ -6,6 +6,7 @@ import type { LeaderboardState } from "./leaderboardStore";
 import { computeQuotaSnapshot, useProviderQuotaStore } from "./providerQuota";
 import type { ModelHealth } from "./useModelHealth";
 import type { MessageImage } from "./types";
+import { classifyPromptWithGeminiDecision, type PromptIntentCategory } from "./geminiDecision";
 
 export const ROUTING_STRATEGY_LABELS: Record<RoutingStrategy, string> = {
   balanced: "Balanced",
@@ -24,6 +25,7 @@ interface RouteInput {
   health?: ModelHealth | null;
   leaderboard?: LeaderboardState | null;
   respectQuota?: boolean;
+  intentOverride?: PromptIntentCategory;
 }
 
 interface RouteResult {
@@ -166,15 +168,32 @@ export function autoRoute({
   health,
   leaderboard,
   respectQuota = false,
+  intentOverride,
 }: RouteInput): RouteResult {
   const p = prompt.trim().toLowerCase();
   const tokens = p.split(/\s+/).filter(Boolean).length;
 
-  const nonImageOutputModels = models.filter((m) => !m.isImage);
+  const nonImageOutputModels = models.filter((m) => !m.isImage && !m.isAgent);
   const eligibleModels = nonImageOutputModels.filter(
     (m) => isAccessibleModel(m, apiKeys, health) && (!respectQuota || !isQuotaExhausted(m)),
   );
   const workingModels = eligibleModels.length > 0 ? eligibleModels : models;
+
+  // 0) Explicit agent intent (e.g. from Gemini Decision 1) → Antigravity Sandbox Agent if eligible
+  if (intentOverride === "autonomous_agent" && (!images || images.length === 0)) {
+    const agentModel = models.find(
+      (m) =>
+        m.id === "gemini/antigravity" &&
+        isAccessibleModel(m, apiKeys, health) &&
+        (!respectQuota || !isQuotaExhausted(m)),
+    );
+    if (agentModel) {
+      return {
+        modelId: agentModel.id,
+        reason: "Gemini Decision 1 → Antigravity cloud sandbox agent",
+      };
+    }
+  }
 
   // 1) Image intent → multimodal / tool capable model
   const imageIntent =
@@ -222,13 +241,17 @@ export function autoRoute({
   }
 
   const codingIntent =
+    intentOverride === "coding" ||
     /```|\bcode\b|\bfunction\b|\bclass\b|\bcompile\b|\bdebug\b|\brefactor\b|\bstack trace\b|\btypescript\b|\bpython\b|\bjava(script)?\b|\brust\b|\bgolang\b|\bregex\b|\bsql\b|\balgorithm\b/.test(
       p,
     );
   const reasoningIntent =
+    intentOverride === "deep_reasoning" ||
+    intentOverride === "autonomous_agent" ||
     /\b(prove|derive|analy[sz]e|reason(ing)?|step[- ]by[- ]step|explain why|research|compare|trade[- ]off)\b/.test(
       p,
-    ) || tokens > 120;
+    ) ||
+    tokens > 120;
 
   if (strategy !== "balanced") {
     const picked = pickByStrategy(workingModels, strategy, {
@@ -296,4 +319,42 @@ export function autoRoute({
     "groq/qwen-3.8-27b",
   ]);
   return { modelId: (m ?? models[0]).id, reason: "balanced default model" };
+}
+
+/**
+ * Enhanced async auto-router backed by `gemini-decision-1` (200 RPM / 10K RPD free).
+ * Falls back transparently to synchronous `autoRoute()` whenever offline, unkeyed,
+ * or slower than the 1.2s classification budget.
+ */
+export async function smartAutoRoute(
+  input: RouteInput & { directByok?: boolean; signal?: AbortSignal },
+): Promise<RouteResult & { decisionUsed?: boolean; needsFreshInfo?: boolean }> {
+  const { directByok, signal, ...syncInput } = input;
+  if (
+    (!syncInput.images || syncInput.images.length === 0) &&
+    syncInput.prompt.trim().length >= 12
+  ) {
+    const decision = await classifyPromptWithGeminiDecision({
+      prompt: syncInput.prompt,
+      apiKey: syncInput.apiKeys?.gemini,
+      directByok,
+      timeoutMs: 1200,
+      signal,
+    });
+    if (decision && decision.confidence >= 0.55) {
+      const routed = autoRoute({
+        ...syncInput,
+        intentOverride: decision.intent,
+      });
+      return {
+        modelId: routed.modelId,
+        reason: routed.reason.startsWith("Gemini Decision")
+          ? routed.reason
+          : `Gemini Decision 1 (${decision.intent.replace("_", " ")}) → ${routed.reason}`,
+        decisionUsed: true,
+        needsFreshInfo: decision.needsFreshInfo,
+      };
+    }
+  }
+  return autoRoute(syncInput);
 }

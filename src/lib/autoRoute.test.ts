@@ -95,4 +95,22 @@ describe("autoRoute", () => {
     });
     expect(smartest.modelId).toBe("openrouter/deepseek-r1");
   });
+
+  it("routes autonomous_agent intent to gemini/antigravity when Gemini API key is active", () => {
+    const withKey = autoRoute({
+      prompt: "Analyze this dataset and run a verification calculation",
+      models: MODELS,
+      apiKeys: { gemini: "AIza-test" },
+      intentOverride: "autonomous_agent",
+    });
+    expect(withKey.modelId).toBe("gemini/antigravity");
+
+    const withoutKey = autoRoute({
+      prompt: "Analyze this dataset and run a verification calculation",
+      models: MODELS,
+      apiKeys: {},
+      intentOverride: "autonomous_agent",
+    });
+    expect(withoutKey.modelId).not.toBe("gemini/antigravity");
+  });
 });

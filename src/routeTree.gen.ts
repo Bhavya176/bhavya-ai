@@ -17,6 +17,8 @@ import { Route as LeaderboardRouteImport } from './routes/leaderboard'
 import { Route as UsageRouteImport } from './routes/usage'
 import { Route as ApiChatRouteImport } from './routes/api.chat'
 import { Route as ApiFetchUrlRouteImport } from './routes/api.fetch-url'
+import { Route as ApiGeminiDecisionRouteImport } from './routes/api.gemini-decision'
+import { Route as ApiGeminiLiveTokenRouteImport } from './routes/api.gemini-live-token'
 import { Route as ApiGenerateImageRouteImport } from './routes/api.generate-image'
 import { Route as ApiGithubRepoRouteImport } from './routes/api.github-repo'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
@@ -65,6 +67,16 @@ const ApiFetchUrlRoute = ApiFetchUrlRouteImport.update({
   path: '/api/fetch-url',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGeminiDecisionRoute = ApiGeminiDecisionRouteImport.update({
+  id: '/api/gemini-decision',
+  path: '/api/gemini-decision',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGeminiLiveTokenRoute = ApiGeminiLiveTokenRouteImport.update({
+  id: '/api/gemini-live-token',
+  path: '/api/gemini-live-token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiGenerateImageRoute = ApiGenerateImageRouteImport.update({
   id: '/api/generate-image',
   path: '/api/generate-image',
@@ -111,6 +123,8 @@ export interface FileRoutesByFullPath {
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
+  '/api/gemini-decision': typeof ApiGeminiDecisionRoute
+  '/api/gemini-live-token': typeof ApiGeminiLiveTokenRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
@@ -128,6 +142,8 @@ export interface FileRoutesByTo {
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
+  '/api/gemini-decision': typeof ApiGeminiDecisionRoute
+  '/api/gemini-live-token': typeof ApiGeminiLiveTokenRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
@@ -146,6 +162,8 @@ export interface FileRoutesById {
   '/usage': typeof UsageRoute
   '/api/chat': typeof ApiChatRoute
   '/api/fetch-url': typeof ApiFetchUrlRoute
+  '/api/gemini-decision': typeof ApiGeminiDecisionRoute
+  '/api/gemini-live-token': typeof ApiGeminiLiveTokenRoute
   '/api/generate-image': typeof ApiGenerateImageRoute
   '/api/github-repo': typeof ApiGithubRepoRoute
   '/api/health': typeof ApiHealthRoute
@@ -165,6 +183,8 @@ export interface FileRouteTypes {
     | '/usage'
     | '/api/chat'
     | '/api/fetch-url'
+    | '/api/gemini-decision'
+    | '/api/gemini-live-token'
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
@@ -182,6 +202,8 @@ export interface FileRouteTypes {
     | '/usage'
     | '/api/chat'
     | '/api/fetch-url'
+    | '/api/gemini-decision'
+    | '/api/gemini-live-token'
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
@@ -199,6 +221,8 @@ export interface FileRouteTypes {
     | '/usage'
     | '/api/chat'
     | '/api/fetch-url'
+    | '/api/gemini-decision'
+    | '/api/gemini-live-token'
     | '/api/generate-image'
     | '/api/github-repo'
     | '/api/health'
@@ -217,6 +241,8 @@ export interface RootRouteChildren {
   UsageRoute: typeof UsageRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiFetchUrlRoute: typeof ApiFetchUrlRoute
+  ApiGeminiDecisionRoute: typeof ApiGeminiDecisionRoute
+  ApiGeminiLiveTokenRoute: typeof ApiGeminiLiveTokenRoute
   ApiGenerateImageRoute: typeof ApiGenerateImageRoute
   ApiGithubRepoRoute: typeof ApiGithubRepoRoute
   ApiHealthRoute: typeof ApiHealthRoute
@@ -284,6 +310,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiFetchUrlRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/gemini-decision': {
+      id: '/api/gemini-decision'
+      path: '/api/gemini-decision'
+      fullPath: '/api/gemini-decision'
+      preLoaderRoute: typeof ApiGeminiDecisionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/gemini-live-token': {
+      id: '/api/gemini-live-token'
+      path: '/api/gemini-live-token'
+      fullPath: '/api/gemini-live-token'
+      preLoaderRoute: typeof ApiGeminiLiveTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/generate-image': {
       id: '/api/generate-image'
       path: '/api/generate-image'
@@ -345,6 +385,8 @@ const rootRouteChildren: RootRouteChildren = {
   UsageRoute: UsageRoute,
   ApiChatRoute: ApiChatRoute,
   ApiFetchUrlRoute: ApiFetchUrlRoute,
+  ApiGeminiDecisionRoute: ApiGeminiDecisionRoute,
+  ApiGeminiLiveTokenRoute: ApiGeminiLiveTokenRoute,
   ApiGenerateImageRoute: ApiGenerateImageRoute,
   ApiGithubRepoRoute: ApiGithubRepoRoute,
   ApiHealthRoute: ApiHealthRoute,

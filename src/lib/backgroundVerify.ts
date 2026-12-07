@@ -36,7 +36,7 @@ export function chooseVerifierModel(opts: {
     }
   }
   for (const m of allModels) {
-    if (!m.isImage && m.provider !== "custom" && !seen.has(m.id)) {
+    if (!m.isImage && !m.isAgent && m.provider !== "custom" && !seen.has(m.id)) {
       seen.add(m.id);
       candidates.push(m);
     }

@@ -57,7 +57,7 @@ import { useProviderQuotaStore } from "@/lib/providerQuota";
 import { findCachedResponse, isPromptCacheable, useResponseCacheStore } from "@/lib/responseCache";
 import { runSpeculativeRace, type RaceStreamSink } from "@/lib/turboRace";
 import { getMode, type ModeId } from "@/lib/modes";
-import { autoRoute } from "@/lib/autoRoute";
+import { smartAutoRoute } from "@/lib/autoRoute";
 import { getLeaderboard, recordBenchmarkTelemetry } from "@/lib/leaderboardStore";
 
 import { streamChat, type StreamChatResult } from "@/lib/streamChat";
@@ -493,6 +493,7 @@ export function ChatApp() {
         turboRaceMode &&
         !replaceMessageId &&
         !activeModel.isImage &&
+        !activeModel.isAgent &&
         activeModel.provider !== "custom" &&
         !enableTools &&
         !isWorkspaceActive &&
@@ -819,10 +820,10 @@ export function ChatApp() {
       }
     }
 
-    // Auto-route: pick cheapest capable model based on prompt/attachments.
+    // Auto-route: pick optimal model via Gemini Decision 1 + heuristic fallback.
     let routedModelId: string | undefined;
     if (opts.auto) {
-      const routed = autoRoute({
+      const routed = await smartAutoRoute({
         prompt: content,
         images: opts.images,
         models: allModelsList,
@@ -831,6 +832,7 @@ export function ChatApp() {
         health: modelHealth,
         leaderboard: getLeaderboard(),
         respectQuota: true,
+        directByok: useSettingsStore.getState().directByokMode,
       });
       routedModelId = routed.modelId;
       const routedModel = resolveModel(routedModelId);
