@@ -181,6 +181,7 @@ export interface ParsedCliFlags {
   mcpFlag: boolean;
   mcpHttpFlag: boolean;
   readOnly: boolean;
+  allowExec: boolean;
   port?: number;
   token?: string;
   cwdOverride?: string;
@@ -194,6 +195,7 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
   let mcpFlag = false;
   let mcpHttpFlag = false;
   let readOnly = false;
+  let allowExec = process.env.BHAVYA_MCP_ALLOW_EXEC === "1";
   let port: number | undefined;
   let token = process.env.BHAVYA_MCP_TOKEN?.trim() || undefined;
   let cwdOverride: string | undefined;
@@ -213,6 +215,8 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
       mcpHttpFlag = true;
     } else if (a === "--read-only" || a === "--readonly") {
       readOnly = true;
+    } else if (a === "--allow-exec") {
+      allowExec = true;
     } else if (a.startsWith("--port=")) {
       const n = Number(a.slice("--port=".length));
       if (Number.isFinite(n) && n > 0) port = n;
@@ -240,6 +244,7 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
     mcpFlag,
     mcpHttpFlag,
     readOnly,
+    allowExec,
     port,
     token,
     cwdOverride,
@@ -265,7 +270,7 @@ export async function main() {
   const oneShotPrompt = flags.positionalArgs.join(" ").trim();
 
   if (mcpFlag) {
-    await startStdioMcpServer({ cwd, config, readOnly: flags.readOnly });
+    await startStdioMcpServer({ cwd, config, readOnly: flags.readOnly, allowExec: flags.allowExec });
     process.exit(0);
   }
 
@@ -376,6 +381,7 @@ export async function main() {
       port: mcpHttpPort,
       token: flags.token,
       readOnly: flags.readOnly,
+      allowExec: flags.allowExec,
       config,
       onLog: (m) => console.log(`  ${c.dim}${m}${c.reset}`),
     });
@@ -416,6 +422,7 @@ ${c.bold}Usage:${c.reset}
 ${c.bold}MCP Flags:${c.reset}
   --cwd <dir> / --project <dir>     Bind MCP tools strictly to target folder
   --read-only                       Disable write_file, edit_file, and run_command over MCP
+  --allow-exec                      Allow run_command (shell) over MCP (off by default)
   --port=<n> / --token=<secret>     Override port or Bearer token for --mcp-http
 
 ${c.bold}Commands:${c.reset}

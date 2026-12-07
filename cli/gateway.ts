@@ -175,10 +175,23 @@ export function resolveTargetRoute(
   };
 }
 
+/**
+ * Only non-browser clients (no Origin header) or pages served from this machine may use the
+ * gateway, so a random website cannot spend the owner's pooled provider keys.
+ */
+export function isAllowedGatewayOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
   });
   res.end(JSON.stringify(body));
 }
@@ -285,9 +298,16 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
     const method = req.method || "GET";
     const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
 
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    if (!isAllowedGatewayOrigin(origin) || req.headers["sec-fetch-site"] === "cross-site") {
+      sendJson(res, 403, { error: { message: "Forbidden origin." } });
+      return;
+    }
+
     if (method === "OPTIONS") {
       res.writeHead(204, {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": origin ?? "http://127.0.0.1",
+        Vary: "Origin",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       });
@@ -358,7 +378,7 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
       const contentType = lastUpstream.headers.get("content-type") || "application/json";
       res.writeHead(lastUpstream.status, {
         "Content-Type": contentType,
-        "Access-Control-Allow-Origin": "*",
+        ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}),
       });
 
       if (lastUpstream.body) {

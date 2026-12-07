@@ -108,6 +108,9 @@ export interface McpServerContext {
   config: CliConfig;
   keyPools: GatewayKeyPools;
   readOnly?: boolean;
+  allowExec?: boolean;
+  /** Shell execution (run_command) over MCP is off unless the owner passes --allow-exec. */
+  allowExec?: boolean;
   fetchFn?: typeof fetch;
   onLog?: (msg: string) => void;
 }
@@ -139,6 +142,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
     if (ctx.readOnly && WRITE_OR_EXEC_TOOLS.has(name)) {
       return toolTextResult(
         `Security Policy: '${name}' is disabled because MCP server is running in --read-only mode.`,
+        true,
+      );
+    }
+    if (name === "run_command" && !ctx.allowExec) {
+      return toolTextResult(
+        "Security Policy: 'run_command' is disabled over MCP. Restart bhavya-code with --allow-exec to enable shell commands.",
         true,
       );
     }
@@ -322,6 +331,7 @@ export interface StartStdioMcpServerOptions {
   config: CliConfig;
   keyPools?: GatewayKeyPools;
   readOnly?: boolean;
+  allowExec?: boolean;
   fetchFn?: typeof fetch;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
@@ -342,6 +352,7 @@ export async function startStdioMcpServer(opts: StartStdioMcpServerOptions): Pro
     config: opts.config,
     keyPools,
     readOnly: opts.readOnly,
+    allowExec: opts.allowExec,
     fetchFn: opts.fetchFn,
     onLog: opts.onLog,
   };
@@ -413,6 +424,7 @@ export interface StartHttpMcpServerOptions {
   host?: string;
   token?: string;
   readOnly?: boolean;
+  allowExec?: boolean;
   config: CliConfig;
   keyPools?: GatewayKeyPools;
   fetchFn?: typeof fetch;
@@ -489,6 +501,7 @@ export async function startHttpMcpServer(
     config: opts.config,
     keyPools,
     readOnly: opts.readOnly,
+    allowExec: opts.allowExec,
     fetchFn: opts.fetchFn,
     onLog: opts.onLog,
   };
