@@ -40,7 +40,7 @@ export const BHAVYA_ROUTER_MCP_TOOLS: McpToolSchema[] = [
         model: {
           type: "string",
           description:
-            "Optional model identifier such as 'groq/llama-3.3-70b-versatile', 'gemini/gemini-2.5-flash', 'openrouter/meta-llama/llama-3.3-70b-instruct:free', or 'default'.",
+            "Optional model identifier such as 'groq/llama-3.3-70b-versatile', 'gemini/gemini-2.5-flash', 'openrouter/google/gemma-4-31b-it:free', or 'default'.",
         },
         systemPrompt: {
           type: "string",

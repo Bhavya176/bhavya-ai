@@ -45,7 +45,11 @@ export function chooseVerifierModel(opts: {
   const accessible = candidates.filter((c) => {
     if (!apiKeys[c.provider]) {
       const freeOpenRouter =
-        c.provider === "openrouter" && (c.id === "openrouter/free" || c.modelId.endsWith(":free"));
+        c.provider === "openrouter" &&
+        (c.id === "openrouter/free" ||
+          c.badge === "Free" ||
+          c.badge === "100% Free" ||
+          c.modelId.endsWith(":free"));
       const freeOrca =
         c.provider === "orcarouter" && (c.id === "orcarouter/free" || c.modelId.endsWith("-free"));
       if (!freeOpenRouter && !freeOrca) return false;

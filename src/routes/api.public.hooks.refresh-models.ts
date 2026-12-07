@@ -164,10 +164,12 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
       m.id?.endsWith(":free") || (m.pricing?.prompt === "0" && m.pricing?.completion === "0");
     if (!isFree) return false;
 
-    // Filter out non-chat / audio / music / embeddings / moderation / guard models
+    // Filter out hidden alias (~), non-chat / audio / music / tool-only / moderation models
     const id = m.id.toLowerCase();
     const desc = (m.description ?? "").toLowerCase();
     if (
+      id.startsWith("~") ||
+      id.includes("scaledown/toolcall") ||
       id.includes("embed") ||
       id.includes("whisper") ||
       id.includes("guard") ||
@@ -179,6 +181,9 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
       id.includes("stt") ||
       id.includes("audio") ||
       id.includes("voice") ||
+      desc.includes("constrained decoding model") ||
+      desc.includes("per song") ||
+      desc.includes("per clip") ||
       desc.includes("text-to-speech") ||
       desc.includes("behavior scoring") ||
       desc.includes("music generation") ||

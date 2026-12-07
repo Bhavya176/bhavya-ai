@@ -9,12 +9,20 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   // OpenRouter Free models
   "openrouter/free": [
     "openrouter/gemma-4-31b",
+    "openrouter/particle-1",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/flint",
     "openrouter/nemotron-3.5-lightning",
   ],
+  "openrouter/particle-1": [
+    "openrouter/flint",
+    "openrouter/gemma-4-31b",
+    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/free",
+  ],
   "openrouter/gemma-4-31b": [
     "openrouter/gemma-4-26b",
+    "openrouter/particle-1",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/free",
   ],
@@ -25,24 +33,34 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
   "openrouter/nemotron-3-ultra": [
     "openrouter/nemotron-3.5-super-vl",
+    "openrouter/particle-1",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "openrouter/cohere-north-mini": ["openrouter/flint", "openrouter/free"],
-  "openrouter/inkling": ["openrouter/inkling-small", "openrouter/gemma-4-31b", "openrouter/free"],
   "openrouter/nemotron-3.5-super-vl": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-31b",
+    "openrouter/particle-1",
     "openrouter/free",
   ],
   "openrouter/nemotron-3.5-lightning": [
     "openrouter/nemotron-3.5-super-vl",
+    "openrouter/lfm-3-1.7b",
     "openrouter/gemma-4-31b",
     "openrouter/free",
   ],
-  "openrouter/flint": ["openrouter/cohere-north-mini", "openrouter/free"],
-  "openrouter/xing-4": ["openrouter/nemotron-3.5-super-vl", "openrouter/free", "openrouter/flint"],
-  "openrouter/dots-3-note": ["openrouter/nemotron-3.5-super-vl", "openrouter/free"],
+  "openrouter/nemotron-3-nano-omni": [
+    "openrouter/gemma-4-26b",
+    "openrouter/nemotron-3.5-lightning",
+    "openrouter/free",
+  ],
+  "openrouter/flint": ["openrouter/particle-1", "openrouter/tinsel-alpha", "openrouter/free"],
+  "openrouter/lfm-3-1.7b": [
+    "openrouter/nemotron-3.5-lightning",
+    "openrouter/gemma-4-26b",
+    "openrouter/free",
+  ],
+  "openrouter/tinsel-alpha": ["openrouter/flint", "openrouter/particle-1", "openrouter/free"],
 
   // Groq models
   "groq/qwen-3.8-27b": ["groq/gpt-oss-120b", "groq/gpt-oss-20b", "openrouter/free"],

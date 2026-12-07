@@ -120,4 +120,18 @@ describe("buildContextHandoffPrompt", () => {
     );
     expect(picked?.id).toBe("groq/gpt-oss-120b");
   });
+
+  it("includes updated active OpenRouter free models and excludes deprecated slugs", () => {
+    const ids = new Set(MODELS.map((m) => m.id));
+    expect(ids.has("openrouter/particle-1")).toBe(true);
+    expect(ids.has("openrouter/lfm-3-1.7b")).toBe(true);
+    expect(ids.has("openrouter/tinsel-alpha")).toBe(true);
+    expect(MODELS.find((m) => m.id === "openrouter/flint")?.modelId).toBe(
+      "recursive/flint-v1.1:free",
+    );
+    expect(ids.has("openrouter/cohere-north-mini")).toBe(false);
+    expect(ids.has("openrouter/inkling")).toBe(false);
+    expect(ids.has("openrouter/xing-4")).toBe(false);
+    expect(ids.has("openrouter/dots-3-note")).toBe(false);
+  });
 });

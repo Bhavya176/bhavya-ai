@@ -41,7 +41,10 @@ function isModelUsable(
   if (!apiKeys[candidate.provider]) {
     const freeOpenRouter =
       candidate.provider === "openrouter" &&
-      (candidate.id === "openrouter/free" || candidate.modelId.endsWith(":free"));
+      (candidate.id === "openrouter/free" ||
+        candidate.badge === "Free" ||
+        candidate.badge === "100% Free" ||
+        candidate.modelId.endsWith(":free"));
     const freeOrca =
       candidate.provider === "orcarouter" &&
       (candidate.id === "orcarouter/free" || candidate.modelId.endsWith("-free"));

@@ -55,7 +55,10 @@ function isAccessibleModel(
   if (apiKeys && !apiKeys[model.provider]) {
     const serverFree =
       (model.provider === "openrouter" &&
-        (model.id === "openrouter/free" || model.modelId.endsWith(":free"))) ||
+        (model.id === "openrouter/free" ||
+          model.badge === "Free" ||
+          model.badge === "100% Free" ||
+          model.modelId.endsWith(":free"))) ||
       (model.provider === "orcarouter" &&
         (model.id === "orcarouter/free" || model.modelId.endsWith("-free")));
     if (!serverFree) return false;
@@ -271,8 +274,9 @@ export function autoRoute({
       "openrouter/qwen-2.5-coder-32b",
       "orcarouter/deepseek-v4.1-flash",
       "orcarouter/tencent-hy3",
+      "openrouter/particle-1",
       "openrouter/flint",
-      "openrouter/cohere-north-mini",
+      "openrouter/tinsel-alpha",
       "openrouter/deepseek-v3",
       "gemini/gemini-4-hydrogen",
       "gemini/gemini-3.8-flash",
@@ -302,7 +306,7 @@ export function autoRoute({
       "gemini/gemini-3.5-flash-lite",
       "gemini/gemini-3.1-flash-lite",
       "gemini/gemma-4-31b",
-      "openrouter/lfm-2.5-2.6b",
+      "openrouter/lfm-3-1.7b",
       "openrouter/nemotron-3.5-lightning",
       "groq/gpt-oss-20b",
       "orcarouter/free",
