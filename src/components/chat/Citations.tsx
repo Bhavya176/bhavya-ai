@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ExternalLink, Globe, Sparkles, Check, Copy, ChevronDown, ChevronUp } from "lucide-react";
+import { ExternalLink, Globe, Check, Copy, ChevronDown, ChevronUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Citation } from "@/lib/types";
 

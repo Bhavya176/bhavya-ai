@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { FileDown, FileUp, FileText, Code, Printer, FileJson, Upload, Check } from "lucide-react";
+import { FileDown, FileUp, FileText, Code, Printer, FileJson, Upload } from "lucide-react";
 import {
   exportToMarkdown,
   exportToHtml,
@@ -28,8 +28,7 @@ interface ExportImportDialogProps {
 
 export function ExportImportDialog({ open, onOpenChange, conversation }: ExportImportDialogProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [importing, setImporting] = useState(false);
-  const setActive = useChatStore((s) => s.setActive);
+  const [_importing, setImporting] = useState(false);
 
   const handleExport = (type: "md" | "html" | "pdf" | "json") => {
     if (!conversation) {

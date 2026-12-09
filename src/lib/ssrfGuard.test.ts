@@ -3,6 +3,7 @@ import {
   isBlockedHost,
   isLoopbackEndpointUrl,
   isSafeMarkdownUrl,
+  resolveHostIsPublic,
   validateCustomBaseUrl,
 } from "./ssrfGuard";
 
@@ -68,5 +69,29 @@ describe("validateCustomBaseUrl & isLoopbackEndpointUrl", () => {
     expect(isLoopbackEndpointUrl("http://localhost:11434/v1")).toBe(true);
     expect(isLoopbackEndpointUrl("http://127.0.0.1:1234/v1")).toBe(true);
     expect(isLoopbackEndpointUrl("https://api.together.xyz/v1")).toBe(false);
+  });
+});
+
+describe("resolveHostIsPublic", () => {
+  it("rejects a hostname that resolves to a loopback/private address", async () => {
+    // `localhost` always resolves to 127.0.0.1 (or ::1) where DNS works.
+    // Where DNS is unavailable the guard reports `resolve-failed` — both are
+    // refusals, which is the safe direction.
+    const result = await resolveHostIsPublic("localhost");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(["private-ip", "resolve-failed"]).toContain(result.reason);
+  });
+
+  it("never reports private-ip for a known-public domain", async () => {
+    const result = await resolveHostIsPublic("example.com");
+    if (result.ok) return;
+    // A transient DNS failure is acceptable; a false positive is not.
+    expect(result.reason).toBe("resolve-failed");
+  });
+
+  it("reports a structured reason rather than throwing", async () => {
+    await expect(resolveHostIsPublic("definitely-not-a-real-host.invalid")).resolves.toMatchObject({
+      ok: false,
+    });
   });
 });

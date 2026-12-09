@@ -10,6 +10,12 @@ import {
   type CliConfig,
   type CliProvider,
 } from "./config.js";
+import {
+  OPENROUTER_HTTP_REFERER,
+  PROVIDER_ENV_VARS as SHARED_PROVIDER_ENV_VARS,
+  providerChatUrl,
+  providerExtraHeaders,
+} from "../src/lib/providerEndpoints.js";
 
 export interface GatewayPoolKey {
   key: string;
@@ -19,12 +25,12 @@ export interface GatewayPoolKey {
 export type GatewayKeyPools = Record<CliProvider, GatewayPoolKey[]>;
 
 const PROVIDER_ENV_VARS: Record<CliProvider, string> = {
-  groq: "GROQ_API_KEY",
-  gemini: "GEMINI_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  nvidia: "NVIDIA_API_KEY",
-  orcarouter: "ORCAROUTER_API_KEY",
-  mistral: "MISTRAL_API_KEY",
+  groq: SHARED_PROVIDER_ENV_VARS.groq,
+  gemini: SHARED_PROVIDER_ENV_VARS.gemini,
+  openrouter: SHARED_PROVIDER_ENV_VARS.openrouter,
+  nvidia: SHARED_PROVIDER_ENV_VARS.nvidia,
+  orcarouter: SHARED_PROVIDER_ENV_VARS.orcarouter,
+  mistral: SHARED_PROVIDER_ENV_VARS.mistral,
 };
 
 function parseEnvFile(filePath: string): Record<string, string> {
@@ -97,40 +103,20 @@ export function loadGatewayKeyPools(cwd = process.cwd()): GatewayKeyPools {
 export function getProviderEndpoint(
   provider: CliProvider,
   apiKey: string,
+  opts: { orcarouterBaseUrl?: string; title?: string } = {},
 ): { url: string; headers: Record<string, string> } {
   const baseHeaders: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
   };
-  switch (provider) {
-    case "groq":
-      return { url: "https://api.groq.com/openai/v1/chat/completions", headers: baseHeaders };
-    case "gemini":
-      return {
-        url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        headers: { ...baseHeaders, "x-goog-api-key": apiKey },
-      };
-    case "nvidia":
-      return { url: "https://integrate.api.nvidia.com/v1/chat/completions", headers: baseHeaders };
-    case "openrouter":
-      return {
-        url: "https://openrouter.ai/api/v1/chat/completions",
-        headers: {
-          ...baseHeaders,
-          "HTTP-Referer": "https://bhavya.ai",
-          "X-Title": "Bhavya Code Gateway",
-        },
-      };
-    case "orcarouter": {
-      const base = (process.env.ORCAROUTER_BASE_URL || "https://api.orcarouter.ai/v1").replace(
-        /\/+$/,
-        "",
-      );
-      return { url: `${base}/chat/completions`, headers: baseHeaders };
-    }
-    case "mistral":
-      return { url: "https://api.mistral.ai/v1/chat/completions", headers: baseHeaders };
+  const url = providerChatUrl(provider, opts.orcarouterBaseUrl);
+  const extra = providerExtraHeaders(provider, apiKey);
+  // The CLI identifies itself with its own X-Title but shares the referer.
+  if (provider === "openrouter") {
+    extra["X-Title"] = opts.title ?? "Bhavya Code Gateway";
+    extra["HTTP-Referer"] = OPENROUTER_HTTP_REFERER;
   }
+  return { url, headers: { ...baseHeaders, ...extra } };
 }
 
 export function resolveTargetRoute(
@@ -248,7 +234,9 @@ export async function fetchWithPoolRotation(
   let lastUpstream: Response | undefined;
   for (let i = 0; i < orderedKeys.length; i++) {
     const entry = orderedKeys[i];
-    const endpoint = getProviderEndpoint(provider, entry.key);
+    const endpoint = getProviderEndpoint(provider, entry.key, {
+      orcarouterBaseUrl: process.env.ORCAROUTER_BASE_URL,
+    });
     try {
       const upstreamResp = await fetchFn(endpoint.url, {
         method: "POST",

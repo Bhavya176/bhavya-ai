@@ -6,7 +6,6 @@ import {
   Globe,
   Mic,
   X,
-  Slash,
   ImageIcon,
   Wand2,
   Wrench,
@@ -19,7 +18,6 @@ import {
   Bug,
   Stethoscope,
   Laptop,
-  FolderTree,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -82,35 +80,6 @@ interface ChatInputProps {
 const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB raw photo cap before downscaling
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB optimized payload limit
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
-const TEXT_FILE_EXTS = [
-  ".txt",
-  ".md",
-  ".json",
-  ".csv",
-  ".tsv",
-  ".xml",
-  ".yaml",
-  ".yml",
-  ".html",
-  ".css",
-  ".js",
-  ".ts",
-  ".tsx",
-  ".jsx",
-  ".py",
-  ".java",
-  ".go",
-  ".rs",
-  ".c",
-  ".cpp",
-  ".sh",
-  ".sql",
-  ".toml",
-  ".env",
-  ".log",
-  ".xml",
-  ".svg",
-];
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const result = await optimizeImageFile(file);
@@ -518,7 +487,6 @@ export function ChatInput({
               const isCsv = f.fileType === "csv";
               const isCode = f.fileType === "code";
               const isJson = f.fileType === "json";
-              const isPdf = f.fileType === "pdf";
 
               let badgeText = "";
               if (f.tableData) {

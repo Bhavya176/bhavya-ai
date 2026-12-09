@@ -4,8 +4,8 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp } from "@/lib/serverRateLimit";
+import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 const tokenRequestSchema = z.object({
   modelId: z
@@ -14,13 +14,6 @@ const tokenRequestSchema = z.object({
     .max(120)
     .regex(/^[a-zA-Z0-9._-]+$/),
 });
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 async function requestEphemeralToken(
   apiKey: string,
@@ -73,20 +66,22 @@ export const Route = createFileRoute("/api/gemini-live-token")({
     handlers: {
       POST: async ({ request }) => {
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId && !userKey && process.env.NODE_ENV === "production") {
-          return json(
-            { error: "Sign in or add your Google Gemini API key in Settings for Live Voice." },
-            401,
-          );
-        }
+        const auth = await requireApiAuth(request, {
+          message: "Sign in or add your Google Gemini API key in Settings for Live Voice.",
+        });
+        if (auth.response && !userKey) return auth.response;
+        const userId = auth.userId;
 
         const clientIp = getClientIp(request);
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
-        const rate = takeRateLimit("gemini-live-token", rateKey, 30, 60_000);
-        if (!rate.allowed) {
-          return json({ error: "Live token rate limit reached. Wait a moment." }, 429);
-        }
+        const blocked = rateLimitResponse(
+          "gemini-live-token",
+          rateKey,
+          30,
+          60_000,
+          "Live token rate limit reached. Wait a moment.",
+        );
+        if (blocked) return blocked;
 
         let cleanModelId: string;
         try {

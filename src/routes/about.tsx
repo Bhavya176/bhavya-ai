@@ -28,7 +28,6 @@ import {
   ArrowRight,
   Code2,
   Laptop,
-  FolderOpen,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 

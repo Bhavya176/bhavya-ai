@@ -1,16 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { MCP_PROTOCOL_VERSION, parseMcpRpcResponses } from "@/lib/mcpTypes";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
-import { isBlockedHost, isPrivateIPv4, validateCustomBaseUrl } from "@/lib/ssrfGuard";
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { getClientIp } from "@/lib/serverRateLimit";
+import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
+import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 const BANNED_HEADER_NAMES = new Set([
   "host",
@@ -50,17 +43,22 @@ export const Route = createFileRoute("/api/mcp")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId && process.env.NODE_ENV === "production") {
-          return jsonResponse({ error: "Sign in to call remote MCP servers" }, 401);
-        }
+        const auth = await requireApiAuth(request, {
+          message: "Sign in to call remote MCP servers",
+        });
+        if (auth.response) return auth.response;
+        const userId = auth.userId;
 
         const clientIp = getClientIp(request);
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
-        const rate = takeRateLimit("mcp-proxy", rateKey, userId ? 60 : 30, 60_000);
-        if (!rate.allowed) {
-          return jsonResponse({ error: "MCP proxy rate limit reached" }, 429);
-        }
+        const blocked = rateLimitResponse(
+          "mcp-proxy",
+          rateKey,
+          userId ? 60 : 30,
+          60_000,
+          "MCP proxy rate limit reached",
+        );
+        if (blocked) return blocked;
 
         let body: z.infer<typeof mcpProxySchema>;
         try {
@@ -89,28 +87,17 @@ export const Route = createFileRoute("/api/mcp")({
           );
         }
 
-        let dnsModule: typeof import("node:dns/promises") | null = null;
-        try {
-          dnsModule = await import("node:dns/promises");
-        } catch {
-          dnsModule = null;
-        }
-        if (dnsModule && typeof dnsModule.lookup === "function") {
-          try {
-            const addresses = await dnsModule.lookup(check.parsed.hostname, { all: true });
-            for (const addr of addresses) {
-              if (addr.family === 4) {
-                const parts = addr.address.split(".").map(Number);
-                if (isPrivateIPv4(parts)) {
-                  return jsonResponse({ error: "Blocked internal IP address" }, 400);
-                }
-              } else if (addr.family === 6 && isBlockedHost(addr.address)) {
-                return jsonResponse({ error: "Blocked internal IP address" }, 400);
-              }
-            }
-          } catch {
-            return jsonResponse({ error: "Unable to resolve MCP server host" }, 400);
-          }
+        const dnsCheck = await resolveHostIsPublic(check.parsed.hostname);
+        if (!dnsCheck.ok) {
+          return jsonResponse(
+            {
+              error:
+                dnsCheck.reason === "resolve-failed"
+                  ? "Unable to resolve MCP server host"
+                  : "Blocked internal IP address",
+            },
+            400,
+          );
         }
 
         const rpcId = body.rpcId ?? Date.now();

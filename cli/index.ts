@@ -136,7 +136,7 @@ function promptPassword(promptText: string): Promise<string> {
   });
 }
 
-async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Promise<boolean> {
+async function handleInteractiveLogin(rl: readline.Interface): Promise<boolean> {
   console.log(`\n${c.cyan}${c.bold}Sign in with your Bhavya AI web credentials:${c.reset}`);
   let email = "";
   let password = "";
@@ -156,7 +156,7 @@ async function handleInteractiveLogin(rl: readline.Interface, cwd: string): Prom
   }
 
   console.log(`${c.dim}Authenticating with Bhavya AI and pulling cloud API keys...${c.reset}`);
-  const result = await loginWithSupabase(email, password, cwd, async () => {
+  const result = await loginWithSupabase(email, password, async () => {
     try {
       const pass = await promptPassword(`${c.cyan}E2EE Vault Passphrase:${c.reset} `);
       return pass || null;
@@ -270,7 +270,12 @@ export async function main() {
   const oneShotPrompt = flags.positionalArgs.join(" ").trim();
 
   if (mcpFlag) {
-    await startStdioMcpServer({ cwd, config, readOnly: flags.readOnly, allowExec: flags.allowExec });
+    await startStdioMcpServer({
+      cwd,
+      config,
+      readOnly: flags.readOnly,
+      allowExec: flags.allowExec,
+    });
     process.exit(0);
   }
 

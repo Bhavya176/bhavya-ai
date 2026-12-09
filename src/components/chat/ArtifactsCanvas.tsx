@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useArtifactsStore, type DeviceViewport } from "@/lib/artifactsStore";
+import { useArtifactsStore } from "@/lib/artifactsStore";
 import { buildReactSandboxHtml } from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>

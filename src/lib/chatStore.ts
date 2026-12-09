@@ -37,6 +37,7 @@ interface ChatState {
   createFolder: (name: string, emoji?: string) => string;
   deleteFolder: (id: string) => void;
   renameFolder: (id: string, name: string, emoji?: string) => void;
+  hydrateCloudState: (conversations: Conversation[], folders: Folder[]) => void;
   clearAll: () => void;
 }
 
@@ -409,6 +410,14 @@ export const useChatStore = create<ChatState>()(
         })),
 
       clearAll: () => set({ conversations: [], activeId: null, folders: [] }),
+
+      hydrateCloudState: (conversations, folders) =>
+        set((s) => ({
+          conversations,
+          folders,
+          activeId:
+            conversations.find((c) => c.id === s.activeId)?.id ?? conversations[0]?.id ?? null,
+        })),
     }),
     {
       name: "chatgpt-clone-store-v1",

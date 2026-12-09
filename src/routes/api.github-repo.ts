@@ -6,15 +6,7 @@
 // Used by the `github_repo` tool so the model can "chat with a GitHub repo".
 
 import { createFileRoute } from "@tanstack/react-router";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { takeRateLimit } from "@/lib/serverRateLimit";
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 const GH = "https://api.github.com";
 
@@ -170,12 +162,21 @@ export const Route = createFileRoute("/api/github-repo")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId) return jsonResponse({ error: "Sign in to inspect repositories" }, 401);
-        const rate = takeRateLimit("github-repo", userId, 20, 60_000);
-        if (!rate.allowed) {
-          return jsonResponse({ error: "Repository lookup rate limit reached" }, 429);
-        }
+        // Repository inspection is always gated, even in development.
+        const auth = await requireApiAuth(request, {
+          always: true,
+          message: "Sign in to inspect repositories",
+        });
+        if (auth.response) return auth.response;
+        const userId = auth.userId!;
+        const blocked = rateLimitResponse(
+          "github-repo",
+          userId,
+          20,
+          60_000,
+          "Repository lookup rate limit reached",
+        );
+        if (blocked) return blocked;
         let body: { repo?: string; action?: string; path?: string; maxChars?: number };
         try {
           body = (await request.json()) as typeof body;

@@ -14,7 +14,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS } from "@/lib/models";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
 import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
 import {
   injectObservabilityHeaders,
@@ -22,7 +21,15 @@ import {
   recordLlmTelemetry,
 } from "@/lib/llmObservability";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
-import { isBlockedHost, isPrivateIPv4, validateCustomBaseUrl } from "@/lib/ssrfGuard";
+import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
+import { jsonResponse, errorResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import {
+  OPENROUTER_HTTP_REFERER,
+  OPENROUTER_TITLE,
+  PROVIDER_ENV_VARS,
+  PROVIDER_LABELS,
+  providerChatUrl,
+} from "@/lib/providerEndpoints";
 import {
   buildInteractionsRequestPayload,
   GEMINI_INTERACTIONS_SSE_URL,
@@ -74,6 +81,17 @@ interface ChatBody {
   }>;
 }
 
+// Attachment size limits — shared by the zod schema and the content-length
+// guard above so the two can never drift apart again.
+const MAX_IMAGE_BYTES = 4_000_000;
+const MAX_FILE_BYTES = 6_000_000;
+const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+// Total attachment budget across the WHOLE request. The per-message limits
+// alone would allow 100 messages × 40 MB, so this is the real ceiling.
+const MAX_TOTAL_ATTACHMENT_BYTES = 40_000_000;
+// content-length guard: total attachments + JSON envelope overhead.
+const MAX_REQUEST_BYTES = MAX_TOTAL_ATTACHMENT_BYTES + 2_000_000;
+
 const toolCallSchema = z.object({
   id: z.string().min(1).max(200),
   type: z.literal("function"),
@@ -91,7 +109,7 @@ const inboundMessageSchema = z.object({
       z.object({
         dataUrl: z
           .string()
-          .max(4_000_000)
+          .max(MAX_IMAGE_BYTES)
           .refine(
             (u) =>
               u.startsWith("data:image/") || u.startsWith("https://") || u.startsWith("http://"),
@@ -99,53 +117,72 @@ const inboundMessageSchema = z.object({
           ),
       }),
     )
-    .max(4)
+    .max(MAX_ATTACHMENTS_PER_MESSAGE)
     .optional(),
   files: z
     .array(
       z.object({
-        dataUrl: z.string().max(6_000_000),
+        dataUrl: z.string().max(MAX_FILE_BYTES),
         mimeType: z.string().max(150),
         name: z.string().max(255).optional(),
         extractedText: z.string().max(120_000).optional(),
       }),
     )
-    .max(4)
+    .max(MAX_ATTACHMENTS_PER_MESSAGE)
     .optional(),
   tool_calls: z.array(toolCallSchema).max(32).optional(),
   tool_call_id: z.string().max(200).optional(),
   name: z.string().max(100).optional(),
 });
 
-const chatBodySchema = z.object({
-  provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter", "mistral", "custom"]),
-  modelId: z
-    .string()
-    .min(1)
-    .max(200)
-    .regex(/^[a-zA-Z0-9_.:/-]+$/),
-  messages: z.array(inboundMessageSchema).min(1).max(100),
-  temperature: z.number().finite().min(0).max(2).optional(),
-  maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
-  reasoningEffort: z.enum(["default", "off", "low", "medium", "high"]).optional(),
-  responseFormatJson: z.boolean().optional(),
-  customBaseUrl: z.string().max(500).optional(),
-  systemPrompt: z.string().max(8_000).optional(),
-  searchContext: z.string().max(40_000).optional(),
-  tools: z
-    .array(
-      z.object({
-        type: z.literal("function"),
-        function: z.object({
-          name: z.string().min(1).max(100),
-          description: z.string().max(2_000),
-          parameters: z.record(z.string(), z.unknown()),
+const chatBodySchema = z
+  .object({
+    provider: z.enum(["openrouter", "groq", "nvidia", "gemini", "orcarouter", "mistral", "custom"]),
+    modelId: z
+      .string()
+      .min(1)
+      .max(200)
+      .regex(/^[a-zA-Z0-9_.:/-]+$/),
+    messages: z.array(inboundMessageSchema).min(1).max(100),
+    temperature: z.number().finite().min(0).max(2).optional(),
+    maxTokens: z.number().finite().int().min(0).max(32_000).optional(),
+    reasoningEffort: z.enum(["default", "off", "low", "medium", "high"]).optional(),
+    responseFormatJson: z.boolean().optional(),
+    customBaseUrl: z.string().max(500).optional(),
+    systemPrompt: z.string().max(8_000).optional(),
+    searchContext: z.string().max(40_000).optional(),
+    tools: z
+      .array(
+        z.object({
+          type: z.literal("function"),
+          function: z.object({
+            name: z.string().min(1).max(100),
+            description: z.string().max(2_000),
+            parameters: z.record(z.string(), z.unknown()),
+          }),
         }),
-      }),
-    )
-    .max(32)
-    .optional(),
-});
+      )
+      .max(32)
+      .optional(),
+  })
+  .superRefine((body, ctx) => {
+    // Enforce the whole-request attachment budget: the per-message caps alone
+    // would allow 100 messages × 40 MB.
+    let total = 0;
+    for (const m of body.messages) {
+      for (const img of m.images ?? []) total += img.dataUrl.length;
+      for (const f of m.files ?? []) total += f.dataUrl.length;
+      if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Attachments exceed the ${Math.round(
+            MAX_TOTAL_ATTACHMENT_BYTES / 1_000_000,
+          )} MB total limit for a single message`,
+        });
+        return;
+      }
+    }
+  });
 
 // Whitelist only free / curated server models for server key usage to prevent
 // unauthorized consumption of server credits on BYOK paid models.
@@ -172,6 +209,13 @@ const serverModelIds = new Set(
 );
 
 const dynamicModelCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+
+/** Seconds until the next UTC midnight — used for daily-limit `Retry-After`. */
+function secondsUntilUtcMidnight(): number {
+  const now = new Date();
+  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
+}
 
 async function isServerModelAllowed(provider: Provider, modelId: string): Promise<boolean> {
   const key = `${provider}:${modelId}`;
@@ -231,57 +275,48 @@ const PROVIDER_CONFIG: Record<
   { url: string; envVar: string; label: string; userKeyAllowed: boolean }
 > = {
   openrouter: {
-    url: "https://openrouter.ai/api/v1/chat/completions",
-    envVar: "OPENROUTER_API_KEY",
-    label: "OpenRouter",
+    url: providerChatUrl("openrouter"),
+    envVar: PROVIDER_ENV_VARS.openrouter,
+    label: PROVIDER_LABELS.openrouter,
     userKeyAllowed: true,
   },
   groq: {
-    url: "https://api.groq.com/openai/v1/chat/completions",
-    envVar: "GROQ_API_KEY",
-    label: "Groq",
+    url: providerChatUrl("groq"),
+    envVar: PROVIDER_ENV_VARS.groq,
+    label: PROVIDER_LABELS.groq,
     userKeyAllowed: true,
   },
   nvidia: {
-    url: "https://integrate.api.nvidia.com/v1/chat/completions",
-    envVar: "NVIDIA_API_KEY",
-    label: "NVIDIA NIM",
+    url: providerChatUrl("nvidia"),
+    envVar: PROVIDER_ENV_VARS.nvidia,
+    label: PROVIDER_LABELS.nvidia,
     userKeyAllowed: true,
   },
   gemini: {
-    url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    envVar: "GEMINI_API_KEY",
-    label: "Google Gemini",
+    url: providerChatUrl("gemini"),
+    envVar: PROVIDER_ENV_VARS.gemini,
+    label: PROVIDER_LABELS.gemini,
     userKeyAllowed: true,
   },
   orcarouter: {
-    url: process.env.ORCAROUTER_BASE_URL
-      ? `${process.env.ORCAROUTER_BASE_URL.replace(/\/+$/, "")}/chat/completions`
-      : "https://api.orcarouter.ai/v1/chat/completions",
-    envVar: "ORCAROUTER_API_KEY",
-    label: "OrcaRouter",
+    url: providerChatUrl("orcarouter", process.env.ORCAROUTER_BASE_URL),
+    envVar: PROVIDER_ENV_VARS.orcarouter,
+    label: PROVIDER_LABELS.orcarouter,
     userKeyAllowed: true,
   },
   mistral: {
-    url: "https://api.mistral.ai/v1/chat/completions",
-    envVar: "MISTRAL_API_KEY",
-    label: "Mistral AI",
+    url: providerChatUrl("mistral"),
+    envVar: PROVIDER_ENV_VARS.mistral,
+    label: PROVIDER_LABELS.mistral,
     userKeyAllowed: true,
   },
   custom: {
     url: "",
-    envVar: "CUSTOM_API_KEY",
-    label: "Custom OpenAI Endpoint",
+    envVar: PROVIDER_ENV_VARS.custom,
+    label: PROVIDER_LABELS.custom,
     userKeyAllowed: true,
   },
 };
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 /** Build OpenAI-compatible content (string OR parts array if images/files present). */
 function buildContent(m: InboundMessage): string | ContentPart[] {
@@ -321,9 +356,20 @@ export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
       POST: async ({ request }) => {
+        // Must stay in sync with the attachment limits in `chatBodySchema`
+        // below (4 × 4 MB images + 4 × 6 MB files per message). A tighter
+        // guard rejected requests the schema itself accepts with a confusing
+        // 413, so this is derived from the same constants.
         const contentLength = Number(request.headers.get("content-length") || 0);
-        if (Number.isFinite(contentLength) && contentLength > 12_000_000) {
-          return jsonResponse({ error: "Request body too large" }, 413);
+        if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+          return jsonResponse(
+            {
+              error: `Request body too large. Attachments are capped at ${Math.round(
+                MAX_IMAGE_BYTES / 1_000_000,
+              )} MB per image and ${Math.round(MAX_FILE_BYTES / 1_000_000)} MB per file, up to 4 of each.`,
+            },
+            413,
+          );
         }
         let body: ChatBody;
         try {
@@ -367,28 +413,17 @@ export const Route = createFileRoute("/api/chat")({
           if (!check.ok) {
             return jsonResponse({ error: check.error }, 400);
           }
-          let dnsModule: typeof import("node:dns/promises") | null = null;
-          try {
-            dnsModule = await import("node:dns/promises");
-          } catch {
-            dnsModule = null;
-          }
-          if (dnsModule && typeof dnsModule.lookup === "function") {
-            try {
-              const addresses = await dnsModule.lookup(check.parsed.hostname, { all: true });
-              for (const addr of addresses) {
-                if (addr.family === 4) {
-                  const parts = addr.address.split(".").map(Number);
-                  if (isPrivateIPv4(parts)) {
-                    return jsonResponse({ error: "Blocked internal IP address" }, 400);
-                  }
-                } else if (addr.family === 6 && isBlockedHost(addr.address)) {
-                  return jsonResponse({ error: "Blocked internal IP address" }, 400);
-                }
-              }
-            } catch {
-              return jsonResponse({ error: "Unable to resolve custom endpoint host" }, 400);
-            }
+          const dnsCheck = await resolveHostIsPublic(check.parsed.hostname);
+          if (!dnsCheck.ok) {
+            return jsonResponse(
+              {
+                error:
+                  dnsCheck.reason === "resolve-failed"
+                    ? "Unable to resolve custom endpoint host"
+                    : "Blocked internal IP address",
+              },
+              400,
+            );
           }
           if (!userKey) {
             return jsonResponse(
@@ -403,28 +438,31 @@ export const Route = createFileRoute("/api/chat")({
 
         // Require an authenticated Supabase session whenever the server's
         // API key would be used (no user-supplied key). This prevents
-        // anonymous traffic from draining server LLM credits in production.
+        // anonymous traffic from draining server LLM credits.
+        //
+        // Secure-by-default: the anonymous dev escape hatch applies ONLY when
+        // NODE_ENV is explicitly "development". An unset NODE_ENV (e.g. a
+        // misconfigured deploy) now requires auth instead of silently allowing
+        // anonymous spend.
         let userId: string | null = null;
-        const isDev = process.env.NODE_ENV !== "production";
+        const isDev = process.env.NODE_ENV === "development";
         // Custom endpoints make the server call a caller-chosen host, so they always need a signed-in user.
         if (provider === "custom" && !isDev) {
-          userId = await getAuthenticatedUserId(request);
-          if (!userId) {
-            return jsonResponse({ error: "Sign in to use a Custom OpenAI Endpoint." }, 401);
-          }
+          const auth = await requireApiAuth(request, {
+            always: true,
+            message: "Sign in to use a Custom OpenAI Endpoint.",
+          });
+          if (auth.response) return auth.response;
+          userId = auth.userId;
         }
         if (!userKey) {
-          userId = await getAuthenticatedUserId(request);
-          if (!userId && !isDev) {
-            return jsonResponse(
-              {
-                error:
-                  "Sign in to use the server's API key, or paste your own " +
-                  `${cfg.label} key in Settings.`,
-              },
-              401,
-            );
-          }
+          const auth = await requireApiAuth(request, {
+            message:
+              "Sign in to use the server's API key, or paste your own " +
+              `${cfg.label} key in Settings.`,
+          });
+          if (auth.response) return auth.response;
+          userId = auth.userId;
         }
 
         let devEnvKey = "";
@@ -470,19 +508,14 @@ export const Route = createFileRoute("/api/chat")({
         if (!userKey) {
           const clientIp = getClientIp(request);
           const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
-          const burst = takeRateLimit("chat-burst", rateKey, 30, 60_000);
-          if (!burst.allowed) {
-            return new Response(
-              JSON.stringify({ error: "Too many chat requests. Please wait a moment." }),
-              {
-                status: 429,
-                headers: {
-                  "Content-Type": "application/json",
-                  "Retry-After": String(burst.retryAfterSeconds),
-                },
-              },
-            );
-          }
+          const burst = rateLimitResponse(
+            "chat-burst",
+            rateKey,
+            30,
+            60_000,
+            "Too many chat requests. Please wait a moment.",
+          );
+          if (burst) return burst;
 
           const today = new Date().toISOString().slice(0, 10);
           const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -500,16 +533,15 @@ export const Route = createFileRoute("/api/chat")({
               });
               if (rpcErr) throw rpcErr;
               if (count === null) {
-                return jsonResponse(
-                  {
-                    error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
-                  },
+                return errorResponse(
+                  `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
                   429,
+                  secondsUntilUtcMidnight(),
                 );
               }
             } catch (err) {
               console.error("[chat] rate limit check failed:", err);
-              if (process.env.NODE_ENV === "production") {
+              if (!isDev) {
                 return jsonResponse({ error: "Usage controls are temporarily unavailable" }, 503);
               }
             }
@@ -522,11 +554,10 @@ export const Route = createFileRoute("/api/chat")({
               24 * 60 * 60_000,
             );
             if (!daily.allowed) {
-              return jsonResponse(
-                {
-                  error: `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
-                },
+              return errorResponse(
+                `Daily limit of ${DAILY_LIMIT} messages reached. Try again tomorrow or add your own API key in Settings.`,
                 429,
+                daily.retryAfterSeconds,
               );
             }
           }
@@ -628,7 +659,10 @@ export const Route = createFileRoute("/api/chat")({
               ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
               "Content-Type": "application/json",
               ...(provider === "openrouter"
-                ? { "HTTP-Referer": "https://lovable.app", "X-Title": "Bhavya AI" }
+                ? {
+                    "HTTP-Referer": OPENROUTER_HTTP_REFERER,
+                    "X-Title": OPENROUTER_TITLE,
+                  }
                 : {}),
             };
         const obsHeaders = injectObservabilityHeaders(baseHeaders, {
@@ -792,9 +826,13 @@ export const Route = createFileRoute("/api/chat")({
             );
           }
           if (upstream.status === 429) {
-            return jsonResponse(
-              { error: `${cfg.label} rate limit reached. Please wait a moment.` },
+            // Forward the provider's own cooldown so the client can schedule
+            // its fallback instead of guessing a fixed delay.
+            const retryAfter = Number(upstream.headers.get("retry-after"));
+            return errorResponse(
+              `${cfg.label} rate limit reached. Please wait a moment.`,
               429,
+              Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
             );
           }
           if (upstream.status === 402) {

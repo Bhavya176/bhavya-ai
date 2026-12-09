@@ -21,7 +21,6 @@ import {
   Brain,
   FolderPlus,
   FolderOpen,
-  Folder as FolderIcon,
   ChevronDown,
   ChevronRight,
   Plus,
@@ -848,7 +847,6 @@ export function Sidebar({ onClose }: SidebarProps) {
 }
 
 const ConversationRow = memo(function ConversationRow({
-  id,
   title,
   isActive,
   isPinned,

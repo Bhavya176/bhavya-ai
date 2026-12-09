@@ -102,4 +102,32 @@ describe("useChatStore", () => {
     expect(branch?.responseFormatJson).toBe(true);
     expect(useChatStore.getState().activeId).toBe(branchId);
   });
+
+  it("hydrates cloud conversations safely via hydrateCloudState preserving valid activeId", () => {
+    const convA = {
+      id: "cloud-1",
+      title: "Cloud Chat 1",
+      messages: [],
+      modelId: "gemini/gemini-3.8-flash",
+      createdAt: 10,
+      updatedAt: 10,
+    };
+    const convB = {
+      id: "cloud-2",
+      title: "Cloud Chat 2",
+      messages: [],
+      modelId: "groq/gpt-oss-120b",
+      createdAt: 20,
+      updatedAt: 20,
+    };
+    const folder = { id: "f-1", name: "Cloud", emoji: "☁️", createdAt: 5 };
+
+    useChatStore.getState().hydrateCloudState([convA, convB], [folder]);
+    expect(useChatStore.getState().activeId).toBe("cloud-1");
+    expect(useChatStore.getState().folders).toHaveLength(1);
+
+    useChatStore.getState().setActive("cloud-2");
+    useChatStore.getState().hydrateCloudState([convA, convB], [folder]);
+    expect(useChatStore.getState().activeId).toBe("cloud-2");
+  });
 });

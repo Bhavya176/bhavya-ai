@@ -2,6 +2,7 @@ import { CLI_TOOLS, executeCliTool, type ConfirmToolAction } from "./tools.js";
 import { getSystemPrompt } from "./prompts.js";
 import type { CliConfig } from "./config.js";
 import { rescueInlineToolCalls, toRescueSpecs } from "../src/lib/toolCallRescue.js";
+import { providerChatUrl, providerExtraHeaders } from "../src/lib/providerEndpoints.js";
 import { CliMcpManager } from "./mcpClient.js";
 
 export interface Message {
@@ -88,61 +89,15 @@ export class AgentSession {
   }
 
   private getApiEndpoint(): { url: string; headers: Record<string, string> } {
-    switch (this.config.provider) {
-      case "groq":
-        return {
-          url: "https://api.groq.com/openai/v1/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-        };
-      case "gemini":
-        return {
-          url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "x-goog-api-key": this.config.apiKey,
-            "Content-Type": "application/json",
-          },
-        };
-      case "openrouter":
-        return {
-          url: "https://openrouter.ai/api/v1/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://bhavya.ai",
-            "X-Title": "Bhavya Code",
-          },
-        };
-      case "nvidia":
-        return {
-          url: "https://integrate.api.nvidia.com/v1/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-        };
-      case "orcarouter": {
-        const base = (this.config.baseUrl || "https://api.orcarouter.ai/v1").replace(/\/+$/, "");
-        return {
-          url: `${base}/chat/completions`,
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-        };
-      }
-      case "mistral":
-        return {
-          url: "https://api.mistral.ai/v1/chat/completions",
-          headers: {
-            Authorization: `Bearer ${this.config.apiKey}`,
-            "Content-Type": "application/json",
-          },
-        };
-    }
+    const apiKey = this.config.apiKey;
+    const url = providerChatUrl(this.config.provider, this.config.baseUrl);
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+      ...providerExtraHeaders(this.config.provider, apiKey),
+    };
+    if (this.config.provider === "openrouter") headers["X-Title"] = "Bhavya Code";
+    return { url, headers };
   }
 
   public async runTurn(userPrompt: string, onStatus?: (status: string) => void): Promise<string> {

@@ -478,7 +478,7 @@ export async function unlockAndSyncVaultKeys(
 
   useKeyVaultStore.getState().setPassphrase(cleanPass);
   useKeyVaultStore.getState().setLockedCloudKeys({});
-  useSettingsStore.setState({
+  useSettingsStore.getState().hydrateCloudSettings({
     apiKeys: merged,
     syncApiKeys: true,
     e2eeVaultEnabled: true,
@@ -529,6 +529,15 @@ export function useCloudSync() {
     let cancelled = false;
     (async () => {
       try {
+        if (!useChatStore.persist.hasHydrated()) {
+          await new Promise<void>((resolve) => {
+            const unsub = useChatStore.persist.onFinishHydration(() => {
+              unsub();
+              resolve();
+            });
+          });
+          if (cancelled) return;
+        }
         const localState = useChatStore.getState();
         const localConvs = localState.conversations;
         const localFolders = localState.folders;
@@ -567,14 +576,7 @@ export function useCloudSync() {
           );
           if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
         } else {
-          useChatStore.setState({
-            conversations: cloudConvs,
-            folders: cloudFolders,
-            activeId:
-              cloudConvs.find((c) => c.id === useChatStore.getState().activeId)?.id ??
-              cloudConvs[0]?.id ??
-              null,
-          });
+          useChatStore.getState().hydrateCloudState(cloudConvs, cloudFolders);
           if (shouldSyncKeys && cloudKeys) {
             const { plaintextKeys, encryptedKeys, lockedCount } = await decryptCloudApiKeys(
               cloudKeys,
@@ -582,7 +584,7 @@ export function useCloudSync() {
             );
             useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
             if (lockedCount > 0) {
-              useSettingsStore.setState({ e2eeVaultEnabled: true });
+              useSettingsStore.getState().hydrateCloudSettings({ e2eeVaultEnabled: true });
               toast.info(
                 `${lockedCount} cloud API key${lockedCount > 1 ? "s are" : " is"} E2EE locked. Enter your Vault passphrase in Settings → API Keys.`,
               );
@@ -591,7 +593,7 @@ export function useCloudSync() {
             for (const [k, v] of Object.entries(localKeys)) {
               if (v && !mergedKeys[k as Provider]) mergedKeys[k as Provider] = v;
             }
-            useSettingsStore.setState({ apiKeys: mergedKeys });
+            useSettingsStore.getState().hydrateCloudSettings({ apiKeys: mergedKeys });
           }
           if (typeof localStorage !== "undefined") localStorage.setItem(migratedFlag, "1");
         }
@@ -627,13 +629,13 @@ export function useCloudSync() {
         );
         useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
         if (lockedCount > 0) {
-          useSettingsStore.setState({ e2eeVaultEnabled: true });
+          useSettingsStore.getState().hydrateCloudSettings({ e2eeVaultEnabled: true });
           toast.info(
             `${lockedCount} cloud API key${lockedCount > 1 ? "s are" : " is"} E2EE locked. Enter your Vault passphrase in Settings → API Keys.`,
           );
         }
         const merged = { ...plaintextKeys, ...localKeys };
-        useSettingsStore.setState({ apiKeys: merged });
+        useSettingsStore.getState().hydrateCloudSettings({ apiKeys: merged });
         const toPush = await buildApiKeyUpsertRows(uid, merged, e2eeVaultEnabled, vaultPass);
         if (toPush && toPush.length > 0) {
           await supabase.from("user_api_keys").upsert(toPush, { onConflict: "user_id,provider" });

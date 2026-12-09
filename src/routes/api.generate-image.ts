@@ -3,32 +3,31 @@
 // provided as a server-side env fallback). Returns { b64_json } as JSON.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { getClientIp } from "@/lib/serverRateLimit";
+import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 export const Route = createFileRoute("/api/generate-image")({
   server: {
     handlers: {
       POST: async ({ request }) => {
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId && !userKey) {
-          return json(
-            { error: "Sign in to generate images, or add your Google Gemini API key in Settings." },
-            401,
-          );
-        }
+        // Always gated: image generation spends a server key when none is supplied.
+        const auth = await requireApiAuth(request, {
+          always: true,
+          message: "Sign in to generate images, or add your Google Gemini API key in Settings.",
+        });
+        if (auth.response && !userKey) return auth.response;
+        const userId = auth.userId;
         const clientIp = getClientIp(request);
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
-        const rate = takeRateLimit("generate-image", rateKey, 10, 60_000);
-        if (!rate.allowed) return json({ error: "Image generation rate limit reached" }, 429);
+        const blocked = rateLimitResponse(
+          "generate-image",
+          rateKey,
+          10,
+          60_000,
+          "Image generation rate limit reached",
+        );
+        if (blocked) return blocked;
 
         let body: { prompt?: string; model?: string };
         try {

@@ -11,12 +11,6 @@ const c = {
   gray: "\x1b[90m",
 };
 
-interface ProviderGroup {
-  provider: string;
-  header: string;
-  items: CliModelEntry[];
-}
-
 export interface SlashCommandEntry {
   command: string;
   label: string;

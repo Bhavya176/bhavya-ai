@@ -2,6 +2,7 @@
 // Polls /api/health on mount, then once every 24h while the app is open.
 
 import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
 
 export interface ModelHealthEntry {
   ok: boolean;
@@ -42,7 +43,15 @@ function saveToStorage(h: ModelHealth) {
 async function fetchHealth(force = false): Promise<ModelHealth | null> {
   try {
     const url = force ? "/api/health?force=1" : "/api/health";
-    const res = await fetch(url);
+    // /api/health reports which provider keys the server has configured, so it
+    // requires a session. Signed-out callers get 401 and we fall back to the
+    // documented "unknown model = show" optimistic default in isModelOk().
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    const res = await fetch(
+      url,
+      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined,
+    );
     if (!res.ok) return null;
     const data = (await res.json()) as ModelHealth;
     memoryCache = data;

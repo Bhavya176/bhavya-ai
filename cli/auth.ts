@@ -62,7 +62,10 @@ function parseEnvFile(filePath: string): Record<string, string> {
   return result;
 }
 
-export function getSupabaseCredentials(targetDir = process.cwd()): { url: string; key: string } {
+// No `targetDir` parameter on purpose: credentials are read from the process
+// environment or the *package* .env only. Never let an untrusted workspace
+// .env redirect authentication credentials to a rogue server.
+export function getSupabaseCredentials(): { url: string; key: string } {
   const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const packageEnv = parseEnvFile(path.join(packageDir, ".env"));
 
@@ -88,10 +91,9 @@ export function getSupabaseCredentials(targetDir = process.cwd()): { url: string
 export async function loginWithSupabase(
   email: string,
   password: string,
-  targetDir = process.cwd(),
   promptVaultPassphrase?: () => Promise<string | null>,
 ): Promise<{ success: boolean; message: string; userEmail?: string; syncedCount?: number }> {
-  const { url, key } = getSupabaseCredentials(targetDir);
+  const { url, key } = getSupabaseCredentials();
 
   if (!url || !key) {
     return {

@@ -1,8 +1,13 @@
 // Server route: /api/health — Model health endpoint.
 // Returns cached health status of active models and providers.
+//
+// This reports which provider API keys are configured on the server, so it is
+// gated behind auth: an anonymous caller must not be able to enumerate the
+// deployment's credential inventory.
 
 import { createFileRoute } from "@tanstack/react-router";
 import { MODELS } from "@/lib/models";
+import { jsonResponse, requireApiAuth } from "@/lib/http";
 
 interface HealthEntry {
   ok: boolean;
@@ -81,15 +86,17 @@ export const Route = createFileRoute("/api/health")({
   server: {
     handlers: {
       GET: async ({ request }) => {
+        // Gated: the payload is derived from which provider API keys exist on
+        // the server, so it must not be enumerable by anonymous callers.
+        // Signed-out callers get 401 and the client falls back to its
+        // documented "unknown model = show" optimistic default.
+        const auth = await requireApiAuth(request, { message: "Sign in to view model health" });
+        if (auth.response) return auth.response;
+
         const url = new URL(request.url);
         const force = url.searchParams.get("force") === "1";
         const data = await getHealth(force);
-        return new Response(JSON.stringify(data), {
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": "public, max-age=300",
-          },
-        });
+        return jsonResponse(data, 200, { "Cache-Control": "private, max-age=300" });
       },
     },
   },

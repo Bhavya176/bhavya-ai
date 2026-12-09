@@ -5,20 +5,13 @@
 // Used to ground answers when the user toggles "web search" in chat.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp } from "@/lib/serverRateLimit";
+import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 interface SearchResult {
   title: string;
   url: string;
   snippet: string;
-}
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
 }
 
 function decodeHtmlEntities(s: string): string {
@@ -163,24 +156,21 @@ export const Route = createFileRoute("/api/search")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId && process.env.NODE_ENV === "production") {
-          return jsonResponse({ error: "Sign in to use web search" }, 401);
-        }
+        const auth = await requireApiAuth(request, { message: "Sign in to use web search" });
+        if (auth.response) return auth.response;
+        const userId = auth.userId;
         const clientIp = getClientIp(request);
 
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
         const maxRate = userId ? 30 : 20;
-        const rate = takeRateLimit("search", rateKey, maxRate, 60_000);
-        if (!rate.allowed) {
-          return new Response(JSON.stringify({ error: "Search rate limit reached" }), {
-            status: 429,
-            headers: {
-              "Content-Type": "application/json",
-              "Retry-After": String(rate.retryAfterSeconds),
-            },
-          });
-        }
+        const blocked = rateLimitResponse(
+          "search",
+          rateKey,
+          maxRate,
+          60_000,
+          "Search rate limit reached",
+        );
+        if (blocked) return blocked;
 
         let body: { query?: string; limit?: number };
         try {

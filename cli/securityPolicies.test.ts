@@ -12,7 +12,12 @@ describe("local server security policies", () => {
   it("run_command over MCP is blocked without --allow-exec", async () => {
     const ctx = { cwd: process.cwd(), config: {} as never, keyPools: {} } as McpServerContext;
     const res = (await handleMcpServerRequest(
-      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "run_command", arguments: { command: "echo hi" } } },
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "run_command", arguments: { command: "echo hi" } },
+      },
       ctx,
     )) as { result: { isError?: boolean; content: { text: string }[] } };
     expect(res.result.isError).toBe(true);

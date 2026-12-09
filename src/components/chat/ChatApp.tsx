@@ -71,7 +71,6 @@ import type {
   ChatMessage,
   MessageImage,
   MessageFile,
-  Conversation,
   ToolInvocation,
   MessageVersion,
 } from "@/lib/types";
@@ -80,7 +79,6 @@ export function ChatApp() {
   const activeId = useChatStore((s) => s.activeId);
   const active = useChatStore((s) => s.conversations.find((c) => c.id === s.activeId) ?? null);
   const createConversation = useChatStore((s) => s.createConversation);
-  const createTemporaryConversation = useChatStore((s) => s.createTemporaryConversation);
   const deleteConversation = useChatStore((s) => s.deleteConversation);
   const setActive = useChatStore((s) => s.setActive);
   const addMessage = useChatStore((s) => s.addMessage);
@@ -92,7 +90,6 @@ export function ChatApp() {
   const saveVariant = useChatStore((s) => s.saveVariant);
   const switchVariant = useChatStore((s) => s.switchVariant);
   const forkConversationFromMessage = useChatStore((s) => s.forkConversationFromMessage);
-  const setAgent = useChatStore((s) => s.setAgent);
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const apiKeyPools = useSettingsStore((s) => s.apiKeyPools);
@@ -166,12 +163,21 @@ export function ChatApp() {
   }, []);
 
   useEffect(() => {
-    const state = useChatStore.getState();
-    if (state.conversations.length === 0) {
-      createConversation();
-    } else if (!state.activeId || !state.conversations.find((c) => c.id === state.activeId)) {
-      setActive(state.conversations[0].id);
+    const ensureConversation = () => {
+      const state = useChatStore.getState();
+      if (state.conversations.length === 0) {
+        createConversation();
+      } else if (!state.activeId || !state.conversations.find((c) => c.id === state.activeId)) {
+        setActive(state.conversations[0].id);
+      }
+    };
+    if (useChatStore.persist.hasHydrated()) {
+      ensureConversation();
+      return;
     }
+    return useChatStore.persist.onFinishHydration(() => {
+      ensureConversation();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -222,10 +228,6 @@ export function ChatApp() {
   const model = resolveModel(modelId);
 
   const agents = useAgentsStore((s) => s.agents);
-  const activeAgent = useMemo(
-    () => agents.find((a) => a.id === active?.agentId) ?? null,
-    [agents, active?.agentId],
-  );
 
   // Auto-scroll when new messages appear or streaming state changes
   useEffect(() => {

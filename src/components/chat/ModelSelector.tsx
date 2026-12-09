@@ -8,7 +8,6 @@ import {
   Search,
   X,
   SlidersHorizontal,
-  ExternalLink,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {

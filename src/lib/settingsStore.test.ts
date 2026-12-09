@@ -45,4 +45,17 @@ describe("settingsStore Multi-Key Pools & 429 Rotation", () => {
     expect(useSettingsStore.getState().apiKeys.groq).toBe("gsk-2");
     expect(useSettingsStore.getState().getKeyPool("groq")).toHaveLength(1);
   });
+
+  it("hydrates cloud settings via action and syncs apiKeyPools cleanly", () => {
+    useSettingsStore.getState().hydrateCloudSettings({
+      apiKeys: { gemini: "AIza-cloud-1" },
+      syncApiKeys: true,
+      e2eeVaultEnabled: true,
+    });
+    const st = useSettingsStore.getState();
+    expect(st.apiKeys.gemini).toBe("AIza-cloud-1");
+    expect(st.syncApiKeys).toBe(true);
+    expect(st.e2eeVaultEnabled).toBe(true);
+    expect(st.getKeyPool("gemini").map((k) => k.key)).toEqual(["AIza-cloud-1"]);
+  });
 });

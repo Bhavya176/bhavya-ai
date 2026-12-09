@@ -162,6 +162,50 @@ export function validateCustomBaseUrl(
   return { ok: true, normalizedBase, parsed };
 }
 
+/**
+ * Result of resolving a hostname and checking every returned address.
+ * `ok: false` means at least one address is private/internal, or DNS failed.
+ */
+export type DnsGuardResult = { ok: true } | { ok: false; reason: "private-ip" | "resolve-failed" };
+
+/**
+ * Resolves `hostname` and rejects private/internal IPv4/IPv6 addresses.
+ *
+ * This is the single implementation of the DNS-rebinding SSRF check; the
+ * previous version was copy-pasted verbatim into `api.chat.ts`,
+ * `api.fetch-url.ts` and `api.mcp.ts`.
+ *
+ * Falls back to `ok: true` when `node:dns/promises` is unavailable (e.g.
+ * Cloudflare Workers), matching prior behaviour — the caller has usually
+ * already applied `isBlockedHost()` for the static case.
+ */
+export async function resolveHostIsPublic(hostname: string): Promise<DnsGuardResult> {
+  let dnsModule: typeof import("node:dns/promises") | null = null;
+  try {
+    dnsModule = await import("node:dns/promises");
+  } catch {
+    dnsModule = null;
+  }
+  if (!dnsModule || typeof dnsModule.lookup !== "function") {
+    return { ok: true };
+  }
+
+  try {
+    const addresses = await dnsModule.lookup(hostname, { all: true });
+    for (const addr of addresses) {
+      if (addr.family === 4) {
+        const parts = addr.address.split(".").map(Number);
+        if (isPrivateIPv4(parts)) return { ok: false, reason: "private-ip" };
+      } else if (addr.family === 6 && isBlockedHost(addr.address)) {
+        return { ok: false, reason: "private-ip" };
+      }
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, reason: "resolve-failed" };
+  }
+}
+
 /** Returns true when a custom base URL targets local loopback (Ollama / LM Studio). */
 export function isLoopbackEndpointUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;

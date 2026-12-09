@@ -1,5 +1,6 @@
 import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import { MODELS, type Provider } from "./models";
+import { OPENROUTER_HTTP_REFERER, OPENROUTER_TITLE, PROVIDER_BASE_URLS } from "./providerEndpoints";
 import { TOOL_DEFS, executeTool } from "./tools";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
@@ -148,10 +149,10 @@ export interface StreamChatResult {
 }
 
 const DIRECT_BYOK_URLS: Partial<Record<Provider, string>> = {
-  openrouter: "https://openrouter.ai/api/v1/chat/completions",
-  groq: "https://api.groq.com/openai/v1/chat/completions",
-  gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-  mistral: "https://api.mistral.ai/v1/chat/completions",
+  openrouter: PROVIDER_BASE_URLS.openrouter,
+  groq: PROVIDER_BASE_URLS.groq,
+  gemini: PROVIDER_BASE_URLS.gemini,
+  mistral: PROVIDER_BASE_URLS.mistral,
 };
 
 /**
@@ -243,8 +244,8 @@ export function buildDirectOpenAiPayload(
   if (apiKey) directHeaders["Authorization"] = `Bearer ${apiKey}`;
   if (provider === "gemini" && apiKey) directHeaders["x-goog-api-key"] = apiKey;
   if (provider === "openrouter") {
-    directHeaders["HTTP-Referer"] = "https://bhavya.ai";
-    directHeaders["X-Title"] = "Bhavya AI";
+    directHeaders["HTTP-Referer"] = OPENROUTER_HTTP_REFERER;
+    directHeaders["X-Title"] = OPENROUTER_TITLE;
   }
   return { headers: directHeaders, payload };
 }

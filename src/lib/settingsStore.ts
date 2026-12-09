@@ -90,6 +90,11 @@ interface SettingsState extends AppSettings {
   setSemanticCacheEnabled: (enabled: boolean) => void;
   setQuotaShieldEnabled: (enabled: boolean) => void;
   setAutoVerifyEnabled: (enabled: boolean) => void;
+  hydrateCloudSettings: (patch: {
+    apiKeys?: Partial<Record<Provider, string>>;
+    syncApiKeys?: boolean;
+    e2eeVaultEnabled?: boolean;
+  }) => void;
 }
 
 function buildEffectivePool(
@@ -282,6 +287,32 @@ export const useSettingsStore = create<SettingsState>()(
       setSemanticCacheEnabled: (semanticCacheEnabled) => set({ semanticCacheEnabled }),
       setQuotaShieldEnabled: (quotaShieldEnabled) => set({ quotaShieldEnabled }),
       setAutoVerifyEnabled: (autoVerifyEnabled) => set({ autoVerifyEnabled }),
+      hydrateCloudSettings: (patch) =>
+        set((s) => {
+          const nextApiKeys = patch.apiKeys ?? s.apiKeys;
+          const nextPools: Partial<Record<Provider, PooledApiKey[]>> = { ...s.apiKeyPools };
+          if (patch.apiKeys) {
+            for (const [rawProvider, rawVal] of Object.entries(patch.apiKeys)) {
+              const provider = rawProvider as Provider;
+              const clean = typeof rawVal === "string" ? rawVal.trim() : "";
+              if (!clean) continue;
+              const pool = buildEffectivePool(provider, nextApiKeys, nextPools);
+              if (!pool.some((entry) => entry.key === clean)) {
+                nextPools[provider] = [{ id: makeKeyId(), label: "Synced", key: clean }, ...pool];
+              } else {
+                nextPools[provider] = pool;
+              }
+            }
+          }
+          return {
+            apiKeys: nextApiKeys,
+            apiKeyPools: nextPools,
+            ...(patch.syncApiKeys !== undefined ? { syncApiKeys: patch.syncApiKeys } : {}),
+            ...(patch.e2eeVaultEnabled !== undefined
+              ? { e2eeVaultEnabled: patch.e2eeVaultEnabled }
+              : {}),
+          };
+        }),
     }),
     {
       name: "bhavya-ai-settings-v1",

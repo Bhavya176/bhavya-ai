@@ -4,36 +4,34 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { buildDecisionRoutePayload, GEMINI_DECISIONS_URL } from "@/lib/geminiDecision";
-import { getAuthenticatedUserId } from "@/lib/serverAuth";
-import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
+import { getClientIp } from "@/lib/serverRateLimit";
+import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 const decisionRequestSchema = z.object({
   prompt: z.string().min(1).max(6000),
 });
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 export const Route = createFileRoute("/api/gemini-decision")({
   server: {
     handlers: {
       POST: async ({ request }) => {
         const userKey = request.headers.get("x-user-api-key")?.trim() || "";
-        const userId = await getAuthenticatedUserId(request);
-        if (!userId && !userKey && process.env.NODE_ENV === "production") {
-          return json({ error: "Sign in or add a Gemini API key to use Gemini Decisions." }, 401);
-        }
+        const auth = await requireApiAuth(request, {
+          message: "Sign in or add a Gemini API key to use Gemini Decisions.",
+        });
+        if (auth.response && !userKey) return auth.response;
+        const userId = auth.userId;
 
         const clientIp = getClientIp(request);
         const rateKey = userId ? `user:${userId}` : `ip:${clientIp}`;
-        const rate = takeRateLimit("gemini-decision", rateKey, 120, 60_000);
-        if (!rate.allowed) {
-          return json({ error: "Decision rate limit reached" }, 429);
-        }
+        const blocked = rateLimitResponse(
+          "gemini-decision",
+          rateKey,
+          120,
+          60_000,
+          "Decision rate limit reached",
+        );
+        if (blocked) return blocked;
 
         let prompt: string;
         try {
