@@ -18,6 +18,13 @@ export interface ExtractedDocument {
   chunks: DocumentChunk[];
 }
 
+// pdf.js is loaded at runtime from a pinned, unmodified npm build on jsDelivr.
+// >= 4.2.67 is required (CVE-2024-4367, arbitrary JS via crafted fonts in
+// 3.x). Long-term this should be bundled (`pdfjs-dist` dependency) so no
+// third-party script runs in the app origin.
+const PDFJS_VERSION = "4.10.38";
+const PDFJS_BUILD_BASE = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build`;
+
 /**
  * Extract full text from a PDF file in the browser.
  * Uses dynamic CDN import of pdfjs-dist with a resilient fallback stream parser.
@@ -25,13 +32,20 @@ export interface ExtractedDocument {
 export async function extractTextFromPDF(file: File): Promise<{ text: string; pageCount: number }> {
   try {
     // Dynamic import to prevent Vite SSR bundling issues on Cloudflare/Node
-    const pdfUrl = "https://esm.sh/pdfjs-dist@3.11.174/build/pdf.min.mjs";
+    const pdfUrl = `${PDFJS_BUILD_BASE}/pdf.min.mjs`;
     const pdfjsLib = await import(/* @vite-ignore */ pdfUrl);
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://esm.sh/pdfjs-dist@3.11.174/build/pdf.worker.min.mjs";
+    pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_BUILD_BASE}/pdf.worker.min.mjs`;
 
     const arrayBuffer = await file.arrayBuffer();
-    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+    const loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(arrayBuffer),
+      // Hardening: text extraction needs neither eval-compiled font code nor
+      // font loading, XFA forms or scripting.
+      isEvalSupported: false,
+      disableFontFace: true,
+      useSystemFonts: false,
+      enableXfa: false,
+    });
     const pdf = await loadingTask.promise;
 
     let fullText = "";

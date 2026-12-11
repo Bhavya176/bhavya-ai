@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { exec } from "node:child_process";
+import { containsDisallowedControlChars, escapeForTerminal } from "./localSecurity.js";
 
 export interface ToolDefinition {
   type: "function";
@@ -316,28 +317,56 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
   return parts.join("\n");
 }
 
-export type ConfirmToolAction = (action: {
-  tool: "run_command" | "write_file";
+export interface ConfirmToolActionRequest {
+  tool: "run_command" | "write_file" | "edit_file" | `mcp:${string}`;
+  /** Human-readable description. Callers MUST render it with escapeForTerminal(). */
   summary: string;
-}) => Promise<boolean>;
+  /**
+   * The target is a protected path (VCS hooks, CI, editor tasks, package scripts, agent
+   * config...). Front-ends must ask even when auto-approve (--yes) is on.
+   */
+  protectedPath?: boolean;
+  /**
+   * The call was recovered from plain model text rather than a native tool call. Front-ends
+   * must ask even when auto-approve (--yes) is on.
+   */
+  requireExplicitApproval?: boolean;
+}
 
+export type ConfirmToolAction = (action: ConfirmToolActionRequest) => Promise<boolean>;
+
+export interface ExecuteCliToolOptions {
+  /**
+   * Allow writes/edits to protected paths when no confirmAction is available (e.g. the MCP
+   * server, where it is tied to --allow-exec). Ignored when confirmAction is provided: the
+   * front-end decides via `protectedPath`.
+   */
+  allowProtectedWrites?: boolean;
+}
+
+// Environment variables never passed to child processes (shell commands, MCP servers).
+// Best-effort denylist: anything that looks like a credential, plus agent sockets.
 const SAFE_ENV_FILTERS =
-  /(?:_API_KEY$|_SECRET$|_TOKEN$|^SUPABASE_|^HELICONE_|^LANGFUSE_|^AWS_SECRET|^PRIVATE_KEY)/i;
+  /(?:API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|_PAT$|^PAT$|_DSN$|DATABASE_URL|_AUTH$|^AWS_|^AZURE_|^GCP_|^GOOGLE_APPLICATION_CREDENTIALS$|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^SUPABASE_|^HELICONE_|^LANGFUSE_|^NPM_CONFIG__AUTH|^GH_|^GITHUB_|^GITLAB_|^VAULT_|^OPENAI_|^ANTHROPIC_|^BHAVYA_MCP_TOKEN$)/i;
 
 export function buildSafeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const safe: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    if (SAFE_ENV_FILTERS.test(k) || k.includes("API_KEY") || k.includes("SECRET")) continue;
+    if (SAFE_ENV_FILTERS.test(k)) continue;
     safe[k] = v;
   }
   return safe;
 }
 
+function toPosixLower(rel: string): string {
+  return rel.split(path.sep).join("/").toLowerCase();
+}
+
 export function isSensitiveWorkspacePath(cwd: string, targetPath: string): boolean {
   const rel = path.relative(path.resolve(cwd), path.resolve(cwd, targetPath));
-  const normalized = rel.split(path.sep).join("/").toLowerCase();
-  const base = path.basename(normalized);
+  const normalized = toPosixLower(rel);
+  const base = path.posix.basename(normalized);
 
   if (
     (base === ".env" || base.startsWith(".env.")) &&
@@ -351,15 +380,26 @@ export function isSensitiveWorkspacePath(cwd: string, targetPath: string): boole
     normalized === ".ssh" ||
     normalized.startsWith(".ssh/") ||
     normalized.includes("/.ssh/") ||
+    normalized === ".aws" ||
+    normalized.startsWith(".aws/") ||
+    normalized.includes("/.aws/") ||
     normalized === ".git/config" ||
     normalized === ".git/credentials" ||
+    base === ".git-credentials" ||
+    base === ".netrc" ||
+    base === ".dev.vars" ||
+    base.startsWith(".dev.vars.") ||
     base === ".npmrc" ||
     base === ".pypirc" ||
     base === ".bhavya-code.env" ||
     base === ".bhavya-code.auth.json" ||
+    base === "trusted-workspaces.json" ||
     base.endsWith(".pem") ||
     base.endsWith(".key") ||
+    base.endsWith(".p12") ||
+    base.endsWith(".pfx") ||
     base.startsWith("id_rsa") ||
+    base.startsWith("id_ecdsa") ||
     base.startsWith("id_ed25519")
   ) {
     return true;
@@ -367,36 +407,246 @@ export function isSensitiveWorkspacePath(cwd: string, targetPath: string): boole
   return false;
 }
 
-function isSafeWorkspacePath(cwd: string, targetPath: string): boolean {
-  const resolvedTarget = path.resolve(cwd, targetPath);
-  const resolvedCwd = path.resolve(cwd);
-  if (resolvedTarget !== resolvedCwd && !resolvedTarget.startsWith(resolvedCwd + path.sep)) {
-    return false;
-  }
-  if (isSensitiveWorkspacePath(cwd, targetPath)) {
-    return false;
-  }
-  // Check for symlinks pointing outside the workspace boundary
-  try {
-    if (fs.existsSync(resolvedTarget)) {
-      const realTarget = fs.realpathSync(resolvedTarget);
-      const realCwd = fs.realpathSync(resolvedCwd);
-      return realTarget === realCwd || realTarget.startsWith(realCwd + path.sep);
-    }
-  } catch {
-    return false;
-  }
-  return true;
+/** Paths the agent may never write, even with confirmation (VCS internals). */
+export function isForbiddenWritePath(relPath: string): boolean {
+  const n = toPosixLower(path.normalize(relPath));
+  return n === ".git" || n.startsWith(".git/");
 }
 
-const DANGEROUS_COMMAND_PATTERNS = [
-  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f*\s+(\/|~|\$HOME|\.\.)(\s|$|\/)/i,
-  /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r*\s+(\/|~|\$HOME|\.\.)(\s|$|\/)/i,
-  /\bmkfs\b/i,
-  /\bdd\s+if=/i,
-  /:()\s*{\s*:\s*\|\s*:\s*&\s*};\s*:/,
-  />\s*(\/dev\/sd|\/dev\/disk|\/dev\/nvme)/i,
+const PROTECTED_WRITE_DIRS = [
+  ".bhavya-code/",
+  ".husky/",
+  ".vscode/",
+  ".idea/",
+  ".devcontainer/",
+  ".github/workflows/",
+  ".github/actions/",
+  ".circleci/",
+  ".gitlab/",
 ];
+
+const PROTECTED_WRITE_BASENAMES = new Set([
+  ".envrc",
+  "package.json",
+  "makefile",
+  "gnumakefile",
+  ".gitmodules",
+  ".gitattributes",
+  ".gitlab-ci.yml",
+  ".pre-commit-config.yaml",
+  "lefthook.yml",
+  ".lefthook.yml",
+  ".huskyrc",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  "bunfig.toml",
+]);
+
+/**
+ * Writes here can lead to code execution later (git hooks, CI, editor tasks, package
+ * scripts, the agent's own MCP config) and always require an explicit human decision.
+ */
+export function isProtectedWritePath(relPath: string): boolean {
+  const n = toPosixLower(path.normalize(relPath));
+  if (n === ".bhavya-code") return true;
+  if (PROTECTED_WRITE_DIRS.some((d) => n.startsWith(d))) return true;
+  const base = path.posix.basename(n);
+  if (PROTECTED_WRITE_BASENAMES.has(base)) return true;
+  if (base === ".env" || base.startsWith(".env")) return true;
+  return false;
+}
+
+function isWithinRoot(root: string, candidate: string): boolean {
+  if (candidate === root) return true;
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  return candidate.startsWith(prefix);
+}
+
+export type WorkspacePathResolution =
+  | {
+      ok: true;
+      /** Lexical absolute path inside the workspace (for messages). */
+      fullPath: string;
+      /** Symlink-free real path that all filesystem operations must use. */
+      realPath: string;
+      /** realPath relative to realpath(workspace root). */
+      realRel: string;
+      exists: boolean;
+    }
+  | { ok: false; reason: "escape" | "sensitive" | "invalid" };
+
+/**
+ * Resolves a model-supplied path safely (H1/M2):
+ *  - lexical containment in the workspace root;
+ *  - realpath of the target, or of its deepest existing ancestor for new files, must stay
+ *    inside realpath(workspace root) — so symlinked parent folders cannot redirect writes
+ *    (`docs -> /outside`, `hooks -> ~/.ssh`);
+ *  - the sensitive-file check runs on BOTH the requested and the real path, so a symlink
+ *    alias (`notes.txt -> .env`) cannot read a protected file;
+ *  - dangling symlinks are rejected (writing through one would create the outside target).
+ */
+export function resolveWorkspacePath(cwd: string, targetPath: string): WorkspacePathResolution {
+  if (typeof targetPath !== "string" || targetPath.includes("\0")) {
+    return { ok: false, reason: "invalid" };
+  }
+  const resolvedCwd = path.resolve(cwd);
+  let realCwd: string;
+  try {
+    realCwd = fs.realpathSync(resolvedCwd);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+
+  const fullPath = path.resolve(resolvedCwd, targetPath);
+  if (!isWithinRoot(resolvedCwd, fullPath)) return { ok: false, reason: "escape" };
+  if (isSensitiveWorkspacePath(resolvedCwd, fullPath)) return { ok: false, reason: "sensitive" };
+
+  // Walk up to the deepest component that exists (lstat: a symlink itself counts as existing).
+  let probe = fullPath;
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      fs.lstatSync(probe);
+      break;
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return { ok: false, reason: "invalid" };
+      missing.unshift(path.basename(probe));
+      probe = parent;
+    }
+  }
+
+  let realProbe: string;
+  try {
+    realProbe = fs.realpathSync(probe); // throws for dangling symlinks
+  } catch {
+    return { ok: false, reason: "escape" };
+  }
+
+  const realPath = missing.length > 0 ? path.join(realProbe, ...missing) : realProbe;
+  if (!isWithinRoot(realCwd, realPath)) return { ok: false, reason: "escape" };
+  if (isSensitiveWorkspacePath(realCwd, realPath)) return { ok: false, reason: "sensitive" };
+
+  return {
+    ok: true,
+    fullPath,
+    realPath,
+    realRel: path.relative(realCwd, realPath),
+    exists: missing.length === 0,
+  };
+}
+
+/**
+ * Writes atomically: temp file in the (already validated) target directory, then rename.
+ * Preserves the mode of an existing file.
+ */
+function atomicWriteFile(realPath: string, content: string): void {
+  const dir = path.dirname(realPath);
+  fs.mkdirSync(dir, { recursive: true });
+  let mode: number | undefined;
+  try {
+    mode = fs.statSync(realPath).mode & 0o7777;
+  } catch {
+    mode = undefined;
+  }
+  const tmp = path.join(
+    dir,
+    `.${path.basename(realPath)}.${process.pid}.${Date.now().toString(36)}.bhavya-tmp`,
+  );
+  try {
+    fs.writeFileSync(tmp, content, { encoding: "utf8", flag: "wx", mode: mode ?? 0o644 });
+    if (mode !== undefined) fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, realPath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
+/** Hard cap on run_command input length (L1). */
+export const MAX_COMMAND_LENGTH = 10_000;
+
+const DANGEROUS_RM_TARGET =
+  /^(?:\/\*?|~\/?\*?|\$home\/?\*?|\$\{home\}\/?\*?|\.\.\/?\*?|\.\/?\*|\*|\/(?:bin|boot|dev|etc|home|lib|lib64|opt|private|root|sbin|srv|sys|usr|var|users|system|applications|library|volumes)\/?\*?)$/;
+
+function stripQuotes(token: string): string {
+  return token.replace(/^["']+|["']+$/g, "");
+}
+
+function isRecursiveRmFlag(token: string): boolean {
+  if (token === "--recursive") return true;
+  return /^-[a-z]*r[a-z]*$/i.test(token);
+}
+
+/**
+ * Best-effort detection of catastrophic commands. This is NOT a security boundary — the
+ * real controls are the per-command confirmation prompt, non-TTY deny-by-default, and
+ * --allow-exec on the MCP server. It only catches obvious accidents. Token-based and
+ * linear-time so long inputs cannot cause regex backtracking (L1).
+ */
+export function isCatastrophicCommand(cmd: string): boolean {
+  const lower = cmd.toLowerCase();
+  if (/\bmkfs(?:\.[a-z0-9]+)?\b/.test(lower)) return true;
+  if (/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(lower)) return true;
+  if (/>\s*\/dev\/(?:sd|disk|nvme|hd|mmcblk)/.test(lower)) return true;
+
+  const segments = lower.split(/[;&|\n()`]+/);
+  for (const segment of segments) {
+    const tokens = segment.trim().split(/\s+/).filter(Boolean).map(stripQuotes);
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      const cmdName = path.posix.basename(t);
+      if (cmdName === "rm") {
+        const rest = tokens.slice(i + 1);
+        const recursive = rest.some((x) => isRecursiveRmFlag(x));
+        if (recursive && rest.some((x) => !x.startsWith("-") && DANGEROUS_RM_TARGET.test(x))) {
+          return true;
+        }
+      }
+      if (cmdName === "find") {
+        const first = tokens[i + 1];
+        const hasDelete = tokens.includes("-delete") || /-exec\s+rm\b/.test(segment);
+        if (first && hasDelete && DANGEROUS_RM_TARGET.test(first)) return true;
+      }
+      if (cmdName === "dd" && tokens.slice(i + 1).some((x) => x.startsWith("of=/dev/"))) {
+        return true;
+      }
+      if (cmdName === "chmod" || cmdName === "chown") {
+        const rest = tokens.slice(i + 1);
+        const recursive = rest.some((x) => x === "--recursive" || /^-[a-z]*r[a-z]*$/i.test(x));
+        if (recursive && rest.some((x) => !x.startsWith("-") && DANGEROUS_RM_TARGET.test(x))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/** Lexical (as-requested) path relative to the workspace root. */
+function lexicalRel(cwd: string, fullPath: string): string {
+  return path.relative(path.resolve(cwd), fullPath);
+}
+
+/** Protected/forbidden checks apply to both the requested path and its symlink-free target. */
+function isForbiddenTarget(cwd: string, r: { fullPath: string; realRel: string }): boolean {
+  return isForbiddenWritePath(r.realRel) || isForbiddenWritePath(lexicalRel(cwd, r.fullPath));
+}
+
+function isProtectedTarget(cwd: string, r: { fullPath: string; realRel: string }): boolean {
+  return isProtectedWritePath(r.realRel) || isProtectedWritePath(lexicalRel(cwd, r.fullPath));
+}
+
+function describeResolutionError(reason: "escape" | "sensitive" | "invalid"): string {
+  if (reason === "sensitive") return "is a protected/sensitive file";
+  if (reason === "invalid") return "is not a valid workspace path";
+  return "escapes the workspace directory (including via symlinks)";
+}
 
 function matchesGlob(name: string, pat: string): boolean {
   if (!pat) return true;
@@ -418,6 +668,7 @@ export async function executeCliTool(
   args: Record<string, unknown>,
   cwd: string,
   confirmAction?: ConfirmToolAction,
+  options: ExecuteCliToolOptions = {},
 ): Promise<{ success: boolean; output: string }> {
   try {
     switch (name) {
@@ -428,13 +679,14 @@ export async function executeCliTool(
 
       case "read_file": {
         const relPath = String(args.path || "").trim();
-        if (!isSafeWorkspacePath(cwd, relPath)) {
+        const resolved = resolveWorkspacePath(cwd, relPath);
+        if (!resolved.ok) {
           return {
             success: false,
-            output: `Security Error: Access denied. '${relPath}' escapes the workspace directory.`,
+            output: `Security Error: Access denied. '${relPath}' ${describeResolutionError(resolved.reason)}.`,
           };
         }
-        const fullPath = path.resolve(cwd, relPath);
+        const fullPath = resolved.realPath;
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Error: File not found at '${relPath}'` };
         }
@@ -487,19 +739,29 @@ export async function executeCliTool(
 
       case "write_file": {
         const relPath = String(args.path || "").trim();
-        if (!isSafeWorkspacePath(cwd, relPath)) {
+        const resolved = resolveWorkspacePath(cwd, relPath);
+        if (!resolved.ok) {
           return {
             success: false,
-            output: `Security Error: Access denied. Cannot write '${relPath}' outside workspace or to a protected file.`,
+            output: `Security Error: Access denied. Cannot write '${relPath}': it ${describeResolutionError(resolved.reason)}.`,
           };
         }
-        const fullPath = path.resolve(cwd, relPath);
+        if (isForbiddenTarget(cwd, resolved)) {
+          return {
+            success: false,
+            output: `Security Error: Writing inside .git/ is not allowed ('${relPath}').`,
+          };
+        }
+        if (resolved.exists && fs.statSync(resolved.realPath).isDirectory()) {
+          return { success: false, output: `Error: '${relPath}' is a directory.` };
+        }
         const content = String(args.content ?? "");
+        const protectedPath = isProtectedTarget(cwd, resolved);
         if (confirmAction) {
-          const exists = fs.existsSync(fullPath);
           const approved = await confirmAction({
             tool: "write_file",
-            summary: `${exists ? "Overwrite" : "Create"} '${relPath}' (${content.length} chars)`,
+            summary: `${resolved.exists ? "Overwrite" : "Create"} '${relPath}' (${content.length} chars)`,
+            protectedPath,
           });
           if (!approved) {
             return {
@@ -507,9 +769,13 @@ export async function executeCliTool(
               output: `Action cancelled by user for write_file '${relPath}'.`,
             };
           }
+        } else if (protectedPath && !options.allowProtectedWrites) {
+          return {
+            success: false,
+            output: `Security Policy: '${relPath}' is a protected path (hooks, CI, editor tasks, package scripts or agent config). Writing it requires interactive approval or --allow-exec.`,
+          };
         }
-        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-        fs.writeFileSync(fullPath, content, "utf8");
+        atomicWriteFile(resolved.realPath, content);
         return {
           success: true,
           output: `Successfully wrote ${content.length} characters to '${relPath}'.`,
@@ -518,15 +784,25 @@ export async function executeCliTool(
 
       case "edit_file": {
         const relPath = String(args.path || "").trim();
-        if (!isSafeWorkspacePath(cwd, relPath)) {
+        const resolved = resolveWorkspacePath(cwd, relPath);
+        if (!resolved.ok) {
           return {
             success: false,
-            output: `Security Error: Access denied. Cannot edit '${relPath}' outside workspace.`,
+            output: `Security Error: Access denied. Cannot edit '${relPath}': it ${describeResolutionError(resolved.reason)}.`,
           };
         }
-        const fullPath = path.resolve(cwd, relPath);
-        if (!fs.existsSync(fullPath)) {
+        if (isForbiddenTarget(cwd, resolved)) {
+          return {
+            success: false,
+            output: `Security Error: Editing inside .git/ is not allowed ('${relPath}').`,
+          };
+        }
+        const fullPath = resolved.realPath;
+        if (!resolved.exists || !fs.existsSync(fullPath)) {
           return { success: false, output: `Error: File not found at '${relPath}'` };
+        }
+        if (fs.statSync(fullPath).isDirectory()) {
+          return { success: false, output: `Error: '${relPath}' is a directory.` };
         }
         const oldText = String(args.old_text ?? "");
         const newText = String(args.new_text ?? "");
@@ -555,7 +831,27 @@ export async function executeCliTool(
           updated = normalizedCurrent.replace(normalizedOld, () => newText);
         }
 
-        fs.writeFileSync(fullPath, updated, "utf8");
+        const protectedPath = isProtectedTarget(cwd, resolved);
+        if (confirmAction) {
+          const approved = await confirmAction({
+            tool: "edit_file",
+            summary: `Edit '${relPath}' (replace ${oldText.length} chars with ${newText.length} chars)`,
+            protectedPath,
+          });
+          if (!approved) {
+            return {
+              success: false,
+              output: `Action cancelled by user for edit_file '${relPath}'.`,
+            };
+          }
+        } else if (protectedPath && !options.allowProtectedWrites) {
+          return {
+            success: false,
+            output: `Security Policy: '${relPath}' is a protected path (hooks, CI, editor tasks, package scripts or agent config). Editing it requires interactive approval or --allow-exec.`,
+          };
+        }
+
+        atomicWriteFile(fullPath, updated);
         return {
           success: true,
           output: `Successfully updated '${relPath}'.`,
@@ -677,15 +973,26 @@ export async function executeCliTool(
       case "run_command": {
         const cmd = String(args.command || "").trim();
         if (!cmd) return { success: false, output: "No command provided." };
+        if (cmd.length > MAX_COMMAND_LENGTH) {
+          return {
+            success: false,
+            output: `Security Block: Command is ${cmd.length} characters; the limit is ${MAX_COMMAND_LENGTH}.`,
+          };
+        }
+        if (containsDisallowedControlChars(cmd)) {
+          return {
+            success: false,
+            output:
+              "Security Block: Command contains terminal control characters (only tab and newline are allowed).",
+          };
+        }
 
-        // Check for dangerous system-wide destructive patterns
-        for (const pattern of DANGEROUS_COMMAND_PATTERNS) {
-          if (pattern.test(cmd)) {
-            return {
-              success: false,
-              output: `Security Block: Command '${cmd}' was blocked for safety. Destructive disk or system root operations are prohibited.`,
-            };
-          }
+        // Best-effort guard against obvious catastrophic commands (not a security boundary).
+        if (isCatastrophicCommand(cmd)) {
+          return {
+            success: false,
+            output: `Security Block: Command '${escapeForTerminal(cmd)}' was blocked for safety. Destructive disk or system root operations are prohibited.`,
+          };
         }
 
         if (confirmAction) {
@@ -728,13 +1035,14 @@ export async function executeCliTool(
 
       case "list_dir": {
         const relPath = String(args.path || ".");
-        if (!isSafeWorkspacePath(cwd, relPath)) {
+        const resolved = resolveWorkspacePath(cwd, relPath);
+        if (!resolved.ok) {
           return {
             success: false,
-            output: `Security Error: Access denied. Cannot list '${relPath}' outside workspace.`,
+            output: `Security Error: Access denied. Cannot list '${relPath}': it ${describeResolutionError(resolved.reason)}.`,
           };
         }
-        const fullPath = path.resolve(cwd, relPath);
+        const fullPath = resolved.realPath;
         if (!fs.existsSync(fullPath)) {
           return { success: false, output: `Directory not found: '${relPath}'` };
         }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   isBlockedHost,
+  isBlockedIpAddress,
   isLoopbackEndpointUrl,
+  parseIPv6,
   isSafeMarkdownUrl,
   resolveHostIsPublic,
   validateCustomBaseUrl,
@@ -28,6 +30,43 @@ describe("isBlockedHost", () => {
     expect(isBlockedHost("example.com", "443")).toBe(false);
     expect(isBlockedHost("93.184.216.34", "443")).toBe(false);
   });
+
+  it("blocks trailing-dot, *.localhost and full IPv6 private/transition ranges", () => {
+    expect(isBlockedHost("localhost.")).toBe(true);
+    expect(isBlockedHost("foo.localhost")).toBe(true);
+    expect(isBlockedHost("metadata.google.internal.")).toBe(true);
+    expect(isBlockedHost("fc12::1")).toBe(true); // fc00::/7
+    expect(isBlockedHost("fdff:1::1")).toBe(true);
+    expect(isBlockedHost("fe90::1")).toBe(true); // fe80::/10
+    expect(isBlockedHost("febf::1")).toBe(true);
+    expect(isBlockedHost("64:ff9b::7f00:1")).toBe(true); // NAT64 → 127.0.0.1
+    expect(isBlockedHost("64:ff9b::10.0.0.1")).toBe(true);
+    expect(isBlockedHost("2002:7f00:1::")).toBe(true); // 6to4 → 127.0.0.1
+    expect(isBlockedHost("::ffff:7f00:1")).toBe(true);
+    expect(isBlockedHost("::")).toBe(true);
+    expect(isBlockedHost("0177.0.0.1")).toBe(true); // octal 127
+    expect(isBlockedHost("not:an:ip")).toBe(true); // unparsable colon host
+  });
+
+  it("does not mistake real domains starting with fd/ff for IPv6 ranges", () => {
+    expect(isBlockedHost("fda.gov")).toBe(false);
+    expect(isBlockedHost("ffmpeg.org")).toBe(false);
+    expect(isBlockedHost("fdroid.org")).toBe(false);
+    expect(isBlockedHost("2606:4700:4700::1111")).toBe(false); // public IPv6
+    expect(isBlockedHost("64:ff9b::808:808")).toBe(false); // NAT64 → 8.8.8.8
+  });
+});
+
+describe("isBlockedIpAddress / parseIPv6", () => {
+  it("expands compressed IPv6 and checks resolved addresses", () => {
+    expect(parseIPv6("::1")).toEqual([0, 0, 0, 0, 0, 0, 0, 1]);
+    expect(parseIPv6("2001:db8::")).toEqual([0x2001, 0xdb8, 0, 0, 0, 0, 0, 0]);
+    expect(parseIPv6("1:2:3:4:5:6:7:8:9")).toBeNull();
+    expect(isBlockedIpAddress("127.0.0.1")).toBe(true);
+    expect(isBlockedIpAddress("fe80::1%en0")).toBe(true);
+    expect(isBlockedIpAddress("8.8.8.8")).toBe(false);
+    expect(isBlockedIpAddress("2a00:1450:4001:80e::200e")).toBe(false);
+  });
 });
 
 describe("isSafeMarkdownUrl", () => {
@@ -48,6 +87,8 @@ describe("isSafeMarkdownUrl", () => {
     expect(isSafeMarkdownUrl("file:///etc/passwd")).toBe(false);
     expect(isSafeMarkdownUrl("blob:https://example.com/123")).toBe(false);
     expect(isSafeMarkdownUrl("//evil.example/phish")).toBe(false);
+    expect(isSafeMarkdownUrl("/\\evil.example")).toBe(false);
+    expect(isSafeMarkdownUrl("/%5Cevil.example")).toBe(false);
     expect(isSafeMarkdownUrl("")).toBe(false);
   });
 });
@@ -57,6 +98,10 @@ describe("validateCustomBaseUrl & isLoopbackEndpointUrl", () => {
     expect(validateCustomBaseUrl("http://169.254.169.254/latest").ok).toBe(false);
     expect(validateCustomBaseUrl("http://127.0.0.1:11434/v1").ok).toBe(false);
     expect(validateCustomBaseUrl("https://user:pass@api.openai.com/v1").ok).toBe(false);
+    expect(validateCustomBaseUrl("http://localhost./v1").ok).toBe(false);
+    expect(validateCustomBaseUrl("http://foo.localhost/v1").ok).toBe(false);
+    expect(validateCustomBaseUrl("http://[fc12::1]/v1").ok).toBe(false);
+    expect(validateCustomBaseUrl("https://fda.gov/v1").ok).toBe(true);
 
     const valid = validateCustomBaseUrl("https://api.openai.com/v1/");
     expect(valid.ok).toBe(true);

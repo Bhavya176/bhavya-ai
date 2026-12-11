@@ -49,6 +49,30 @@ function parseModelSelection(rawValue) {
 let history = [];
 let appBaseUrl = DEFAULT_APP_BASE;
 
+// Only https origins (or plain http on this machine for local development) may
+// receive the user's bearer token / API key.
+function normalizeAppUrl(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    const isLocal = u.hostname === "localhost" || u.hostname === "127.0.0.1";
+    if (u.protocol === "https:" || (u.protocol === "http:" && isLocal)) {
+      if (u.username || u.password) return null;
+      return u.origin;
+    }
+  } catch {
+    /* invalid URL */
+  }
+  return null;
+}
+
+function showError(el, text) {
+  el.textContent = "";
+  const span = document.createElement("span");
+  span.style.color = "#e06c75";
+  span.textContent = `⚠️ ${text}`;
+  el.appendChild(span);
+}
+
 function renderMarkdown(text) {
   if (!text) return "";
   let clean = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
@@ -276,7 +300,7 @@ extractTablesBtn?.addEventListener("click", async () => {
 
 // Restore saved settings, history, and pending selection
 chrome.storage.local.get(["model", "pending", "history", "appUrl", "apiKey", "authToken"], (s) => {
-  if (s.appUrl) appBaseUrl = s.appUrl;
+  if (s.appUrl) appBaseUrl = normalizeAppUrl(s.appUrl) || DEFAULT_APP_BASE;
   appUrlInput.value = appBaseUrl;
   if (s.apiKey) apiKeyInput.value = s.apiKey;
   if (s.authToken) authTokenInput.value = s.authToken;
@@ -310,10 +334,16 @@ settingsBtn.addEventListener("click", () => {
 });
 
 saveSettingsBtn.addEventListener("click", () => {
-  const cleanUrl = (appUrlInput.value || DEFAULT_APP_BASE).trim().replace(/\/+$/, "");
+  const cleanUrl = normalizeAppUrl(appUrlInput.value || DEFAULT_APP_BASE);
+  if (!cleanUrl) {
+    settingsStatus.textContent =
+      "App URL must use https:// (http:// is allowed only for localhost).";
+    return;
+  }
   const cleanKey = (apiKeyInput.value || "").trim();
   const cleanToken = (authTokenInput.value || "").trim();
-  appBaseUrl = cleanUrl || DEFAULT_APP_BASE;
+  appBaseUrl = cleanUrl;
+  appUrlInput.value = cleanUrl;
   chrome.storage.local.set({ appUrl: appBaseUrl, apiKey: cleanKey, authToken: cleanToken }, () => {
     settingsStatus.textContent = "Saved!";
     setTimeout(() => {
@@ -389,7 +419,7 @@ form.addEventListener("submit", async (e) => {
     }
 
     if (!res.ok || !res.body) {
-      msg.innerHTML = `<span style="color:#e06c75;">⚠️ Request failed (${res.status})</span>`;
+      showError(msg, `Request failed (${Number(res.status) || 0})`);
       return;
     }
 
@@ -429,7 +459,7 @@ form.addEventListener("submit", async (e) => {
     history.push({ role: "assistant", content: cleanResult || acc });
     chrome.storage.local.set({ history });
   } catch (err) {
-    msg.innerHTML = `<span style="color:#e06c75;">⚠️ ${err.message || "Connection error"}</span>`;
+    showError(msg, (err && err.message) || "Connection error");
   } finally {
     sendBtn.disabled = false;
     input.focus();

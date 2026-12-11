@@ -232,9 +232,22 @@ function parseJsonOrArrayToolPayloads(
  * Rescue inline text/XML/special-token tool calls emitted by open-weight models
  * that ignore structured OpenAI `tool_calls`. Schema-gated against `allowedTools`.
  */
+export interface RescueOptions {
+  /**
+   * Maximum characters of ordinary prose allowed outside the tool-call block(s).
+   * A model that genuinely emits an inline tool call says little or nothing else;
+   * a long reply that merely *contains* tool-call-shaped text (e.g. quoting a README
+   * or web page carrying an injected `<tool_call>`) must not be turned into a call.
+   */
+  maxProseChars?: number;
+}
+
+export const DEFAULT_MAX_RESCUE_PROSE_CHARS = 280;
+
 export function rescueInlineToolCalls(
   text: string,
   allowedTools: ReadonlyArray<RescueToolSpec | string>,
+  options: RescueOptions = {},
 ): ToolRescueResult {
   if (!text || text.trim().length === 0) {
     return { toolCalls: [], cleanText: text, dialect: null };
@@ -451,9 +464,21 @@ export function rescueInlineToolCalls(
     }
   }
 
+  const cleanText = stripRanges(text, removeRanges);
+  if (rescued.length > 0) {
+    // Security: only rescue when the tool call IS the message. Prose outside the
+    // blocks (think blocks excluded) means the model is talking about / quoting
+    // tool-call text rather than invoking a tool.
+    const maxProse = options.maxProseChars ?? DEFAULT_MAX_RESCUE_PROSE_CHARS;
+    const prose = maskThinkBlocks(cleanText).replace(/\s+/g, " ").trim();
+    if (prose.length > maxProse) {
+      return { toolCalls: [], cleanText: text, dialect: null };
+    }
+  }
+
   return {
     toolCalls: rescued,
-    cleanText: stripRanges(text, removeRanges),
+    cleanText,
     dialect: detectedDialect,
   };
 }

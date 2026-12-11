@@ -7,6 +7,10 @@ import type { Provider } from "./models";
 
 export const E2EE_VAULT_PREFIX = "bhavya-e2ee-v1:";
 export const DEFAULT_PBKDF2_ITERATIONS = 210_000;
+/** Upper bound on envelope-supplied iteration counts (prevents CPU-exhaustion payloads). */
+export const MAX_PBKDF2_ITERATIONS = 5_000_000;
+/** Minimum passphrase length when creating or re-keying a vault. */
+export const MIN_VAULT_PASSPHRASE_LENGTH = 12;
 
 interface E2EEEnvelope {
   v: 1;
@@ -136,7 +140,9 @@ export async function decryptApiKey(payload: string, passphrase: string): Promis
     !envelope.iv ||
     !envelope.ct ||
     typeof envelope.iter !== "number" ||
-    envelope.iter < 10_000
+    !Number.isInteger(envelope.iter) ||
+    envelope.iter < 10_000 ||
+    envelope.iter > MAX_PBKDF2_ITERATIONS
   ) {
     throw new Error("Unsupported or invalid encrypted API key envelope.");
   }
@@ -217,3 +223,19 @@ export const useKeyVaultStore = create<KeyVaultSessionState>((set) => ({
   setLockedCloudKeys: (lockedCloudKeys) => set({ lockedCloudKeys }),
   clearVault: () => set({ passphrase: null, lockedCloudKeys: {} }),
 }));
+
+/**
+ * Encodes an API key for upload to the cloud `user_api_keys` table.
+ *
+ * Security: keys are only ever uploaded end-to-end encrypted. Without an
+ * enabled + unlocked vault this returns `null` and the caller must not upload.
+ */
+export async function encodeApiKeyForCloud(
+  rawKey: string,
+  e2eeEnabled: boolean,
+  passphrase: string | null | undefined,
+): Promise<string | null> {
+  if (!rawKey) return null;
+  if (!e2eeEnabled || !passphrase) return null;
+  return isEncryptedKeyPayload(rawKey) ? rawKey : encryptApiKey(rawKey, passphrase);
+}

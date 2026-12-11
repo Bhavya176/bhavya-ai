@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
 import { useArtifactsStore, detectArtifactType } from "@/lib/artifactsStore";
+import { withPreviewCsp } from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -215,14 +216,14 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
         <div className="p-4 bg-background min-h-[140px] overflow-auto">
           {lang === "svg" ? (
             <iframe
-              srcDoc={code}
+              srcDoc={withPreviewCsp(code)}
               title="SVG Preview"
               sandbox=""
               className="w-full min-h-[220px] rounded border border-border/40 bg-white dark:bg-zinc-950"
             />
           ) : (
             <iframe
-              srcDoc={code}
+              srcDoc={withPreviewCsp(code)}
               title="HTML Preview"
               sandbox="allow-scripts"
               className="w-full min-h-[220px] rounded border border-border/40 bg-white dark:bg-zinc-950"

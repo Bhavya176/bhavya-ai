@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildReactSandboxHtml, prepareReactArtifactSource } from "./artifactSandbox";
+import {
+  buildReactSandboxHtml,
+  prepareReactArtifactSource,
+  PREVIEW_CSP,
+  withPreviewCsp,
+} from "./artifactSandbox";
 
 describe("prepareReactArtifactSource", () => {
   it("strips react/lucide imports and export default function declaration", () => {
@@ -68,5 +73,23 @@ export default function Demo() {
     expect(html).toContain("presets: ['react', 'typescript']");
     expect(html).toContain("<\\/script>");
     expect(html).not.toContain('"</script><script>');
+  });
+});
+
+describe("withPreviewCsp", () => {
+  it("puts the CSP before any author markup, after a leading doctype", () => {
+    const html = withPreviewCsp("<!DOCTYPE html><script>fetch('https://evil')</script>");
+    expect(html.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"')).toBe(true);
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<script>"));
+    const bare = withPreviewCsp("<script>x()</script><html><head></head></html>");
+    expect(bare.startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true);
+  });
+
+  it("blocks network egress and form posts", () => {
+    expect(PREVIEW_CSP).toContain("connect-src 'none'");
+    expect(PREVIEW_CSP).toContain("form-action 'none'");
+    expect(buildReactSandboxHtml("export default function A(){return <div/>}")).toContain(
+      "Content-Security-Policy",
+    );
   });
 });

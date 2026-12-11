@@ -126,6 +126,20 @@ export function ShareDialog({
           </div>
         ) : (
           <div className="space-y-4">
+            {!shareId && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-[12px] leading-relaxed text-foreground">
+                <p className="font-medium">Before you share:</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+                  <li>Anyone with the link can read the whole conversation.</li>
+                  <li>
+                    This is a <strong>live</strong> link — messages you add later also become
+                    public.
+                  </li>
+                  <li>Don&apos;t share chats containing API keys, passwords or private data.</li>
+                  <li>You can revoke the link at any time by turning the toggle off.</li>
+                </ul>
+              </div>
+            )}
             <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 px-3 py-2.5">
               <Label htmlFor="share-toggle" className="text-sm font-medium">
                 Public share link

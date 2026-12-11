@@ -315,6 +315,11 @@ export const useSettingsStore = create<SettingsState>()(
         }),
     }),
     {
+      // Security trade-off (BYOK): provider API keys persist in this browser's
+      // localStorage so users stay set up across reloads. Any script running on
+      // the app origin could read them, so the app must never allow XSS (no
+      // rehype-raw, sandboxed previews, CSP headers). Cloud sync of keys is
+      // E2EE-only — see encodeApiKeyForCloud in keyVault.ts.
       name: "bhavya-ai-settings-v1",
       storage: createJSONStorage(() =>
         typeof localStorage !== "undefined" ? localStorage : noopStorage,

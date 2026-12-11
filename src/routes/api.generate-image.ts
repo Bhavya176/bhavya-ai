@@ -4,13 +4,21 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { getClientIp } from "@/lib/serverRateLimit";
-import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import {
+  enforceDailyQuota,
+  envLimit,
+  jsonResponse as json,
+  rateLimitResponse,
+  readUserApiKey,
+  redactUpstreamDetail,
+  requireApiAuth,
+} from "@/lib/http";
 
 export const Route = createFileRoute("/api/generate-image")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
+        const userKey = readUserApiKey(request);
         // Always gated: image generation spends a server key when none is supplied.
         const auth = await requireApiAuth(request, {
           always: true,
@@ -60,6 +68,18 @@ export const Route = createFileRoute("/api/generate-image")({
           );
         }
 
+        // Server-key spend (paid Imagen) is capped per user per day.
+        if (!userKey) {
+          const quota = await enforceDailyQuota(
+            request,
+            userId,
+            "image",
+            envLimit("DAILY_IMAGE_LIMIT", 20),
+            "image generations",
+          );
+          if (quota) return quota;
+        }
+
         // Imagen uses the :predict endpoint (not OpenAI-compatible chat).
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           model,
@@ -84,14 +104,15 @@ export const Route = createFileRoute("/api/generate-image")({
         }
 
         if (!upstream.ok) {
-          const text = await upstream.text().catch(() => "");
+          const text = redactUpstreamDetail(await upstream.text().catch(() => ""), 300);
           if (upstream.status === 429)
             return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
           if (upstream.status === 401 || upstream.status === 403)
             return json({ error: "Gemini rejected the API key." }, 401);
+          console.error(`[generate-image] upstream ${upstream.status}: ${text}`);
           return json(
-            { error: `Gemini ${upstream.status}: ${text.slice(0, 300)}` },
-            upstream.status,
+            { error: `Gemini image generation failed (${upstream.status})` },
+            upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502,
           );
         }
 

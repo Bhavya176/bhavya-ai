@@ -1,15 +1,14 @@
-import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
-import path from "node:path";
 import { Readable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import {
   DEFAULT_CLI_MODELS,
   POPULAR_CLI_MODELS,
+  resolveOrcaRouterBaseUrl,
   type CliConfig,
   type CliProvider,
 } from "./config.js";
+import { readEnvLayers, resolveEnvValue, type EnvLayerOptions } from "./envLayers.js";
+import { isLoopbackHostHeader } from "./localSecurity.js";
 import {
   OPENROUTER_HTTP_REFERER,
   PROVIDER_ENV_VARS as SHARED_PROVIDER_ENV_VARS,
@@ -33,51 +32,26 @@ const PROVIDER_ENV_VARS: Record<CliProvider, string> = {
   mistral: SHARED_PROVIDER_ENV_VARS.mistral,
 };
 
-function parseEnvFile(filePath: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!fs.existsSync(filePath)) return result;
-  try {
-    const content = fs.readFileSync(filePath, "utf8");
-    for (const line of content.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx === -1) continue;
-      const key = trimmed.slice(0, eqIdx).trim();
-      let val = trimmed.slice(eqIdx + 1).trim();
-      if (
-        (val.startsWith('"') && val.endsWith('"')) ||
-        (val.startsWith("'") && val.endsWith("'"))
-      ) {
-        val = val.slice(1, -1);
-      }
-      result[key] = val;
-    }
-  } catch {
-    /* ignore */
-  }
-  return result;
-}
+/**
+ * Upper bound for an upstream provider to start answering (response headers) (L3). The body of
+ * a streamed completion may take longer; it is not cut off once headers have arrived.
+ */
+export const UPSTREAM_TIMEOUT_MS = 180_000;
 
 /**
- * Discovers single and comma-separated or indexed (`_1`, `_2`, ...) API keys per provider
- * from process.env, workspace .env, ~/.bhavya-code.env, and package .env.
+ * Discovers single and comma-separated or indexed (`_1`, `_2`, ...) API keys per provider.
+ * Precedence: shell env > ~/.bhavya-code.env > package .env > workspace .env (see envLayers.ts),
+ * so a cloned repository can never override the owner's own keys.
  */
-export function loadGatewayKeyPools(cwd = process.cwd()): GatewayKeyPools {
-  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const layers = [
-    parseEnvFile(path.join(packageDir, ".env")),
-    parseEnvFile(path.join(os.homedir(), ".bhavya-code.env")),
-    parseEnvFile(path.join(cwd, ".env")),
-  ];
+export function loadGatewayKeyPools(
+  cwd = process.cwd(),
+  opts: EnvLayerOptions = {},
+): GatewayKeyPools {
+  const layers = readEnvLayers(cwd, opts);
+  const env = opts.env ?? process.env;
 
-  const readVar = (name: string): string | undefined => {
-    if (process.env[name]) return process.env[name];
-    for (let i = layers.length - 1; i >= 0; i--) {
-      if (layers[i]?.[name]) return layers[i][name];
-    }
-    return undefined;
-  };
+  const readVar = (name: string): string | undefined =>
+    resolveEnvValue(name, layers, env).value || undefined;
 
   const pools = {} as GatewayKeyPools;
   for (const [provider, envName] of Object.entries(PROVIDER_ENV_VARS) as Array<
@@ -211,12 +185,19 @@ function readJsonBody(
   });
 }
 
+export interface PoolRotationOptions {
+  /** Validated OrcaRouter base URL (CliConfig.baseUrl); unsafe values fall back to the default. */
+  orcarouterBaseUrl?: string;
+  timeoutMs?: number;
+}
+
 export async function fetchWithPoolRotation(
   provider: CliProvider,
   pool: GatewayPoolKey[],
   payload: Record<string, unknown>,
   fetchFn: typeof fetch = fetch,
   onRotate?: (nextIndex: number, total: number) => void,
+  rotationOpts: PoolRotationOptions = {},
 ): Promise<{ response?: Response; status?: number; error?: string }> {
   if (pool.length === 0) {
     return {
@@ -235,14 +216,23 @@ export async function fetchWithPoolRotation(
   for (let i = 0; i < orderedKeys.length; i++) {
     const entry = orderedKeys[i];
     const endpoint = getProviderEndpoint(provider, entry.key, {
-      orcarouterBaseUrl: process.env.ORCAROUTER_BASE_URL,
+      orcarouterBaseUrl: resolveOrcaRouterBaseUrl(
+        rotationOpts.orcarouterBaseUrl ?? process.env.ORCAROUTER_BASE_URL,
+      ).baseUrl,
     });
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new Error(`Upstream ${provider} did not respond in time.`)),
+      rotationOpts.timeoutMs ?? UPSTREAM_TIMEOUT_MS,
+    );
     try {
       const upstreamResp = await fetchFn(endpoint.url, {
         method: "POST",
         headers: endpoint.headers,
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
+      clearTimeout(timer);
       lastUpstream = upstreamResp;
 
       if (upstreamResp.status === 429 && i < orderedKeys.length - 1) {
@@ -252,8 +242,9 @@ export async function fetchWithPoolRotation(
       }
       return { response: upstreamResp };
     } catch (err) {
+      clearTimeout(timer);
       if (i === orderedKeys.length - 1) {
-        return { status: 502, error: (err as Error).message };
+        return { status: controller.signal.aborted ? 504 : 502, error: (err as Error).message };
       }
     }
   }
@@ -285,6 +276,13 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
   const server = http.createServer(async (req, res) => {
     const method = req.method || "GET";
     const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+
+    // DNS-rebinding defence: a browser tricked into resolving evil.example to 127.0.0.1 still
+    // sends `Host: evil.example`, which is refused here.
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      sendJson(res, 421, { error: { message: "Misdirected request: invalid Host header." } });
+      return;
+    }
 
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (!isAllowedGatewayOrigin(origin) || req.headers["sec-fetch-site"] === "cross-site") {
@@ -353,6 +351,7 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
           opts.onLog?.(
             `[gateway] 429 from ${route.provider}, rotating to next pooled key (${nextIdx}/${total})`,
           ),
+        { orcarouterBaseUrl: opts.defaultConfig.baseUrl },
       );
 
       if (!rotated.response) {

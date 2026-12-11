@@ -15,6 +15,7 @@ import { createClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { MODELS } from "@/lib/models";
 import { getClientIp, takeRateLimit } from "@/lib/serverRateLimit";
+import { getAuthenticatedUserId } from "@/lib/serverAuth";
 import {
   injectObservabilityHeaders,
   getObservabilityUrl,
@@ -22,7 +23,15 @@ import {
 } from "@/lib/llmObservability";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
 import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
-import { jsonResponse, errorResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import {
+  jsonResponse,
+  errorResponse,
+  isAnonDevBypassEnabled,
+  rateLimitResponse,
+  redactUpstreamDetail,
+  requireApiAuth,
+  secondsUntilUtcMidnight,
+} from "@/lib/http";
 import {
   OPENROUTER_HTTP_REFERER,
   OPENROUTER_TITLE,
@@ -210,13 +219,6 @@ const serverModelIds = new Set(
 
 const dynamicModelCache = new Map<string, { allowed: boolean; expiresAt: number }>();
 
-/** Seconds until the next UTC midnight — used for daily-limit `Retry-After`. */
-function secondsUntilUtcMidnight(): number {
-  const now = new Date();
-  const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-  return Math.max(1, Math.ceil((next - now.getTime()) / 1000));
-}
-
 async function isServerModelAllowed(provider: Provider, modelId: string): Promise<boolean> {
   const key = `${provider}:${modelId}`;
   if (serverModelIds.has(key)) return true;
@@ -235,6 +237,8 @@ async function isServerModelAllowed(provider: Provider, modelId: string): Promis
   if (cached && cached.expiresAt > Date.now()) {
     return cached.allowed;
   }
+  // modelId is caller-chosen: keep the cache bounded.
+  if (dynamicModelCache.size > 500) dynamicModelCache.clear();
 
   const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const sbKey =
@@ -440,12 +444,11 @@ export const Route = createFileRoute("/api/chat")({
         // API key would be used (no user-supplied key). This prevents
         // anonymous traffic from draining server LLM credits.
         //
-        // Secure-by-default: the anonymous dev escape hatch applies ONLY when
-        // NODE_ENV is explicitly "development". An unset NODE_ENV (e.g. a
-        // misconfigured deploy) now requires auth instead of silently allowing
-        // anonymous spend.
+        // Secure-by-default: see isAnonDevBypassEnabled for the only exception.
         let userId: string | null = null;
-        const isDev = process.env.NODE_ENV === "development";
+        // Anonymous access only for local dev with an explicit opt-in (never on
+        // a public Lovable preview URL). See isAnonDevBypassEnabled.
+        const isDev = isAnonDevBypassEnabled(request);
         // Custom endpoints make the server call a caller-chosen host, so they always need a signed-in user.
         if (provider === "custom" && !isDev) {
           const auth = await requireApiAuth(request, {
@@ -463,6 +466,23 @@ export const Route = createFileRoute("/api/chat")({
           });
           if (auth.response) return auth.response;
           userId = auth.userId;
+        } else if (!userId) {
+          // BYOK callers may be anonymous, but still identify them when possible.
+          userId = await getAuthenticatedUserId(request);
+        }
+
+        // Every caller is rate limited, including BYOK: otherwise any string in
+        // x-user-api-key turns this route into an unlimited anonymous relay.
+        if (userKey) {
+          const byokKey = userId ? `user:${userId}` : `ip:${getClientIp(request)}`;
+          const byokBurst = rateLimitResponse(
+            "chat-byok",
+            byokKey,
+            userId ? 60 : 20,
+            60_000,
+            "Too many chat requests. Please wait a moment.",
+          );
+          if (byokBurst) return byokBurst;
         }
 
         let devEnvKey = "";
@@ -669,11 +689,16 @@ export const Route = createFileRoute("/api/chat")({
           provider,
           modelId,
           userId,
+          usingServerKey: !userKey,
         });
         const targetUrl =
           provider === "custom"
             ? resolvedCustomTargetUrl
-            : getObservabilityUrl(isAgentModel ? GEMINI_INTERACTIONS_SSE_URL : cfg.url, provider);
+            : getObservabilityUrl(
+                isAgentModel ? GEMINI_INTERACTIONS_SSE_URL : cfg.url,
+                provider,
+                !userKey,
+              );
 
         const initialUpstreamPayload = isAgentModel
           ? buildInteractionsRequestPayload({
@@ -693,6 +718,9 @@ export const Route = createFileRoute("/api/chat")({
             },
             body: JSON.stringify(body),
             signal: request.signal,
+            // A caller-chosen endpoint must not bounce the request (and the
+            // user's key) to another host, e.g. an internal address.
+            redirect: provider === "custom" ? "manual" : "follow",
           });
 
         let upstream: Response;
@@ -792,6 +820,10 @@ export const Route = createFileRoute("/api/chat")({
           userId,
         });
 
+        if (provider === "custom" && upstream.status >= 300 && upstream.status < 400) {
+          return jsonResponse({ error: "Custom endpoint redirects are not allowed" }, 502);
+        }
+
         if (!upstream.ok || !upstream.body) {
           let errText = "";
           try {
@@ -799,7 +831,9 @@ export const Route = createFileRoute("/api/chat")({
           } catch {
             /* ignore */
           }
-          console.error(`[chat] ${cfg.label} upstream ${upstream.status}: ${errText}`);
+          console.error(
+            `[chat] ${cfg.label} upstream ${upstream.status}: ${redactUpstreamDetail(errText, 1000)}`,
+          );
           if (upstream.status === 404 && provider === "openrouter") {
             let detail = "";
             try {
@@ -870,13 +904,13 @@ export const Route = createFileRoute("/api/chat")({
           } catch {
             detail = errText.slice(0, 300);
           }
-          // Sanitize any bearer tokens, authorization headers or private URLs from error text
-          detail = detail
-            .replace(/bearer\s+[a-z0-9_.-]+/gi, "Bearer [REDACTED]")
-            .replace(/key=[a-z0-9_-]+/gi, "key=[REDACTED]");
+          // Sanitize any bearer tokens, keys or secrets from error text
+          detail = redactUpstreamDetail(detail, 300);
+          const clientStatus =
+            upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502;
           return jsonResponse(
             { error: `${cfg.label} error ${upstream.status}${detail ? `: ${detail}` : ""}` },
-            upstream.status,
+            clientStatus,
           );
         }
 

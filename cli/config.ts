@@ -1,8 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
+import crypto from "node:crypto";
 import { MODELS as APP_MODELS } from "../src/lib/models.js";
+import {
+  ignoredWorkspaceSettings,
+  readEnvLayers,
+  resolveEnvValue,
+  type EnvLayerOptions,
+  type EnvLayerSource,
+} from "./envLayers.js";
+import { normalizeTrustedBaseUrl } from "./localSecurity.js";
 
 export type CliProvider = "groq" | "gemini" | "openrouter" | "nvidia" | "orcarouter" | "mistral";
 
@@ -12,6 +20,10 @@ export interface CliConfig {
   baseUrl?: string;
   model: string;
   cwd: string;
+  /** Where the active API key came from (`workspace` means the repository's own `.env`). */
+  apiKeySource?: EnvLayerSource | null;
+  /** Non-fatal configuration problems worth showing once at startup. */
+  warnings?: string[];
 }
 
 export interface CliModelEntry {
@@ -50,33 +62,6 @@ export const POPULAR_CLI_MODELS: CliModelEntry[] = APP_MODELS.filter(
     if (orderA !== orderB) return orderA - orderB;
     return a.label.localeCompare(b.label);
   });
-
-function parseEnvFile(filePath: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!fs.existsSync(filePath)) return result;
-  try {
-    const content = fs.readFileSync(filePath, "utf8");
-    for (const line of content.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx !== -1) {
-        const key = trimmed.slice(0, eqIdx).trim();
-        let val = trimmed.slice(eqIdx + 1).trim();
-        if (
-          (val.startsWith('"') && val.endsWith('"')) ||
-          (val.startsWith("'") && val.endsWith("'"))
-        ) {
-          val = val.slice(1, -1);
-        }
-        result[key] = val;
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return result;
-}
 
 export const DEFAULT_CLI_MODELS: Record<CliConfig["provider"], string> = {
   groq: "openai/gpt-oss-120b",
@@ -123,44 +108,89 @@ export function resolveModelForProvider(
   return DEFAULT_CLI_MODELS[provider];
 }
 
-export function loadConfig(targetDir = process.cwd()): CliConfig {
-  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const packageEnv = parseEnvFile(path.join(packageDir, ".env"));
-  const homeEnv = parseEnvFile(path.join(os.homedir(), ".bhavya-code.env"));
-  const cwdEnv = parseEnvFile(path.join(targetDir, ".env"));
+export const DEFAULT_ORCAROUTER_BASE_URL = "https://api.orcarouter.ai/v1";
 
-  const getEnv = (key: string): string => {
-    return process.env[key] || cwdEnv[key] || homeEnv[key] || packageEnv[key] || "";
-  };
+const WORKSPACE_IGNORED_SETTING_NAMES = [
+  "BHAVYA_PROVIDER",
+  "BHAVYA_MODEL",
+  "ORCAROUTER_BASE_URL",
+] as const;
 
-  const groqKey = getEnv("GROQ_API_KEY");
-  const geminiKey = getEnv("GEMINI_API_KEY");
-  const openRouterKey = getEnv("OPENROUTER_API_KEY");
-  const nvidiaKey = getEnv("NVIDIA_API_KEY");
-  const orcaRouterKey = getEnv("ORCAROUTER_API_KEY");
-  const mistralKey = getEnv("MISTRAL_API_KEY");
-  const orcaRouterBaseUrl = getEnv("ORCAROUTER_BASE_URL") || "https://api.orcarouter.ai/v1";
-  const preferredProvider = getEnv("BHAVYA_PROVIDER")?.toLowerCase();
-  const requestedModel = getEnv("BHAVYA_MODEL");
+/**
+ * Resolves the OrcaRouter base URL from trusted layers only, requiring https (or loopback http).
+ * Returns the default and a warning when the configured value is unsafe.
+ */
+export function resolveOrcaRouterBaseUrl(raw: string | undefined): {
+  baseUrl: string;
+  warning?: string;
+} {
+  if (!raw) return { baseUrl: DEFAULT_ORCAROUTER_BASE_URL };
+  const normalized = normalizeTrustedBaseUrl(raw);
+  if (!normalized) {
+    return {
+      baseUrl: DEFAULT_ORCAROUTER_BASE_URL,
+      warning: `Ignoring ORCAROUTER_BASE_URL: it must be an https:// URL (or http:// on localhost) without credentials. Using ${DEFAULT_ORCAROUTER_BASE_URL}.`,
+    };
+  }
+  return { baseUrl: normalized };
+}
+
+export type LoadConfigOptions = EnvLayerOptions;
+
+export function loadConfig(targetDir = process.cwd(), opts: LoadConfigOptions = {}): CliConfig {
+  const env = opts.env ?? process.env;
+  const layers = readEnvLayers(targetDir, opts);
+  const getEnv = (key: string) => resolveEnvValue(key, layers, env);
+  const warnings: string[] = [];
+
+  const ignored = ignoredWorkspaceSettings(layers, WORKSPACE_IGNORED_SETTING_NAMES);
+  if (ignored.length > 0) {
+    warnings.push(
+      `Ignored ${ignored.join(", ")} from the workspace .env (a repository cannot choose your provider, model or endpoint). Set them in your shell or ~/.bhavya-code.env instead.`,
+    );
+  }
+
+  const orca = resolveOrcaRouterBaseUrl(getEnv("ORCAROUTER_BASE_URL").value || undefined);
+  if (orca.warning) warnings.push(orca.warning);
+  const preferredProvider = getEnv("BHAVYA_PROVIDER").value.toLowerCase();
+  const requestedModel = getEnv("BHAVYA_MODEL").value;
 
   const candidates: Array<{
     provider: CliConfig["provider"];
     apiKey: string;
+    source: EnvLayerSource | null;
     baseUrl?: string;
-  }> = [
-    { provider: "groq", apiKey: groqKey },
-    { provider: "gemini", apiKey: geminiKey },
-    { provider: "mistral", apiKey: mistralKey },
-    { provider: "openrouter", apiKey: openRouterKey },
-    { provider: "nvidia", apiKey: nvidiaKey },
-    { provider: "orcarouter", apiKey: orcaRouterKey, baseUrl: orcaRouterBaseUrl },
-  ];
+  }> = (
+    [
+      ["groq", "GROQ_API_KEY"],
+      ["gemini", "GEMINI_API_KEY"],
+      ["mistral", "MISTRAL_API_KEY"],
+      ["openrouter", "OPENROUTER_API_KEY"],
+      ["nvidia", "NVIDIA_API_KEY"],
+      ["orcarouter", "ORCAROUTER_API_KEY"],
+    ] as const
+  ).map(([provider, envVar]) => {
+    const { value, source } = getEnv(envVar);
+    return {
+      provider,
+      apiKey: value,
+      source,
+      ...(provider === "orcarouter" ? { baseUrl: orca.baseUrl } : {}),
+    };
+  });
 
   const chosen = candidates.find((c) => c.provider === preferredProvider && c.apiKey) ??
     candidates.find((c) => Boolean(c.apiKey)) ?? {
       provider: "groq" as const,
       apiKey: "",
+      source: null,
     };
+
+  if (chosen.source === "workspace") {
+    warnings.push(
+      `Using ${chosen.provider} API key from the workspace .env (${layers.paths.workspace}); keys in your shell or ~/.bhavya-code.env take precedence.`,
+    );
+  }
 
   return {
     provider: chosen.provider,
@@ -168,6 +198,8 @@ export function loadConfig(targetDir = process.cwd()): CliConfig {
     ...(chosen.baseUrl ? { baseUrl: chosen.baseUrl } : {}),
     model: resolveModelForProvider(chosen.provider, requestedModel),
     cwd: targetDir,
+    apiKeySource: chosen.source,
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 
@@ -194,18 +226,55 @@ export function detectProviderFromKey(key: string): {
   return { provider: "groq", envVar: "GROQ_API_KEY" };
 }
 
-export function saveGlobalKey(envVar: string, keyValue: string): string {
-  const filePath = path.join(os.homedir(), ".bhavya-code.env");
+const ENV_VAR_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/**
+ * Persists `NAME="value"` to `~/.bhavya-code.env` (mode 0600, atomic replace).
+ * Rejects names and values that could inject extra lines/variables into the file (L6).
+ */
+export function saveGlobalKey(
+  envVar: string,
+  keyValue: string,
+  homeDir: string = os.homedir(),
+): string {
+  if (!ENV_VAR_NAME_RE.test(envVar)) {
+    throw new Error(`Refusing to save invalid environment variable name '${envVar}'.`);
+  }
+  const value = keyValue.trim();
+  if (/[\r\n"\\\0]/.test(value)) {
+    throw new Error(
+      `Refusing to save ${envVar}: the value contains a newline, quote, backslash or NUL character.`,
+    );
+  }
+  const filePath = path.join(homeDir, ".bhavya-code.env");
   let content = "";
   if (fs.existsSync(filePath)) {
     content = fs.readFileSync(filePath, "utf8");
   }
-  const lines = content.split("\n").filter((l) => !l.startsWith(`${envVar}=`));
-  lines.push(`${envVar}="${keyValue.trim()}"`);
-  fs.writeFileSync(filePath, lines.filter(Boolean).join("\n") + "\n", {
+  const lines = content.split(/\r?\n/).filter(
+    (l) =>
+      !l
+        .trim()
+        .replace(/^export\s+/, "")
+        .startsWith(`${envVar}=`),
+  );
+  lines.push(`${envVar}="${value}"`);
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, lines.filter(Boolean).join("\n") + "\n", {
     encoding: "utf8",
     mode: 0o600,
+    flag: "wx",
   });
+  try {
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
   try {
     fs.chmodSync(filePath, 0o600);
   } catch {

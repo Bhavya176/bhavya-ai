@@ -5,7 +5,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { getClientIp } from "@/lib/serverRateLimit";
-import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import { GEMINI_LIVE_MODELS } from "@/lib/geminiLive";
+import {
+  enforceDailyQuota,
+  envLimit,
+  jsonResponse as json,
+  rateLimitResponse,
+  readUserApiKey,
+  requireApiAuth,
+} from "@/lib/http";
+
+/** Live models the server-owned key may mint tokens for. BYOK users may pick any. */
+const SERVER_LIVE_MODEL_IDS = new Set(GEMINI_LIVE_MODELS.map((m) => m.id));
 
 const tokenRequestSchema = z.object({
   modelId: z
@@ -65,7 +76,7 @@ export const Route = createFileRoute("/api/gemini-live-token")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
+        const userKey = readUserApiKey(request);
         const auth = await requireApiAuth(request, {
           message: "Sign in or add your Google Gemini API key in Settings for Live Voice.",
         });
@@ -94,6 +105,10 @@ export const Route = createFileRoute("/api/gemini-live-token")({
           return json({ error: "Invalid JSON body" }, 400);
         }
 
+        if (!userKey && !SERVER_LIVE_MODEL_IDS.has(cleanModelId)) {
+          return json({ error: "This Live model is not available with the server API key" }, 403);
+        }
+
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
         if (!apiKey) {
           return json(
@@ -102,6 +117,18 @@ export const Route = createFileRoute("/api/gemini-live-token")({
             },
             503,
           );
+        }
+
+        // Each token is a 30-minute paid audio session on the server key.
+        if (!userKey) {
+          const quota = await enforceDailyQuota(
+            request,
+            userId,
+            "live",
+            envLimit("DAILY_LIVE_SESSION_LIMIT", 30),
+            "Live voice sessions",
+          );
+          if (quota) return quota;
         }
 
         try {

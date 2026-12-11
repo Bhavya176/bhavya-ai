@@ -84,7 +84,7 @@ export const TOOL_DEFS: ToolDefinition[] = [
     function: {
       name: "run_javascript",
       description:
-        "Run a small JavaScript snippet in a sandboxed Web Worker (no network, no DOM). Use the last expression as the return value, or use console.log. Has a 3-second time limit. Use for data transforms, parsing, regex, exact computations.",
+        "Run a small JavaScript snippet in an isolated Web Worker (no DOM, no storage, network APIs removed). Use the last expression as the return value, or use console.log. Has a 3-second time limit. Use for data transforms, parsing, regex, exact computations. Dynamic import() and eval() are not available.",
       parameters: {
         type: "object",
         properties: {

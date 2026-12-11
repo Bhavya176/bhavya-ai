@@ -1,7 +1,16 @@
+// SSRF guard for server routes that fetch caller-chosen URLs
+// (custom OpenAI-compatible endpoints, remote MCP servers, fetch_url).
+//
+// Layers:
+//  1. `isBlockedHost` — static check of the hostname / IP literal / port.
+//  2. `resolveHostIsPublic` — resolves the name and checks every address.
+//  3. Callers must fetch with `redirect: "manual"` or `"error"` so a public
+//     host cannot bounce the request to an internal address.
+
 export function isPrivateIPv4(ipParts: number[]): boolean {
   if (ipParts.length !== 4) return true;
+  if (ipParts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
   const [a, b, c] = ipParts;
-  if (ipParts.some((p) => isNaN(p) || p < 0 || p > 255)) return true;
 
   if (a === 0) return true; // 0.0.0.0/8
   if (a === 10) return true; // 10.0.0.0/8
@@ -11,6 +20,7 @@ export function isPrivateIPv4(ipParts: number[]): boolean {
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
   if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 TEST-NET-1
+  if (a === 192 && b === 88 && c === 99) return true; // 192.88.99.0/24 6to4 relay
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
   if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
   if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 TEST-NET-2
@@ -29,62 +39,137 @@ export function parseNumericHostToIPv4(host: string): number[] | null {
   }
   const parts = host.split(".");
   if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))) {
-    return parts.map((p) => Number(p));
+    return parts.map((p) => (/^0[0-7]+$/.test(p) ? parseInt(p, 8) : Number(p)));
   }
   return null;
 }
 
+/** Expands an IPv6 literal (optionally with an embedded IPv4 tail) into 8 hextets. */
+export function parseIPv6(input: string): number[] | null {
+  let s = input.toLowerCase();
+  const zone = s.indexOf("%");
+  if (zone !== -1) s = s.slice(0, zone);
+  if (!s.includes(":")) return null;
+
+  // Embedded dotted IPv4 tail, e.g. ::ffff:127.0.0.1 or 64:ff9b::10.0.0.1
+  const v4Tail = s.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (v4Tail) {
+    const v4 = v4Tail[2].split(".").map(Number);
+    if (v4.some((n) => n > 255)) return null;
+    s = v4Tail[1] + ((v4[0] << 8) | v4[1]).toString(16) + ":" + ((v4[2] << 8) | v4[3]).toString(16);
+  }
+
+  const halves = s.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if ([...head, ...tail].some((h) => !/^[0-9a-f]{1,4}$/.test(h))) return null;
+
+  let groups: string[];
+  if (halves.length === 2) {
+    const missing = 8 - head.length - tail.length;
+    if (missing < 1) return null;
+    groups = [...head, ...Array(missing).fill("0"), ...tail];
+  } else {
+    groups = head;
+  }
+  if (groups.length !== 8) return null;
+  return groups.map((g) => parseInt(g, 16));
+}
+
+function embeddedV4(h: number[], hiIndex: number): number[] {
+  return [
+    (h[hiIndex] >> 8) & 255,
+    h[hiIndex] & 255,
+    (h[hiIndex + 1] >> 8) & 255,
+    h[hiIndex + 1] & 255,
+  ];
+}
+
+/** True for loopback, private, link-local, multicast, documentation and transition ranges. */
+export function isBlockedIPv6(h: number[]): boolean {
+  if (h.length !== 8) return true;
+  const firstSixZero = h.slice(0, 6).every((x) => x === 0);
+
+  if (h.every((x) => x === 0)) return true; // :: unspecified
+  if (firstSixZero && h[6] === 0 && h[7] === 1) return true; // ::1 loopback
+  if (firstSixZero) return true; // ::/96 IPv4-compatible (deprecated)
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return true; // ::ffff:0:0/96 mapped
+  if (h[0] === 0x64 && h[1] === 0xff9b) {
+    // 64:ff9b::/96 NAT64 (well-known) and 64:ff9b:1::/48 (local use)
+    if (h[2] === 1) return true;
+    return isPrivateIPv4(embeddedV4(h, 6));
+  }
+  if (h[0] === 0x100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true; // 100::/64 discard
+  if (h[0] === 0x2001 && h[1] === 0) return true; // 2001::/32 Teredo
+  if (h[0] === 0x2001 && h[1] === 0xdb8) return true; // 2001:db8::/32 documentation
+  if (h[0] === 0x2002) return isPrivateIPv4(embeddedV4(h, 1)); // 2002::/16 6to4
+  if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
+  if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
+  if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  return false;
+}
+
+/** Checks a resolved or literal IP address string (v4 or v6). */
+export function isBlockedIpAddress(address: string): boolean {
+  const a = address
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (a.includes(":")) {
+    const h = parseIPv6(a);
+    return h ? isBlockedIPv6(h) : true;
+  }
+  const v4 = parseNumericHostToIPv4(a);
+  return v4 ? isPrivateIPv4(v4) : true;
+}
+
+const BLOCKED_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".internal",
+  ".lan",
+  ".home",
+  ".corp",
+  ".localdomain",
+  ".arpa",
+  ".nip.io",
+  ".sslip.io",
+  ".xip.io",
+  ".localtest.me",
+  ".localhost.direct",
+];
+
+const BLOCKED_PORTS = new Set([
+  21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000,
+  9200, 11211, 27017,
+]);
+
+/** Lower-cases, strips IPv6 brackets and any trailing dots ("localhost." → "localhost"). */
+export function normalizeHost(host: string): string {
+  return host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+}
+
 export function isBlockedHost(host: string, portStr?: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = normalizeHost(host);
 
   if (!h || h === "localhost" || h === "0.0.0.0") return true;
 
-  if (
-    h === "::1" ||
-    h === "::" ||
-    h.startsWith("fe80:") ||
-    h.startsWith("fc00:") ||
-    h.startsWith("fd") ||
-    h.startsWith("::ffff:") ||
-    h.startsWith("ff")
-  ) {
-    return true;
+  // IPv6 literal: only hostnames containing ':' are treated as IPv6, so real
+  // domains such as fda.gov or ffmpeg.org are not mistaken for fd00::/ff00::.
+  if (h.includes(":")) {
+    const hextets = parseIPv6(h);
+    if (!hextets || isBlockedIPv6(hextets)) return true;
+  } else {
+    const ipv4 = parseNumericHostToIPv4(h);
+    if (ipv4 && isPrivateIPv4(ipv4)) return true;
   }
 
-  const v4CompatMatch =
-    h.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i) || h.match(/^::(\d+\.\d+\.\d+\.\d+)$/i);
-  if (v4CompatMatch) {
-    let ipv4Parts: number[];
-    if (v4CompatMatch[1].includes(".")) {
-      ipv4Parts = v4CompatMatch[1].split(".").map(Number);
-    } else {
-      const hi = parseInt(v4CompatMatch[1], 16);
-      const lo = parseInt(v4CompatMatch[2], 16);
-      ipv4Parts = [(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255];
-    }
-    if (isPrivateIPv4(ipv4Parts)) return true;
-  }
-
-  const ipv4 = parseNumericHostToIPv4(h);
-  if (ipv4 && isPrivateIPv4(ipv4)) {
-    return true;
-  }
-
-  const blockedSuffixes = [
-    ".local",
-    ".internal",
-    ".lan",
-    ".home",
-    ".corp",
-    ".localdomain",
-    ".arpa",
-    ".nip.io",
-    ".sslip.io",
-    ".xip.io",
-    ".localtest.me",
-    ".localhost.direct",
-  ];
-  if (blockedSuffixes.some((s) => h === s.slice(1) || h.endsWith(s))) {
+  if (BLOCKED_SUFFIXES.some((s) => h === s.slice(1) || h.endsWith(s))) {
     return true;
   }
 
@@ -94,13 +179,7 @@ export function isBlockedHost(host: string, portStr?: string): boolean {
 
   if (portStr) {
     const port = parseInt(portStr, 10);
-    const blockedPorts = [
-      21, 22, 23, 25, 53, 110, 143, 389, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 6379, 9000,
-      9200, 11211, 27017,
-    ];
-    if (blockedPorts.includes(port)) {
-      return true;
-    }
+    if (BLOCKED_PORTS.has(port)) return true;
   }
 
   return false;
@@ -120,7 +199,8 @@ export function isSafeMarkdownUrl(url: string | undefined): boolean {
     cleaned.startsWith("./") ||
     cleaned.startsWith("../")
   ) {
-    return true;
+    // Browsers treat "\" like "/", so "/\evil.com" would become "//evil.com".
+    return !/[\\]|%5c/i.test(cleaned);
   }
 
   try {
@@ -168,18 +248,34 @@ export function validateCustomBaseUrl(
  */
 export type DnsGuardResult = { ok: true } | { ok: false; reason: "private-ip" | "resolve-failed" };
 
+function isCloudflareWorkersRuntime(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    (navigator as { userAgent?: string }).userAgent === "Cloudflare-Workers"
+  );
+}
+
 /**
  * Resolves `hostname` and rejects private/internal IPv4/IPv6 addresses.
  *
- * This is the single implementation of the DNS-rebinding SSRF check; the
- * previous version was copy-pasted verbatim into `api.chat.ts`,
- * `api.fetch-url.ts` and `api.mcp.ts`.
+ * When `node:dns/promises` is unavailable the result depends on the runtime:
+ * Cloudflare Workers (where Lovable deploys) cannot route to private networks
+ * or cloud metadata endpoints, so the static `isBlockedHost` check is enough
+ * there; any other runtime fails closed.
  *
- * Falls back to `ok: true` when `node:dns/promises` is unavailable (e.g.
- * Cloudflare Workers), matching prior behaviour — the caller has usually
- * already applied `isBlockedHost()` for the static case.
+ * Note: the address is resolved again by `fetch`, so a rebinding DNS server
+ * can still race this check on non-Workers runtimes. Callers must also block
+ * redirects.
  */
 export async function resolveHostIsPublic(hostname: string): Promise<DnsGuardResult> {
+  const host = normalizeHost(hostname);
+  if (!host) return { ok: false, reason: "resolve-failed" };
+
+  // IP literals need no lookup.
+  if (host.includes(":") || parseNumericHostToIPv4(host)) {
+    return isBlockedIpAddress(host) ? { ok: false, reason: "private-ip" } : { ok: true };
+  }
+
   let dnsModule: typeof import("node:dns/promises") | null = null;
   try {
     dnsModule = await import("node:dns/promises");
@@ -187,21 +283,20 @@ export async function resolveHostIsPublic(hostname: string): Promise<DnsGuardRes
     dnsModule = null;
   }
   if (!dnsModule || typeof dnsModule.lookup !== "function") {
-    return { ok: true };
+    return isCloudflareWorkersRuntime() ? { ok: true } : { ok: false, reason: "resolve-failed" };
   }
 
   try {
-    const addresses = await dnsModule.lookup(hostname, { all: true });
+    const addresses = await dnsModule.lookup(host, { all: true });
+    if (addresses.length === 0) return { ok: false, reason: "resolve-failed" };
     for (const addr of addresses) {
-      if (addr.family === 4) {
-        const parts = addr.address.split(".").map(Number);
-        if (isPrivateIPv4(parts)) return { ok: false, reason: "private-ip" };
-      } else if (addr.family === 6 && isBlockedHost(addr.address)) {
-        return { ok: false, reason: "private-ip" };
-      }
+      if (isBlockedIpAddress(addr.address)) return { ok: false, reason: "private-ip" };
     }
     return { ok: true };
   } catch {
+    // Workers' node:dns shim may be present but unusable; the platform itself
+    // cannot reach private ranges, so don't break public endpoints there.
+    if (isCloudflareWorkersRuntime()) return { ok: true };
     return { ok: false, reason: "resolve-failed" };
   }
 }

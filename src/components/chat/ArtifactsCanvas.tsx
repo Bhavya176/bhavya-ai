@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useArtifactsStore } from "@/lib/artifactsStore";
-import { buildReactSandboxHtml } from "@/lib/artifactSandbox";
+import { buildReactSandboxHtml, withPreviewCsp } from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -286,7 +286,7 @@ export function ArtifactsCanvas() {
                 >
                   <iframe
                     key={iframeKey}
-                    srcDoc={localCode}
+                    srcDoc={withPreviewCsp(localCode)}
                     title="Canvas Live Preview"
                     sandbox="allow-scripts"
                     className="h-full w-full border-0"
@@ -297,7 +297,7 @@ export function ArtifactsCanvas() {
               {isSvg && (
                 <iframe
                   key={iframeKey}
-                  srcDoc={localCode}
+                  srcDoc={withPreviewCsp(localCode)}
                   title="Canvas SVG Preview"
                   sandbox=""
                   className="h-full w-full border-0 bg-white dark:bg-zinc-950"

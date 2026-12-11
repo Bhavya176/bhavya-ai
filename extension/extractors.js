@@ -37,7 +37,12 @@
   }
 
   function escapeCsvCell(val) {
-    const str = String(val ?? "").replace(/\r\n|\r|\n/g, " ");
+    let str = String(val ?? "").replace(/\r\n|\r|\n/g, " ");
+    // CSV/formula injection: a cell starting with = + - @ (or tab/CR) is
+    // evaluated as a formula by Excel/Sheets. Prefix with a single quote.
+    if (/^[=+\-@\t\r]/.test(str)) {
+      str = "'" + str;
+    }
     if (str.includes(",") || str.includes('"')) {
       return '"' + str.replace(/"/g, '""') + '"';
     }

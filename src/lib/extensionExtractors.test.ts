@@ -50,6 +50,14 @@ describe("Chrome Extension Copilot Extractors", () => {
     expect(csv).toContain('"Quote ""test"", fast"');
   });
 
+  it("neutralises spreadsheet formula injection in CSV cells", () => {
+    const ext = loadExtractors();
+    const csv = ext.tableRowsToCsv([
+      ['=HYPERLINK("https://evil")', "+1", "-2", "@SUM(A1)", "safe"],
+    ]);
+    expect(csv).toBe(`"'=HYPERLINK(""https://evil"")",'+1,'-2,'@SUM(A1),safe`);
+  });
+
   it("formats active page and YouTube transcript prompts cleanly", () => {
     const ext = loadExtractors();
     const pagePrompt = ext.formatPageSummaryPrompt({

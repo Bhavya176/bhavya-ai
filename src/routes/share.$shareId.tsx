@@ -13,6 +13,8 @@ export const Route = createFileRoute("/share/$shareId")({
   head: ({ loaderData }) => ({
     meta: [
       { title: `${loaderData?.title ?? "Shared chat"} · Bhavya AI` },
+      // Shared chats are unlisted: keep them out of search engines.
+      { name: "robots", content: "noindex, nofollow" },
       {
         name: "description",
         content:

@@ -47,7 +47,7 @@ import { ThemePicker } from "./ThemePicker";
 import { useAuth } from "@/lib/auth";
 import { useChatStore } from "@/lib/chatStore";
 import { syncAllToCloud, unlockAndSyncVaultKeys } from "@/lib/cloudSync";
-import { useKeyVaultStore } from "@/lib/keyVault";
+import { MIN_VAULT_PASSPHRASE_LENGTH, useKeyVaultStore } from "@/lib/keyVault";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -295,8 +295,11 @@ function CloudKeySyncToggle() {
       toast.error("Sign in first to unlock or encrypt cloud API keys.");
       return;
     }
-    if (passInput.length < 4) {
-      toast.error("Vault passphrase should be at least 4 characters.");
+    // Unlocking an existing vault accepts its original passphrase; creating or
+    // re-keying a vault requires a strong one.
+    const creatingNewPassphrase = lockedCount === 0;
+    if (creatingNewPassphrase && passInput.length < MIN_VAULT_PASSPHRASE_LENGTH) {
+      toast.error(`Vault passphrase must be at least ${MIN_VAULT_PASSPHRASE_LENGTH} characters.`);
       return;
     }
     setBusy(true);
@@ -332,9 +335,17 @@ function CloudKeySyncToggle() {
           checked={syncApiKeys}
           onCheckedChange={(checked) => {
             setSyncApiKeys(checked);
-            toast.success(
-              checked ? "Cloud API key sync enabled" : "API keys kept local to this browser only",
-            );
+            if (checked) {
+              // Keys are only ever uploaded end-to-end encrypted.
+              setE2eeVaultEnabled(true);
+              toast.success(
+                isUnlocked
+                  ? "Cloud API key sync enabled (end-to-end encrypted)"
+                  : `Create a Vault passphrase (${MIN_VAULT_PASSPHRASE_LENGTH}+ characters) to start syncing — keys are never uploaded unencrypted.`,
+              );
+            } else {
+              toast.success("API keys kept local to this browser only");
+            }
           }}
         />
       </div>
@@ -364,9 +375,7 @@ function CloudKeySyncToggle() {
                 ? `${lockedCount} locked in cloud`
                 : isUnlocked && e2eeVaultEnabled
                   ? "Unlocked · Encrypted"
-                  : e2eeVaultEnabled
-                    ? "Passphrase needed"
-                    : "Plaintext sync"}
+                  : "Passphrase needed"}
             </span>
           </div>
 
@@ -413,16 +422,10 @@ function CloudKeySyncToggle() {
             </Button>
           </div>
 
-          {e2eeVaultEnabled && !isUnlocked && lockedCount === 0 && (
-            <div className="flex items-center justify-between text-[11px] text-amber-600 dark:text-amber-400">
-              <span>Enter passphrase above before uploading new keys.</span>
-              <button
-                type="button"
-                onClick={() => setE2eeVaultEnabled(false)}
-                className="underline hover:opacity-80"
-              >
-                Use plaintext instead
-              </button>
+          {!isUnlocked && lockedCount === 0 && (
+            <div className="text-[11px] text-amber-600 dark:text-amber-400">
+              Key sync is paused until you create a Vault passphrase ({MIN_VAULT_PASSPHRASE_LENGTH}+
+              characters). Keys are never uploaded unencrypted.
             </div>
           )}
         </div>
@@ -433,17 +436,17 @@ function CloudKeySyncToggle() {
         <div>
           <p className="font-semibold text-foreground">
             {syncApiKeys
-              ? e2eeVaultEnabled
+              ? isUnlocked
                 ? "Zero-Trust E2EE Key Sync Active"
-                : "Account-Scoped Key Sync Active"
+                : "Key Sync Paused — Vault Passphrase Needed"
               : "Local-Only Key Privacy Active"}
           </p>
           <p className="text-muted-foreground text-[11px] mt-0.5 leading-relaxed">
             {syncApiKeys
-              ? e2eeVaultEnabled
+              ? isUnlocked
                 ? "API keys are encrypted in your browser with AES-256-GCM before syncing to Supabase. Your passphrase stays strictly in memory."
-                : "Your API keys are synced to your private Supabase row protected by Row-Level Security (RLS) and wiped from local storage when you sign out."
-              : "Your API keys never touch our database. They stay strictly in your browser storage and are forwarded only as short-lived headers directly to the AI provider."}
+                : "Nothing is uploaded until you create a Vault passphrase. Keys are encrypted in your browser before they ever reach the database."
+              : "Your API keys never touch our database. They stay in this browser's local storage and are sent only to the AI provider (directly or via the app's proxy) when you chat."}
           </p>
         </div>
       </div>

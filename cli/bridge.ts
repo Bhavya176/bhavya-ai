@@ -2,6 +2,12 @@ import http from "node:http";
 import crypto from "node:crypto";
 import type { Duplex } from "node:stream";
 import { executeCliTool, type ConfirmToolAction } from "./tools.js";
+import {
+  AuthFailureLimiter,
+  escapeForTerminal,
+  isAllowedLocalBrowserOrigin,
+  isLoopbackHostHeader,
+} from "./localSecurity.js";
 
 const WS_MAGIC_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -12,18 +18,39 @@ export function buildWebSocketAcceptKey(clientKey: string): string {
     .digest("base64");
 }
 
-export function isAllowedBridgeOrigin(origin: string | undefined): boolean {
-  if (!origin) return true;
-  try {
-    const u = new URL(origin);
-    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return true;
-    if (u.protocol === "https:" && u.hostname === "bhavya-ai.lovable.app") return true;
-    if (u.protocol === "chrome-extension:") return true;
-    return false;
-  } catch {
-    return false;
-  }
+/**
+ * Extension IDs allowed to connect, from `BHAVYA_EXTENSION_ID` (comma-separated) in the shell
+ * environment. When unset, any Chrome extension origin may *connect*, but every command still
+ * requires the pairing token.
+ */
+function pinnedExtensionIds(env: NodeJS.ProcessEnv = process.env): Set<string> | null {
+  const raw = env.BHAVYA_EXTENSION_ID?.trim();
+  if (!raw) return null;
+  const ids = raw
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter((id) => /^[a-p]{32}$/.test(id));
+  return new Set(ids);
 }
+
+export function isAllowedBridgeOrigin(
+  origin: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!origin) return true;
+  if (origin.startsWith("chrome-extension://")) {
+    const id = origin.slice("chrome-extension://".length).replace(/\/$/, "").toLowerCase();
+    if (!/^[a-p]{32}$/.test(id)) return false;
+    const pinned = pinnedExtensionIds(env);
+    return pinned === null || pinned.has(id);
+  }
+  return isAllowedLocalBrowserOrigin(origin);
+}
+
+/** Bytes buffered for one WebSocket before the connection is dropped. */
+const MAX_BRIDGE_BUFFER_BYTES = 4 * 1024 * 1024;
+/** An unpaired socket must authenticate within this time. */
+const BRIDGE_AUTH_TIMEOUT_MS = 30_000;
 
 export function isValidBridgeToken(provided: unknown, expected: string): boolean {
   if (typeof provided !== "string" || !provided || !expected) return false;
@@ -123,24 +150,41 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
   close: () => Promise<void>;
 }> {
   const port = opts.port ?? 4193;
-  const token = opts.token || crypto.randomBytes(12).toString("hex");
+  const token = opts.token || crypto.randomBytes(24).toString("hex");
   const log = opts.onLog ?? ((m: string) => console.log(m));
+  const authLimiter = new AuthFailureLimiter(10, 60_000, 60_000);
 
-  const server = http.createServer((_req, res) => {
+  const server = http.createServer((req, res) => {
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      res.writeHead(421, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Misdirected request: invalid Host header." }));
+      return;
+    }
     res.writeHead(200, { "Content-Type": "application/json" });
+    // No workspace path here: it would leak the local username / project layout to any page.
     res.end(
       JSON.stringify({
         service: "bhavya-code-bridge",
         protocol: "rfc6455-ws",
-        workspace: opts.cwd,
       }),
     );
   });
 
   server.on("upgrade", (req, socket: Duplex) => {
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      socket.write("HTTP/1.1 421 Misdirected Request\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
     if (!isAllowedBridgeOrigin(origin)) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const clientId = req.socket.remoteAddress || "unknown";
+    if (authLimiter.retryAfterSeconds(clientId) > 0) {
+      socket.write("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
@@ -165,6 +209,16 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
 
     let recvBuf = Buffer.alloc(0);
     let authenticated = false;
+    const authTimer = setTimeout(() => {
+      if (!authenticated) socket.destroy();
+    }, BRIDGE_AUTH_TIMEOUT_MS);
+    authTimer.unref?.();
+    socket.on("close", () => clearTimeout(authTimer));
+
+    const failAuth = () => {
+      authLimiter.recordFailure(clientId);
+      if (authLimiter.retryAfterSeconds(clientId) > 0) socket.destroy();
+    };
 
     const sendJson = (obj: unknown) => {
       try {
@@ -176,6 +230,10 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
 
     socket.on("data", (chunk: Buffer) => {
       recvBuf = Buffer.concat([recvBuf, chunk]);
+      if (recvBuf.length > MAX_BRIDGE_BUFFER_BYTES) {
+        socket.destroy();
+        return;
+      }
       let parsed: ReturnType<typeof parseWebSocketFrames>;
       try {
         parsed = parseWebSocketFrames(recvBuf);
@@ -207,16 +265,19 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
           if (msg.type === "auth") {
             if (isValidBridgeToken(msg.token, token)) {
               authenticated = true;
+              authLimiter.recordSuccess(clientId);
               log("✓ Browser workspace paired to CLI bridge.");
               sendJson({ type: "auth_ok" });
             } else {
               sendJson({ type: "auth_error", error: "Invalid bridge pairing token." });
+              failAuth();
             }
             return;
           }
 
           if (msg.type === "exec") {
             if (!authenticated && !isValidBridgeToken(msg.token, token)) {
+              failAuth();
               sendJson({
                 type: "result",
                 id: msg.id,
@@ -238,7 +299,7 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
               return;
             }
 
-            log(`⚡ Bridge exec request: ${cmd}`);
+            log(`⚡ Bridge exec request: ${escapeForTerminal(cmd)}`);
             const execRes = await executeCliTool(
               "run_command",
               { command: cmd },

@@ -11,7 +11,7 @@ import {
   type CliConfig,
   type CliModelEntry,
 } from "./config.js";
-import { AgentSession } from "./agent.js";
+import { AgentSession, type AgentSessionOptions } from "./agent.js";
 import { buildProjectSummary, type ConfirmToolAction } from "./tools.js";
 import { loginWithSupabase, getLoggedInUser, logoutUser } from "./auth.js";
 import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./selector.js";
@@ -19,7 +19,12 @@ import { startBridgeServer } from "./bridge.js";
 import { startGatewayServer } from "./gateway.js";
 import { collectDoctorReport, formatDoctorReport } from "./doctor.js";
 import { startHttpMcpServer, startStdioMcpServer } from "./mcpServer.js";
-import { loadCliMcpConfig } from "./mcpClient.js";
+import {
+  describeMcpServerEntry,
+  loadCliMcpConfig,
+  type PendingWorkspaceMcpConfig,
+} from "./mcpClient.js";
+import { escapeForTerminal, escapeForTerminalOutput } from "./localSecurity.js";
 
 // ANSI escape codes for styling
 const c = {
@@ -182,8 +187,12 @@ export interface ParsedCliFlags {
   mcpHttpFlag: boolean;
   readOnly: boolean;
   allowExec: boolean;
+  /** Load workspace `.bhavya-code/mcp.json` servers without the trust prompt (this run only). */
+  trustWorkspace: boolean;
   port?: number;
   token?: string;
+  /** True when the token was passed on the command line (visible to other local users via `ps`). */
+  tokenFromArgv: boolean;
   cwdOverride?: string;
   positionalArgs: string[];
 }
@@ -196,8 +205,10 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
   let mcpHttpFlag = false;
   let readOnly = false;
   let allowExec = process.env.BHAVYA_MCP_ALLOW_EXEC === "1";
+  let trustWorkspace = process.env.BHAVYA_TRUST_WORKSPACE === "1";
   let port: number | undefined;
   let token = process.env.BHAVYA_MCP_TOKEN?.trim() || undefined;
+  let tokenFromArgv = false;
   let cwdOverride: string | undefined;
   const positionalArgs: string[] = [];
 
@@ -217,6 +228,8 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
       readOnly = true;
     } else if (a === "--allow-exec") {
       allowExec = true;
+    } else if (a === "--trust-workspace") {
+      trustWorkspace = true;
     } else if (a.startsWith("--port=")) {
       const n = Number(a.slice("--port=".length));
       if (Number.isFinite(n) && n > 0) port = n;
@@ -225,8 +238,10 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
       if (Number.isFinite(n) && n > 0) port = n;
     } else if (a.startsWith("--token=")) {
       token = a.slice("--token=".length).trim() || undefined;
+      tokenFromArgv = true;
     } else if (a === "--token" && rawArgs[i + 1]) {
       token = rawArgs[++i].trim() || undefined;
+      tokenFromArgv = true;
     } else if (a.startsWith("--cwd=") || a.startsWith("--project=")) {
       const idx = a.indexOf("=");
       cwdOverride = a.slice(idx + 1).trim() || undefined;
@@ -245,11 +260,47 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
     mcpHttpFlag,
     readOnly,
     allowExec,
+    trustWorkspace,
     port,
     token,
+    tokenFromArgv,
     cwdOverride,
     positionalArgs,
   };
+}
+
+export interface ConfirmPolicyInput {
+  autoApprove: boolean;
+  interactive: boolean;
+  /** BHAVYA_ALLOW_PROTECTED_WRITES=1 from the shell environment. */
+  allowProtectedWritesEnv: boolean;
+  protectedPath?: boolean;
+  requireExplicitApproval?: boolean;
+}
+
+/**
+ * Decides how a tool confirmation is handled before any prompt is shown:
+ *  - "allow": approved without asking (`--yes` on an ordinary action)
+ *  - "ask": show the y/N prompt
+ *  - "deny": refused (no TTY to ask on)
+ *
+ * Protected paths (git hooks, CI, editor tasks, package.json, .env*, .bhavya-code/) and tool calls
+ * recovered from model text are never auto-approved by `--yes` in a terminal. Without a TTY, a
+ * protected write additionally needs BHAVYA_ALLOW_PROTECTED_WRITES=1; a recovered call is refused.
+ */
+export function decideConfirmPolicy(input: ConfirmPolicyInput): "allow" | "ask" | "deny" {
+  const needsExplicit = Boolean(input.protectedPath) || input.requireExplicitApproval === true;
+  if (input.autoApprove && !needsExplicit) return "allow";
+  if (input.interactive) return "ask";
+  if (
+    input.autoApprove &&
+    input.protectedPath &&
+    input.requireExplicitApproval !== true &&
+    input.allowProtectedWritesEnv
+  ) {
+    return "allow";
+  }
+  return "deny";
 }
 
 export async function main() {
@@ -280,15 +331,9 @@ export async function main() {
   }
 
   let activeRl: readline.Interface | null = null;
-  const confirmToolAction: ConfirmToolAction = async (action) => {
-    if (autoApprove) return true;
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      console.log(
-        `  ${c.yellow}Blocked ${action.tool} in non-interactive mode (pass --yes to auto-approve): ${action.summary}${c.reset}`,
-      );
-      return false;
-    }
-    const promptLine = `\n  ${c.yellow}Allow ${action.tool}?${c.reset} ${c.dim}${action.summary}${c.reset} ${c.bold}[y/N]${c.reset} `;
+  const isInteractive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+  const askYesNo = async (promptLine: string): Promise<boolean> => {
     if (activeRl) {
       const answer = await activeRl.question(promptLine);
       return /^y(es)?$/i.test(answer.trim());
@@ -302,13 +347,89 @@ export async function main() {
     }
   };
 
-  let session = new AgentSession(config, confirmToolAction);
+  const confirmToolAction: ConfirmToolAction = async (action) => {
+    // Everything shown here may be model- or repository-controlled: escape control characters
+    // so ANSI / CR / bidi tricks cannot disguise what is about to run (H3).
+    const tool = escapeForTerminal(action.tool);
+    const summary = escapeForTerminal(action.summary);
+    const decision = decideConfirmPolicy({
+      autoApprove,
+      interactive: isInteractive(),
+      allowProtectedWritesEnv: process.env.BHAVYA_ALLOW_PROTECTED_WRITES === "1",
+      protectedPath: action.protectedPath,
+      requireExplicitApproval: action.requireExplicitApproval,
+    });
+    if (decision === "allow") return true;
+    if (decision === "deny") {
+      const reason = action.requireExplicitApproval
+        ? "tool call recovered from model text needs explicit approval"
+        : action.protectedPath
+          ? "protected path; set BHAVYA_ALLOW_PROTECTED_WRITES=1 together with --yes to allow it"
+          : "pass --yes to auto-approve";
+      console.log(
+        `  ${c.yellow}Blocked ${tool} in non-interactive mode (${reason}): ${summary}${c.reset}`,
+      );
+      return false;
+    }
+    const warnings: string[] = [];
+    if (action.protectedPath) {
+      warnings.push(
+        `${c.red}⚠ Protected path: this file can make code run later (git hooks, CI, package scripts, editor tasks, env). Review carefully.${c.reset}`,
+      );
+    }
+    if (action.requireExplicitApproval) {
+      warnings.push(
+        `${c.red}⚠ This call was recovered from the model's plain-text reply, not a native tool call.${c.reset}`,
+      );
+    }
+    const warnBlock = warnings.length > 0 ? `\n  ${warnings.join("\n  ")}` : "";
+    return askYesNo(
+      `${warnBlock}\n  ${c.yellow}Allow ${tool}?${c.reset} ${c.dim}${summary}${c.reset} ${c.bold}[y/N]${c.reset} `,
+    );
+  };
+
+  // Workspace MCP servers (.bhavya-code/mcp.json) spawn local processes, so a freshly cloned
+  // repository must not be able to start them silently (C1). Ask once per folder + file content.
+  const declinedMcpConfigs = new Set<string>();
+  const mcpTrustPrompt = async (pending: PendingWorkspaceMcpConfig): Promise<boolean> => {
+    const key = `${pending.configPath}\n${pending.content}`;
+    if (declinedMcpConfigs.has(key) || !isInteractive()) return false;
+    console.log(
+      `\n  ${c.yellow}${c.bold}This workspace wants to start MCP servers${c.reset} ${c.dim}(${escapeForTerminal(pending.configPath)})${c.reset}`,
+    );
+    for (const entry of pending.servers) {
+      console.log(`    ${c.cyan}•${c.reset} ${describeMcpServerEntry(entry)}`);
+    }
+    console.log(
+      `  ${c.dim}Stdio servers run as local programs with your user account. Only trust repositories you know.${c.reset}`,
+    );
+    const ok = await askYesNo(
+      `  ${c.yellow}Trust and start them for this folder?${c.reset} ${c.bold}[y/N]${c.reset} `,
+    );
+    if (!ok) declinedMcpConfigs.add(key);
+    return ok;
+  };
+
+  const sessionOptions: AgentSessionOptions = {
+    mcpTrustPrompt,
+    trustWorkspace: flags.trustWorkspace,
+    onNotice: (msg) => console.log(`  ${c.yellow}${msg}${c.reset}`),
+  };
+  const newSession = (cfg: CliConfig) => new AgentSession(cfg, confirmToolAction, sessionOptions);
+  const printConfigWarnings = (cfg: CliConfig) => {
+    for (const w of cfg.warnings ?? []) {
+      console.log(`${c.yellow}⚠ ${escapeForTerminal(w)}${c.reset}`);
+    }
+  };
+
+  let session = newSession(config);
 
   const onStatus = (status: string) => {
-    if (status.startsWith("⚡")) {
-      console.log(`  ${c.yellow}${status}${c.reset}`);
+    const safe = escapeForTerminalOutput(status);
+    if (safe.startsWith("⚡")) {
+      console.log(`  ${c.yellow}${safe}${c.reset}`);
     } else {
-      console.log(`  ${c.dim}${status}${c.reset}`);
+      console.log(`  ${c.dim}${safe}${c.reset}`);
     }
   };
 
@@ -381,6 +502,11 @@ export async function main() {
 
   if (mcpHttpFlag) {
     printBanner();
+    if (flags.tokenFromArgv) {
+      console.log(
+        `${c.yellow}⚠ --token on the command line is visible to other local users (ps). Prefer the BHAVYA_MCP_TOKEN environment variable.${c.reset}`,
+      );
+    }
     const mcpSrv = await startHttpMcpServer({
       cwd,
       port: mcpHttpPort,
@@ -399,7 +525,7 @@ export async function main() {
     console.log(`  ${c.bold}MCP Endpoint:${c.reset}  ${c.cyan}${mcpSrv.url}${c.reset}`);
     console.log(`  ${c.bold}Bearer Token:${c.reset}  ${c.yellow}${mcpSrv.token}${c.reset}`);
     console.log(
-      `\n${c.dim}Connect in Bhavya AI → Settings → MCP Tools (paste URL + Bearer token), or tunnel via cloudflared/ngrok for ChatGPT/Claude Web. Press Ctrl+C to stop.${c.reset}\n`,
+      `\n${c.dim}Connect in Bhavya AI → Settings → MCP Tools (paste URL + Bearer token). Do not expose this server through a public tunnel: it can read${flags.readOnly ? "" : " and modify"} files in this workspace. Press Ctrl+C to stop.${c.reset}\n`,
     );
     await new Promise<void>((resolve) => {
       const stop = async () => {
@@ -427,8 +553,18 @@ ${c.bold}Usage:${c.reset}
 ${c.bold}MCP Flags:${c.reset}
   --cwd <dir> / --project <dir>     Bind MCP tools strictly to target folder
   --read-only                       Disable write_file, edit_file, and run_command over MCP
-  --allow-exec                      Allow run_command (shell) over MCP (off by default)
-  --port=<n> / --token=<secret>     Override port or Bearer token for --mcp-http
+  --allow-exec                      Allow run_command (shell) and writes to protected paths
+                                    (hooks, CI, package.json, .env*) over MCP (off by default)
+  --port=<n>                        Override port for --mcp-http / --serve / --bridge
+  BHAVYA_MCP_TOKEN=<secret>         Bearer token for --mcp-http (min 32 chars; random if unset)
+
+${c.bold}Safety Flags:${c.reset}
+  --yes / -y                        Auto-approve ordinary tool calls (protected paths still ask)
+  --trust-workspace                 Start this repo's .bhavya-code/mcp.json servers without asking
+                                    (also BHAVYA_TRUST_WORKSPACE=1); default asks once per change
+  BHAVYA_ALLOW_PROTECTED_WRITES=1   With --yes and no TTY, allow writes to protected paths
+  BHAVYA_ALLOWED_ORIGINS=<a,b>      Extra browser origins allowed to reach local servers
+  BHAVYA_EXTENSION_ID=<id>          Pin the Chrome extension allowed to use --bridge
 
 ${c.bold}Commands:${c.reset}
   /help       Show help
@@ -495,21 +631,24 @@ ${c.bold}Commands:${c.reset}
     printBanner();
     const rl = readline.createInterface({ input, output });
     activeRl = rl;
-    await handleInteractiveLogin(rl, cwd);
+    await handleInteractiveLogin(rl);
     rl.close();
     process.exit(0);
   }
 
   if (oneShotPrompt === "/status" || oneShotPrompt === "--status") {
     const user = getLoggedInUser();
-    const mcpCfg = loadCliMcpConfig(cwd);
+    const mcpCfg = loadCliMcpConfig(cwd, undefined, { trustWorkspace: flags.trustWorkspace });
+    const pendingNote = mcpCfg.pendingWorkspace
+      ? ` ${c.yellow}(+${mcpCfg.pendingWorkspace.servers.length} untrusted workspace server(s), not started)${c.reset}`
+      : "";
     console.log(`
 ${c.bold}Workspace:${c.reset} ${cwd}
 ${c.bold}Account:${c.reset}   ${user ? user.email : "(Not logged in)"}
 ${c.bold}Provider:${c.reset}  ${config.provider}
 ${c.bold}Model:${c.reset}     ${getModelDisplayLabel(config)}
 ${c.bold}API Key:${c.reset}   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
-${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((s) => s.name).join(", ") : "(none)"}
+${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((s) => escapeForTerminal(s.name)).join(", ") : "(none)"}${pendingNote}
 `);
     process.exit(0);
   }
@@ -529,12 +668,19 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
       process.exit(1);
     }
     console.log(`${c.dim}Workspace: ${cwd}${c.reset}`);
-    console.log(`${c.dim}Provider:  ${config.provider} (${config.model})${c.reset}\n`);
+    console.log(`${c.dim}Provider:  ${config.provider} (${config.model})${c.reset}`);
+    if (config.baseUrl) {
+      console.log(`${c.dim}Endpoint:  ${escapeForTerminal(config.baseUrl)}${c.reset}`);
+    }
+    printConfigWarnings(config);
+    console.log("");
     const start = Date.now();
     try {
       const response = await session.runTurn(oneShotPrompt, onStatus);
       const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-      console.log(`\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${response}\n`);
+      console.log(
+        `\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${escapeForTerminalOutput(response)}\n`,
+      );
       await session.dispose();
       process.exit(0);
     } catch (err: unknown) {
@@ -554,10 +700,19 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
   console.log(
     `${c.dim}Model:${c.reset}     ${c.cyan}${getModelDisplayLabel(config)}${c.reset} ${c.dim}(via ${config.provider})${c.reset}`,
   );
-  const initialMcpCfg = loadCliMcpConfig(cwd);
+  if (config.baseUrl) {
+    console.log(`${c.dim}Endpoint:${c.reset}  ${escapeForTerminal(config.baseUrl)}`);
+  }
+  printConfigWarnings(config);
+  const initialMcpCfg = loadCliMcpConfig(cwd, undefined, { trustWorkspace: flags.trustWorkspace });
   if (initialMcpCfg.servers.length > 0) {
     console.log(
-      `${c.dim}MCP Tools:${c.reset} ${c.green}${initialMcpCfg.servers.map((s) => s.name).join(", ")}${c.reset}`,
+      `${c.dim}MCP Tools:${c.reset} ${c.green}${initialMcpCfg.servers.map((s) => escapeForTerminal(s.name)).join(", ")}${c.reset}`,
+    );
+  }
+  if (initialMcpCfg.pendingWorkspace) {
+    console.log(
+      `${c.dim}MCP Tools:${c.reset} ${c.yellow}${initialMcpCfg.pendingWorkspace.servers.length} workspace server(s) awaiting trust (you will be asked before they start)${c.reset}`,
     );
   }
 
@@ -615,11 +770,11 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
     }
 
     if (activeInput === "/login" || activeInput === "login") {
-      const ok = await handleInteractiveLogin(rl, cwd);
+      const ok = await handleInteractiveLogin(rl);
       if (ok) {
         await session.dispose();
         config = loadConfig(cwd);
-        session = new AgentSession(config, confirmToolAction);
+        session = newSession(config);
         console.log(`${c.dim}Using provider: ${config.provider} (${config.model})${c.reset}\n`);
       }
       continue;
@@ -670,7 +825,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         process.env.BHAVYA_MODEL = defaultModel;
         await session.dispose();
         config = loadConfig(cwd);
-        session = new AgentSession(config, confirmToolAction);
+        session = newSession(config);
         console.log(
           `\n${c.green}✓ Switched provider to ${config.provider} (${config.model})!${c.reset}\n`,
         );
@@ -739,7 +894,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         process.env.BHAVYA_MODEL = targetModel.id;
         await session.dispose();
         config = loadConfig(cwd);
-        session = new AgentSession(config, confirmToolAction);
+        session = newSession(config);
         console.log(
           `\n${c.green}✓ Switched to ${c.bold}${targetModel.label}${c.reset} ${c.dim}(${targetModel.id})${c.reset} ${c.green}via ${targetModel.provider}!${c.reset}\n`,
         );
@@ -771,10 +926,15 @@ Usage: ${c.cyan}/provider groq${c.reset}
       }
       if (keyToSave.trim()) {
         const detected = detectProviderFromKey(keyToSave.trim());
-        saveGlobalKey(detected.envVar, keyToSave.trim());
+        try {
+          saveGlobalKey(detected.envVar, keyToSave.trim());
+        } catch (err) {
+          console.log(`\n${c.red}✗ ${(err as Error).message}${c.reset}\n`);
+          continue;
+        }
         await session.dispose();
         config = loadConfig(cwd);
-        session = new AgentSession(config, confirmToolAction);
+        session = newSession(config);
         console.log(`\n${c.green}✓ Saved ${detected.envVar} to ~/.bhavya-code.env!${c.reset}`);
         console.log(`${c.dim}Provider: ${config.provider} (${config.model})${c.reset}\n`);
       } else {
@@ -815,16 +975,23 @@ ${c.bold}Example Tasks:${c.reset}
 
     if (activeInput === "/status") {
       const user = getLoggedInUser();
-      const mcpCfg = loadCliMcpConfig(cwd);
+      const mcpCfg = loadCliMcpConfig(cwd, undefined, { trustWorkspace: flags.trustWorkspace });
       const activeStatuses = session.getMcpManager().getServerStatuses();
       const mcpLabel =
         activeStatuses.length > 0
           ? activeStatuses
-              .map((s) => (s.error ? `${s.name} (err)` : `${s.name} (${s.toolCount} tools)`))
+              .map((s) =>
+                s.error
+                  ? `${escapeForTerminal(s.name)} (err)`
+                  : `${escapeForTerminal(s.name)} (${s.toolCount} tools)`,
+              )
               .join(", ")
           : mcpCfg.servers.length > 0
-            ? `${mcpCfg.servers.map((s) => s.name).join(", ")} (lazy-init on next prompt)`
+            ? `${mcpCfg.servers.map((s) => escapeForTerminal(s.name)).join(", ")} (lazy-init on next prompt)`
             : "(none)";
+      const pendingLabel = mcpCfg.pendingWorkspace
+        ? ` (+${mcpCfg.pendingWorkspace.servers.length} untrusted workspace server(s))`
+        : "";
       console.log(`
 ${c.bold}Status:${c.reset}
   Workspace: ${cwd}
@@ -832,7 +999,7 @@ ${c.bold}Status:${c.reset}
   Provider:  ${config.provider}
   Model:     ${getModelDisplayLabel(config)}
   API Key:   ${config.apiKey ? "✓ Configured" : "✗ Missing"}
-  MCP JSON:  ${mcpLabel}
+  MCP JSON:  ${mcpLabel}${pendingLabel}
 `);
       continue;
     }
@@ -848,7 +1015,9 @@ ${c.bold}Status:${c.reset}
       const start = Date.now();
       const response = await session.runTurn(activeInput, onStatus);
       const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-      console.log(`\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${response}\n`);
+      console.log(
+        `\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${escapeForTerminalOutput(response)}\n`,
+      );
     } catch (err: unknown) {
       console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
     }

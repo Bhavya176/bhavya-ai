@@ -11,6 +11,11 @@ import {
 } from "./gateway.js";
 import { buildProjectSummary, CLI_TOOLS, executeCliTool } from "./tools.js";
 import {
+  AuthFailureLimiter,
+  isAllowedLocalBrowserOrigin,
+  isLoopbackHostHeader,
+} from "./localSecurity.js";
+import {
   MCP_PROTOCOL_VERSION,
   type JsonRpcResponse,
   type McpToolSchema,
@@ -108,8 +113,10 @@ export interface McpServerContext {
   config: CliConfig;
   keyPools: GatewayKeyPools;
   readOnly?: boolean;
-  allowExec?: boolean;
-  /** Shell execution (run_command) over MCP is off unless the owner passes --allow-exec. */
+  /**
+   * Shell execution (run_command) and writes to protected paths (.git hooks, CI, editor
+   * tasks, package.json scripts, .bhavya-code/) over MCP are off unless --allow-exec.
+   */
   allowExec?: boolean;
   fetchFn?: typeof fetch;
   onLog?: (msg: string) => void;
@@ -151,7 +158,11 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
         true,
       );
     }
-    const res = await executeCliTool(name, args, ctx.cwd);
+    // No interactive confirmation exists over MCP: writes that could later execute code
+    // (protected paths) are tied to the same --allow-exec switch as run_command.
+    const res = await executeCliTool(name, args, ctx.cwd, undefined, {
+      allowProtectedWrites: ctx.allowExec === true,
+    });
     return toolTextResult(res.output, !res.success);
   }
 
@@ -190,6 +201,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
           ctx.onLog?.(
             `[bhavya-mcp] 429 from ${route.provider}, rotated to pooled key ${nextIdx}/${total}`,
           ),
+        { orcarouterBaseUrl: ctx.config.baseUrl },
       );
 
       if (!rotated.response) {
@@ -230,7 +242,6 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
       );
       const lines = [
         `Active Default: ${ctx.config.provider}/${ctx.config.model}`,
-        `Workspace: ${ctx.cwd}`,
         `Configured Providers: ${configuredProviders.join(", ") || "none"}`,
         "",
         ...models.map((m) => {
@@ -441,14 +452,26 @@ function timingSafeBearerMatch(authHeader: string | undefined, expectedToken: st
   return crypto.timingSafeEqual(a, b);
 }
 
-function writeCorsHeaders(res: http.ServerResponse, sessionId?: string): Record<string, string> {
-  const headers: Record<string, string> = {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id",
-    "Access-Control-Expose-Headers": "Mcp-Session-Id",
-    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-    "Access-Control-Allow-Private-Network": "true",
-  };
+/** Minimum bearer-token length for the HTTP MCP server (M1). */
+export const MIN_MCP_HTTP_TOKEN_LENGTH = 32;
+
+/**
+ * CORS headers are only emitted for allowed browser origins (localhost pages and the hosted
+ * Bhavya AI web app). Private Network Access is acknowledged only for those origins, never `*`.
+ */
+function corsHeadersFor(req: http.IncomingMessage, sessionId?: string): Record<string, string> {
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  const headers: Record<string, string> = {};
+  if (origin && isAllowedLocalBrowserOrigin(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Vary"] = "Origin";
+    headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, Mcp-Session-Id";
+    headers["Access-Control-Expose-Headers"] = "Mcp-Session-Id";
+    headers["Access-Control-Allow-Methods"] = "POST, DELETE, OPTIONS";
+    if (req.headers["access-control-request-private-network"] === "true") {
+      headers["Access-Control-Allow-Private-Network"] = "true";
+    }
+  }
   if (sessionId) {
     headers["Mcp-Session-Id"] = sessionId;
   }
@@ -481,17 +504,29 @@ function readRawJson(req: http.IncomingMessage, maxBytes = 2_000_000): Promise<u
 }
 
 /**
- * Starts a local Streamable HTTP MCP server (`bhavya-code --mcp-http`) secured with Bearer auth
- * and loopback binding (`127.0.0.1`), allowing Bhavya AI Web or tunneled clients to use
- * workspace coding tools safely.
+ * Starts a local Streamable HTTP MCP server (`bhavya-code --mcp-http`) secured with Bearer auth,
+ * loopback binding (`127.0.0.1`), a loopback-only Host allowlist (DNS-rebinding defence), a
+ * browser Origin allowlist and an auth-failure lockout. It is meant for Bhavya AI Web and other
+ * local clients only: do not expose it through a public tunnel.
  */
 export async function startHttpMcpServer(
   opts: StartHttpMcpServerOptions,
 ): Promise<HttpMcpServerHandle> {
   const cwd = opts.cwd ?? process.cwd();
   const host = opts.host ?? "127.0.0.1";
+  const urlHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  if (!isLoopbackHostHeader(urlHost)) {
+    throw new Error(`Refusing to bind the MCP HTTP server to non-loopback host '${host}'.`);
+  }
   const requestedPort = opts.port ?? 4195;
-  const token = opts.token?.trim() || crypto.randomBytes(20).toString("hex");
+  const providedToken = opts.token?.trim();
+  if (providedToken && providedToken.length < MIN_MCP_HTTP_TOKEN_LENGTH) {
+    throw new Error(
+      `MCP HTTP token must be at least ${MIN_MCP_HTTP_TOKEN_LENGTH} characters (omit it to generate a random one).`,
+    );
+  }
+  const token = providedToken || crypto.randomBytes(32).toString("hex");
+  const authLimiter = new AuthFailureLimiter();
   const keyPools = opts.keyPools ?? loadGatewayKeyPools(cwd);
   const tools = getMcpServerTools(opts.readOnly);
   const sessions = new Set<string>();
@@ -508,10 +543,25 @@ export async function startHttpMcpServer(
 
   const server = http.createServer(async (req, res) => {
     const method = req.method || "GET";
-    const reqUrl = new URL(req.url || "/", `http://${host}`);
+    const reqUrl = new URL(req.url || "/", "http://localhost");
+
+    // DNS-rebinding defence: only loopback Host headers are served.
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      res.writeHead(421, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Misdirected request: invalid Host header." }));
+      return;
+    }
+
+    // Browser origin policy: only localhost pages and the hosted Bhavya AI app.
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+    if (!isAllowedLocalBrowserOrigin(origin)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Forbidden origin." }));
+      return;
+    }
 
     if (method === "OPTIONS") {
-      res.writeHead(204, writeCorsHeaders(res));
+      res.writeHead(204, corsHeadersFor(req));
       res.end();
       return;
     }
@@ -519,12 +569,12 @@ export async function startHttpMcpServer(
     if (method === "GET" && (reqUrl.pathname === "/healthz" || reqUrl.pathname === "/health")) {
       res.writeHead(200, {
         "Content-Type": "application/json",
-        ...writeCorsHeaders(res),
+        ...corsHeadersFor(req),
       });
+      // Deliberately no workspace path (it leaks the local username / project layout).
       res.end(
         JSON.stringify({
           ok: true,
-          workspace: cwd,
           readOnly: Boolean(opts.readOnly),
           toolCount: tools.length,
         }),
@@ -533,20 +583,34 @@ export async function startHttpMcpServer(
     }
 
     if (reqUrl.pathname !== "/mcp") {
-      res.writeHead(404, { "Content-Type": "application/json", ...writeCorsHeaders(res) });
+      res.writeHead(404, { "Content-Type": "application/json", ...corsHeadersFor(req) });
       res.end(JSON.stringify({ error: "Not found. POST JSON-RPC 2.0 requests to /mcp." }));
       return;
     }
 
+    const clientId = req.socket.remoteAddress || "unknown";
+    const lockedFor = authLimiter.retryAfterSeconds(clientId);
+    if (lockedFor > 0) {
+      res.writeHead(429, {
+        "Content-Type": "application/json",
+        "Retry-After": String(lockedFor),
+        ...corsHeadersFor(req),
+      });
+      res.end(JSON.stringify({ error: "Too many failed authentication attempts." }));
+      return;
+    }
+
     if (!timingSafeBearerMatch(req.headers.authorization, token)) {
+      authLimiter.recordFailure(clientId);
       res.writeHead(401, {
         "Content-Type": "application/json",
         "WWW-Authenticate": "Bearer",
-        ...writeCorsHeaders(res),
+        ...corsHeadersFor(req),
       });
       res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required." }));
       return;
     }
+    authLimiter.recordSuccess(clientId);
 
     const incomingSid =
       typeof req.headers["mcp-session-id"] === "string"
@@ -555,13 +619,13 @@ export async function startHttpMcpServer(
 
     if (method === "DELETE") {
       if (incomingSid) sessions.delete(incomingSid);
-      res.writeHead(200, { "Content-Type": "application/json", ...writeCorsHeaders(res) });
+      res.writeHead(200, { "Content-Type": "application/json", ...corsHeadersFor(req) });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
 
     if (method !== "POST") {
-      res.writeHead(405, { "Content-Type": "application/json", ...writeCorsHeaders(res) });
+      res.writeHead(405, { "Content-Type": "application/json", ...corsHeadersFor(req) });
       res.end(JSON.stringify({ error: "Method not allowed. Use POST /mcp." }));
       return;
     }
@@ -570,13 +634,13 @@ export async function startHttpMcpServer(
     try {
       payload = await readRawJson(req);
     } catch (err) {
-      res.writeHead(400, { "Content-Type": "application/json", ...writeCorsHeaders(res) });
+      res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
       res.end(JSON.stringify(makeError(null, -32700, (err as Error).message)));
       return;
     }
 
     const isBatch = Array.isArray(payload);
-    const items = isBatch ? payload : [payload];
+    const items: unknown[] = isBatch ? (payload as unknown[]) : [payload];
 
     let activeSid = incomingSid;
     const isInitCall = items.some(
@@ -597,7 +661,7 @@ export async function startHttpMcpServer(
       if (rpcRes) responses.push(rpcRes);
     }
 
-    const cors = writeCorsHeaders(res, activeSid);
+    const cors = corsHeadersFor(req, activeSid);
     if (responses.length === 0) {
       res.writeHead(202, cors);
       res.end();
@@ -624,7 +688,7 @@ export async function startHttpMcpServer(
 
   return {
     port,
-    url: `http://${host}:${port}/mcp`,
+    url: `http://${urlHost}:${port}/mcp`,
     token,
     cwd,
     toolCount: tools.length,

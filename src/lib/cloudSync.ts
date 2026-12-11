@@ -8,12 +8,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "./auth";
 import { useChatStore } from "./chatStore";
 import { useSettingsStore } from "./settingsStore";
-import {
-  decryptCloudApiKeys,
-  encryptApiKey,
-  isEncryptedKeyPayload,
-  useKeyVaultStore,
-} from "./keyVault";
+import { redactToolInvocationsForCloud } from "./cloudSyncRedaction";
+import { decryptCloudApiKeys, useKeyVaultStore, encodeApiKeyForCloud } from "./keyVault";
 import type {
   ChatMessage,
   Conversation,
@@ -367,18 +363,15 @@ async function buildApiKeyUpsertRows(
 ): Promise<Array<{ user_id: string; provider: Provider; api_key: string }> | null> {
   const entries = Object.entries(apiKeys).filter(([, v]) => !!v) as Array<[Provider, string]>;
   if (entries.length === 0) return [];
-  if (e2eeEnabled && !passphrase) {
-    // Vault is locked; never upload plaintext when E2EE is enabled.
+  if (!e2eeEnabled || !passphrase) {
+    // Security: API keys are only ever uploaded end-to-end encrypted. With no
+    // vault (or a locked one) nothing is uploaded.
     return null;
   }
   const rows: Array<{ user_id: string; provider: Provider; api_key: string }> = [];
   for (const [provider, rawKey] of entries) {
-    const encoded =
-      e2eeEnabled && passphrase
-        ? isEncryptedKeyPayload(rawKey)
-          ? rawKey
-          : await encryptApiKey(rawKey, passphrase)
-        : rawKey;
+    const encoded = await encodeApiKeyForCloud(rawKey, e2eeEnabled, passphrase);
+    if (!encoded) continue;
     rows.push({
       user_id: userId,
       provider,
@@ -417,7 +410,7 @@ async function pushAllLocal(
         files: m.files ?? null,
         generated_images: m.generatedImages ?? null,
         reasoning: m.reasoning ?? null,
-        tool_invocations: m.toolInvocations ?? null,
+        tool_invocations: redactToolInvocationsForCloud(m.toolInvocations),
         variants: m.variants ?? null,
         citations: m.citations ?? null,
       })),
@@ -786,7 +779,7 @@ export function useCloudSync() {
                 files: currentMsg.files ?? null,
                 generated_images: currentMsg.generatedImages ?? null,
                 reasoning: currentMsg.reasoning ?? null,
-                tool_invocations: currentMsg.toolInvocations ?? null,
+                tool_invocations: redactToolInvocationsForCloud(currentMsg.toolInvocations),
                 variants: currentMsg.variants ?? null,
                 citations: currentMsg.citations ?? null,
               };
@@ -827,17 +820,14 @@ export function useCloudSync() {
         const after = state.apiKeys[p];
         if (before === after) continue;
         if (after) {
-          if (state.e2eeVaultEnabled && !vaultPass) {
+          // Never upload plaintext: only sync while an E2EE vault is unlocked.
+          if (!state.e2eeVaultEnabled || !vaultPass) {
             continue;
           }
           void (async () => {
             try {
-              const payload =
-                state.e2eeVaultEnabled && vaultPass
-                  ? isEncryptedKeyPayload(after)
-                    ? after
-                    : await encryptApiKey(after, vaultPass)
-                  : after;
+              const payload = await encodeApiKeyForCloud(after, true, vaultPass);
+              if (!payload) return;
               const { error } = await supabase
                 .from("user_api_keys")
                 .upsert(

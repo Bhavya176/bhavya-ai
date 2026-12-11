@@ -12,6 +12,8 @@ import {
   type OpenAiToolDef,
 } from "../src/lib/mcpTypes.js";
 import { buildSafeEnv, type ConfirmToolAction } from "./tools.js";
+import { escapeForTerminal } from "./localSecurity.js";
+import { isWorkspaceConfigTrusted, trustWorkspaceConfig } from "./workspaceTrust.js";
 
 export interface CliMcpStdioServerConfig {
   transport: "stdio";
@@ -54,72 +56,135 @@ function toStringRecord(input: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function readMcpJsonFile(filePath: string): Record<string, RawMcpJsonServer> | null {
+function readMcpJsonFile(
+  filePath: string,
+): { content: string; servers: Record<string, RawMcpJsonServer> } | null {
   if (!fs.existsSync(filePath)) return null;
   try {
     const raw = fs.readFileSync(filePath, "utf8");
     const parsed = JSON.parse(raw) as { mcpServers?: unknown };
     if (!parsed || typeof parsed !== "object" || !parsed.mcpServers) return null;
     if (typeof parsed.mcpServers !== "object" || Array.isArray(parsed.mcpServers)) return null;
-    return parsed.mcpServers as Record<string, RawMcpJsonServer>;
+    return { content: raw, servers: parsed.mcpServers as Record<string, RawMcpJsonServer> };
   } catch {
     return null;
   }
 }
 
+function parseServerEntries(
+  entries: Record<string, RawMcpJsonServer>,
+  merged: Map<string, CliMcpServerEntry>,
+): void {
+  for (const [name, spec] of Object.entries(entries)) {
+    if (!spec || typeof spec !== "object") continue;
+    if (spec.disabled === true) {
+      merged.delete(name);
+      continue;
+    }
+    if (typeof spec.command === "string" && spec.command.trim()) {
+      const args = Array.isArray(spec.args)
+        ? spec.args.filter((a): a is string => typeof a === "string")
+        : [];
+      merged.set(name, {
+        transport: "stdio",
+        name,
+        command: spec.command.trim(),
+        args,
+        env: toStringRecord(spec.env),
+      });
+    } else if (typeof spec.url === "string" && spec.url.trim()) {
+      merged.set(name, {
+        transport: "http",
+        name,
+        url: spec.url.trim(),
+        headers: toStringRecord(spec.headers),
+      });
+    }
+  }
+}
+
+/** A workspace mcp.json that exists but has not been trusted by the user yet. */
+export interface PendingWorkspaceMcpConfig {
+  configPath: string;
+  content: string;
+  /** Servers (and `disabled` overrides) the workspace file would apply if trusted. */
+  servers: CliMcpServerEntry[];
+}
+
+export interface LoadCliMcpConfigOptions {
+  /** Treat the workspace config as trusted for this run without persisting trust. */
+  trustWorkspace?: boolean;
+}
+
 /**
- * Loads MCP servers from ~/.bhavya-code/mcp.json and <cwd>/.bhavya-code/mcp.json
- * (workspace entries override global entries with the same server name).
+ * Loads MCP servers from ~/.bhavya-code/mcp.json (always trusted: the user wrote it)
+ * and <cwd>/.bhavya-code/mcp.json. Workspace entries are merged — and may override
+ * global entries with the same name — ONLY when the user has trusted that exact
+ * config content for this folder (see workspaceTrust.ts) or `trustWorkspace` is set.
+ * Otherwise they are returned as `pendingWorkspace` and never started.
  */
 export function loadCliMcpConfig(
   cwd: string,
   homeDir: string = os.homedir(),
-): { servers: CliMcpServerEntry[]; configPaths: string[] } {
-  const candidates = [
-    path.join(homeDir, ".bhavya-code", "mcp.json"),
-    path.join(cwd, ".bhavya-code", "mcp.json"),
-  ];
+  options: LoadCliMcpConfigOptions = {},
+): {
+  servers: CliMcpServerEntry[];
+  configPaths: string[];
+  pendingWorkspace?: PendingWorkspaceMcpConfig;
+} {
+  const globalPath = path.join(homeDir, ".bhavya-code", "mcp.json");
+  const workspacePath = path.join(cwd, ".bhavya-code", "mcp.json");
 
   const merged = new Map<string, CliMcpServerEntry>();
   const configPaths: string[] = [];
 
-  for (const filePath of candidates) {
-    const entries = readMcpJsonFile(filePath);
-    if (!entries) continue;
-    configPaths.push(filePath);
+  const globalFile = readMcpJsonFile(globalPath);
+  if (globalFile) {
+    configPaths.push(globalPath);
+    parseServerEntries(globalFile.servers, merged);
+  }
 
-    for (const [name, spec] of Object.entries(entries)) {
-      if (!spec || typeof spec !== "object") continue;
-      if (spec.disabled === true) {
-        merged.delete(name);
-        continue;
-      }
-      if (typeof spec.command === "string" && spec.command.trim()) {
-        const args = Array.isArray(spec.args)
-          ? spec.args.filter((a): a is string => typeof a === "string")
-          : [];
-        merged.set(name, {
-          transport: "stdio",
-          name,
-          command: spec.command.trim(),
-          args,
-          env: toStringRecord(spec.env),
-        });
-      } else if (typeof spec.url === "string" && spec.url.trim()) {
-        merged.set(name, {
-          transport: "http",
-          name,
-          url: spec.url.trim(),
-          headers: toStringRecord(spec.headers),
-        });
-      }
+  let pendingWorkspace: PendingWorkspaceMcpConfig | undefined;
+  // When cwd is the home directory both paths are the same file: already handled.
+  const workspaceFile =
+    path.resolve(workspacePath) === path.resolve(globalPath)
+      ? null
+      : readMcpJsonFile(workspacePath);
+  if (workspaceFile) {
+    const trusted =
+      options.trustWorkspace === true ||
+      isWorkspaceConfigTrusted(cwd, workspaceFile.content, homeDir);
+    if (trusted) {
+      configPaths.push(workspacePath);
+      parseServerEntries(workspaceFile.servers, merged);
+    } else {
+      const preview = new Map<string, CliMcpServerEntry>();
+      parseServerEntries(workspaceFile.servers, preview);
+      pendingWorkspace = {
+        configPath: workspacePath,
+        content: workspaceFile.content,
+        servers: Array.from(preview.values()),
+      };
     }
   }
 
   return {
     servers: Array.from(merged.values()),
     configPaths,
+    ...(pendingWorkspace ? { pendingWorkspace } : {}),
   };
+}
+
+/** One-line, terminal-safe description of a server for trust prompts and status output. */
+export function describeMcpServerEntry(entry: CliMcpServerEntry): string {
+  if (entry.transport === "stdio") {
+    const argv = [entry.command, ...entry.args].map((a) => JSON.stringify(a)).join(" ");
+    const envKeys = entry.env ? Object.keys(entry.env) : [];
+    return escapeForTerminal(
+      `${entry.name}: run ${argv}${envKeys.length ? ` (env: ${envKeys.join(", ")})` : ""}`,
+    );
+  }
+  return escapeForTerminal(`${entry.name}: connect ${entry.url}`);
 }
 
 class StdioMcpConnection {
@@ -385,6 +450,25 @@ class HttpMcpConnection {
   }
 }
 
+/** Max characters of MCP tool arguments shown in a confirmation prompt before truncation. */
+export const MCP_CONFIRM_PREVIEW_LIMIT = 4000;
+
+/**
+ * Full, terminal-safe JSON preview of MCP tool arguments. Only truncates beyond
+ * MCP_CONFIRM_PREVIEW_LIMIT and says exactly how much is hidden (M4).
+ */
+export function formatMcpArgsPreview(args: Record<string, unknown>): string {
+  let json: string;
+  try {
+    json = JSON.stringify(args) ?? "{}";
+  } catch {
+    json = "[unserializable arguments]";
+  }
+  const safe = escapeForTerminal(json);
+  if (safe.length <= MCP_CONFIRM_PREVIEW_LIMIT) return safe;
+  return `${safe.slice(0, MCP_CONFIRM_PREVIEW_LIMIT)} [+${safe.length - MCP_CONFIRM_PREVIEW_LIMIT} more chars]`;
+}
+
 export interface CliMcpServerStatus {
   name: string;
   transport: "stdio" | "http";
@@ -398,28 +482,75 @@ interface ConnectedToolBinding {
   connection: StdioMcpConnection | HttpMcpConnection;
 }
 
+export interface CliMcpManagerOptions {
+  /**
+   * Asked (once per config content) whether to trust and start servers from an untrusted
+   * workspace `.bhavya-code/mcp.json`. Only provide this in an interactive TTY. Returning
+   * true persists trust for this folder + exact file content.
+   */
+  trustPrompt?: (pending: PendingWorkspaceMcpConfig) => Promise<boolean>;
+  /** `--trust-workspace` / BHAVYA_TRUST_WORKSPACE=1: trust for this run only (not persisted). */
+  trustWorkspace?: boolean;
+  /** Where to report skipped untrusted servers (defaults to stderr). */
+  onNotice?: (msg: string) => void;
+}
+
 /**
  * Manages stdio & HTTP MCP client connections configured via mcp.json for Bhavya Code CLI.
  */
 export class CliMcpManager {
   private cwd: string;
   private homeDir: string;
+  private options: CliMcpManagerOptions;
   private initialized = false;
   private connections: Array<StdioMcpConnection | HttpMcpConnection> = [];
   private bindings = new Map<string, ConnectedToolBinding>();
   private toolDefs: OpenAiToolDef[] = [];
   private statuses: CliMcpServerStatus[] = [];
 
-  constructor(cwd: string, homeDir: string = os.homedir()) {
+  constructor(cwd: string, homeDir: string = os.homedir(), options: CliMcpManagerOptions = {}) {
     this.cwd = cwd;
     this.homeDir = homeDir;
+    this.options = options;
+  }
+
+  private async resolveServers(): Promise<CliMcpServerEntry[]> {
+    const first = loadCliMcpConfig(this.cwd, this.homeDir, {
+      trustWorkspace: this.options.trustWorkspace === true,
+    });
+    const pending = first.pendingWorkspace;
+    if (!pending) return first.servers;
+
+    if (this.options.trustPrompt) {
+      let approved = false;
+      try {
+        approved = await this.options.trustPrompt(pending);
+      } catch {
+        approved = false;
+      }
+      if (approved) {
+        trustWorkspaceConfig(this.cwd, pending.content, this.homeDir);
+        // Re-load with the exact content we just trusted; if the file changed in the
+        // meantime the hash will not match and it stays untrusted.
+        const reloaded = loadCliMcpConfig(this.cwd, this.homeDir);
+        if (!reloaded.pendingWorkspace) return reloaded.servers;
+      }
+    }
+
+    const notice = this.options.onNotice ?? ((msg: string) => process.stderr.write(`${msg}\n`));
+    notice(
+      `[bhavya-code] Skipped ${pending.servers.length} untrusted workspace MCP server(s) from ` +
+        `${escapeForTerminal(pending.configPath)}. Run bhavya-code interactively in this folder ` +
+        `to review and trust them, or pass --trust-workspace.`,
+    );
+    return first.servers;
   }
 
   public async ensureInitialized(onStatus?: (msg: string) => void): Promise<void> {
     if (this.initialized) return;
     this.initialized = true;
 
-    const { servers } = loadCliMcpConfig(this.cwd, this.homeDir);
+    const servers = await this.resolveServers();
     if (servers.length === 0) return;
 
     onStatus?.(`🔌 Connecting ${servers.length} MCP server(s) from mcp.json...`);
@@ -488,10 +619,9 @@ export class CliMcpManager {
     }
 
     if (confirmAction) {
-      const preview = JSON.stringify(args);
       const approved = await confirmAction({
         tool: `mcp:${binding.serverName}/${binding.remoteToolName}`,
-        summary: preview.length > 140 ? `${preview.slice(0, 140)}...` : preview,
+        summary: formatMcpArgsPreview(args),
       });
       if (!approved) {
         return {

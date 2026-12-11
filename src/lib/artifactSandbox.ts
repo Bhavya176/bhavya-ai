@@ -62,7 +62,7 @@ export function buildReactSandboxHtml(code: string): string {
   const escapedCode = JSON.stringify(processed).replace(/<\/script>/gi, "<\\/script>");
   const escapedName = JSON.stringify(componentName);
 
-  return `<!DOCTYPE html>
+  return withPreviewCsp(`<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -204,5 +204,43 @@ export function buildReactSandboxHtml(code: string): string {
     }
   </script>
 </body>
-</html>`;
+</html>`);
+}
+
+/**
+ * CSP applied to every model-generated preview document (HTML / React / SVG).
+ *
+ * Previews run in `sandbox="allow-scripts"` iframes (opaque origin, no access
+ * to the app), but without a CSP they could still beacon data out or post
+ * forms. This blocks fetch/XHR/WebSocket (`connect-src 'none'`), form posts,
+ * nested frames and <base> hijacking, while allowing the CDNs the React
+ * sandbox needs. Images may load over https so typical mock-ups render; the
+ * preview is click-to-run, so nothing loads without user action.
+ */
+export const PREVIEW_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://esm.sh https://cdn.jsdelivr.net https://unpkg.com",
+  "style-src 'unsafe-inline' https:",
+  "img-src data: blob: https:",
+  "font-src data: https:",
+  "media-src data: blob:",
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "base-uri 'none'",
+].join("; ");
+
+/**
+ * Prepends the preview CSP <meta> to an HTML document. It is inserted before
+ * any author markup (right after a leading doctype) so no injected script can
+ * run before the policy applies; an author-supplied CSP can only tighten it.
+ */
+export function withPreviewCsp(html: string): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`;
+  const doctype = html.match(/^\s*<!doctype[^>]*>/i);
+  if (doctype) {
+    return doctype[0] + meta + html.slice(doctype[0].length);
+  }
+  return meta + html;
 }

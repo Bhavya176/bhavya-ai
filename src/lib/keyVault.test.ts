@@ -4,6 +4,7 @@ import {
   E2EE_VAULT_PREFIX,
   decryptApiKey,
   decryptCloudApiKeys,
+  encodeApiKeyForCloud,
   encryptApiKey,
   isEncryptedKeyPayload,
 } from "./keyVault";
@@ -80,5 +81,27 @@ describe("keyVault (Zero-Trust E2EE PBKDF2 + AES-GCM)", () => {
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
     expect(decrypted).toBe("sk-or-v1-interop-key");
+  });
+});
+
+describe("encodeApiKeyForCloud", () => {
+  it("never returns plaintext when the vault is off or locked", async () => {
+    expect(await encodeApiKeyForCloud("gsk_plain", false, null)).toBeNull();
+    expect(await encodeApiKeyForCloud("gsk_plain", false, "a-long-passphrase")).toBeNull();
+    expect(await encodeApiKeyForCloud("gsk_plain", true, null)).toBeNull();
+  });
+
+  it("encrypts with an unlocked vault and passes existing ciphertext through", async () => {
+    const enc = await encodeApiKeyForCloud("gsk_plain", true, "a-long-passphrase");
+    expect(enc).not.toBeNull();
+    expect(isEncryptedKeyPayload(enc)).toBe(true);
+    expect(enc).not.toContain("gsk_plain");
+    expect(await encodeApiKeyForCloud(enc!, true, "a-long-passphrase")).toBe(enc);
+  });
+
+  it("rejects envelopes with absurd iteration counts", async () => {
+    const env = { v: 1, alg: "x", iter: 1_000_000_000, salt: "AA==", iv: "AA==", ct: "AA==" };
+    const payload = E2EE_VAULT_PREFIX + Buffer.from(JSON.stringify(env)).toString("base64");
+    await expect(decryptApiKey(payload, "pass")).rejects.toThrow(/invalid/i);
   });
 });

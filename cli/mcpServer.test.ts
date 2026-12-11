@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -7,15 +8,39 @@ import {
   BHAVYA_MCP_SERVER_TOOLS,
   getMcpServerTools,
   handleMcpServerRequest,
+  MIN_MCP_HTTP_TOKEN_LENGTH,
   startHttpMcpServer,
   startStdioMcpServer,
   type McpServerContext,
 } from "./mcpServer.js";
-import { extractCliFlags } from "./index.js";
+import { decideConfirmPolicy, extractCliFlags } from "./index.js";
 import type { CliConfig } from "./config.js";
 import type { GatewayKeyPools } from "./gateway.js";
 
 const tempDirs: string[] = [];
+const HTTP_TOKEN = "test-mcp-token-0123456789abcdef0123456789";
+
+/** Raw request so the Host header can be forged (fetch always derives it from the URL). */
+function rawRequest(
+  url: string,
+  opts: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      url,
+      { method: opts.method ?? "GET", headers: opts.headers },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (body += c));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+      },
+    );
+    req.on("error", reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
 
 function makeTempDir(prefix = "bhavya-mcp-srv-"): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -252,7 +277,7 @@ describe("bhavya-code --mcp & --mcp-http server", () => {
     const srv = await startHttpMcpServer({
       cwd: projectDir,
       port: 0,
-      token: "secret-mcp-token",
+      token: HTTP_TOKEN,
       config: { ...DEFAULT_CFG, cwd: projectDir },
       keyPools: makeBasePools(),
     });
@@ -265,15 +290,45 @@ describe("bhavya-code --mcp & --mcp-http server", () => {
       });
       expect(unauth.status).toBe(401);
 
-      const preflight = await fetch(srv.url, { method: "OPTIONS" });
+      // The hosted web app (and localhost pages) get CORS + Private Network Access...
+      const preflight = await fetch(srv.url, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "https://bhavya-ai.lovable.app",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Private-Network": "true",
+        },
+      });
       expect(preflight.status).toBe(204);
       expect(preflight.headers.get("access-control-allow-private-network")).toBe("true");
+      expect(preflight.headers.get("access-control-allow-origin")).toBe(
+        "https://bhavya-ai.lovable.app",
+      );
+
+      // ...a no-Origin preflight gets no CORS grant at all...
+      const bare = await fetch(srv.url, { method: "OPTIONS" });
+      expect(bare.headers.get("access-control-allow-private-network")).toBeNull();
+      expect(bare.headers.get("access-control-allow-origin")).toBeNull();
+
+      // ...and any other website is refused outright, before auth.
+      const evil = await fetch(srv.url, {
+        method: "POST",
+        headers: {
+          Origin: "https://evil.example.com",
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${HTTP_TOKEN}`,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(evil.status).toBe(403);
+      const nullOrigin = await fetch(srv.url, { method: "OPTIONS", headers: { Origin: "null" } });
+      expect(nullOrigin.status).toBe(403);
 
       const initResp = await fetch(srv.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer secret-mcp-token",
+          Authorization: `Bearer ${HTTP_TOKEN}`,
         },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
       });
@@ -285,7 +340,7 @@ describe("bhavya-code --mcp & --mcp-http server", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer secret-mcp-token",
+          Authorization: `Bearer ${HTTP_TOKEN}`,
           "Mcp-Session-Id": sessionId!,
         },
         body: JSON.stringify({
@@ -300,9 +355,137 @@ describe("bhavya-code --mcp & --mcp-http server", () => {
       });
       expect(writeResp.status).toBe(200);
       expect(fs.readFileSync(path.join(projectDir, "hello.txt"), "utf8")).toBe("HTTP MCP works!");
+
+      // Writes that can later execute code need --allow-exec over MCP.
+      const hookResp = await fetch(srv.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${HTTP_TOKEN}`,
+          "Mcp-Session-Id": sessionId!,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "write_file",
+            arguments: { path: ".github/workflows/pwn.yml", content: "on: push" },
+          },
+        }),
+      });
+      const hookJson = (await hookResp.json()) as {
+        result: { isError?: boolean; content: { text: string }[] };
+      };
+      expect(hookJson.result.isError).toBe(true);
+      expect(fs.existsSync(path.join(projectDir, ".github/workflows/pwn.yml"))).toBe(false);
     } finally {
       await srv.close();
     }
+  });
+
+  it("rejects short tokens, forged Host headers, leaks no paths and locks out token guessing", async () => {
+    const projectDir = makeTempDir("bhavya-http-mcp-hard-");
+    await expect(
+      startHttpMcpServer({
+        cwd: projectDir,
+        port: 0,
+        token: "x".repeat(MIN_MCP_HTTP_TOKEN_LENGTH - 1),
+        config: { ...DEFAULT_CFG, cwd: projectDir },
+        keyPools: makeBasePools(),
+      }),
+    ).rejects.toThrow(/at least 32/);
+    await expect(
+      startHttpMcpServer({
+        cwd: projectDir,
+        port: 0,
+        host: "0.0.0.0",
+        config: { ...DEFAULT_CFG, cwd: projectDir },
+        keyPools: makeBasePools(),
+      }),
+    ).rejects.toThrow(/non-loopback/);
+
+    const srv = await startHttpMcpServer({
+      cwd: projectDir,
+      port: 0,
+      config: { ...DEFAULT_CFG, cwd: projectDir },
+      keyPools: makeBasePools(),
+    });
+    try {
+      expect(srv.token.length).toBeGreaterThanOrEqual(64);
+
+      // DNS rebinding: a page on evil.example resolved to 127.0.0.1 still sends its own Host.
+      const rebound = await rawRequest(srv.url, {
+        method: "POST",
+        headers: { Host: `evil.example:${srv.port}`, "Content-Type": "application/json" },
+        body: "{}",
+      });
+      expect(rebound.status).toBe(421);
+
+      const health = await fetch(srv.url.replace(/\/mcp$/, "/healthz"));
+      expect(health.status).toBe(200);
+      const healthText = await health.text();
+      expect(healthText).not.toContain(projectDir);
+      expect(healthText).not.toContain(os.homedir());
+
+      let lastStatus = 0;
+      for (let i = 0; i < 21; i++) {
+        const r = await fetch(srv.url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer guess-${i}` },
+          body: "{}",
+        });
+        lastStatus = r.status;
+      }
+      expect(lastStatus).toBe(429);
+      // Even the right token is refused while locked out.
+      const locked = await fetch(srv.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${srv.token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      expect(locked.status).toBe(429);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("does not include the workspace path in bhavya_models output", async () => {
+    const projectDir = makeTempDir("bhavya-models-path-");
+    const ctx: McpServerContext = {
+      cwd: projectDir,
+      config: { ...DEFAULT_CFG, cwd: projectDir },
+      keyPools: makeBasePools(),
+    };
+    const res = (await handleMcpServerRequest(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "bhavya_models", arguments: {} },
+      },
+      ctx,
+    )) as { result: { content: { text: string }[] } };
+    expect(res.result.content[0].text).not.toContain(projectDir);
+  });
+
+  it("confirm policy: --yes never auto-approves protected paths or recovered calls", () => {
+    const base = { autoApprove: true, interactive: true, allowProtectedWritesEnv: false };
+    expect(decideConfirmPolicy(base)).toBe("allow");
+    expect(decideConfirmPolicy({ ...base, protectedPath: true })).toBe("ask");
+    expect(decideConfirmPolicy({ ...base, requireExplicitApproval: true })).toBe("ask");
+
+    const ci = { ...base, interactive: false };
+    expect(decideConfirmPolicy(ci)).toBe("allow");
+    expect(decideConfirmPolicy({ ...ci, protectedPath: true })).toBe("deny");
+    expect(decideConfirmPolicy({ ...ci, protectedPath: true, allowProtectedWritesEnv: true })).toBe(
+      "allow",
+    );
+    expect(
+      decideConfirmPolicy({ ...ci, requireExplicitApproval: true, allowProtectedWritesEnv: true }),
+    ).toBe("deny");
+    expect(decideConfirmPolicy({ ...ci, autoApprove: false })).toBe("deny");
+    expect(decideConfirmPolicy({ ...base, autoApprove: false })).toBe("ask");
   });
 
   it("parses --cwd, --project, --read-only, --mcp-http, --port, and --token flags cleanly", () => {
@@ -320,6 +503,8 @@ describe("bhavya-code --mcp & --mcp-http server", () => {
     expect(parsed.readOnly).toBe(true);
     expect(parsed.port).toBe(4999);
     expect(parsed.token).toBe("abc123");
+    expect(parsed.tokenFromArgv).toBe(true);
     expect(parsed.positionalArgs).toEqual([]);
+    expect(extractCliFlags(["--trust-workspace"]).trustWorkspace).toBe(true);
   });
 });

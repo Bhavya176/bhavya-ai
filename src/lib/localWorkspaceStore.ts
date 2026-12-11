@@ -1,5 +1,11 @@
 import { create } from "zustand";
 import { computeCompactDiff } from "./workspaceDiff";
+import { normalizeWorkspacePath, validateWorkspacePath } from "./workspacePathPolicy";
+export {
+  normalizeWorkspacePath,
+  validateWorkspacePath,
+  findSensitiveWorkspaceSegment,
+} from "./workspacePathPolicy";
 
 declare global {
   interface Window {
@@ -104,40 +110,6 @@ async function crawlDirectory(
   return results.sort();
 }
 
-function validateWorkspaceParts(filePath: string): { parts: string[]; fileName: string } {
-  if (filePath.split(/[/\\]/).includes("..")) {
-    throw new Error(
-      "Security Error: Access denied. Path cannot contain parent directory traversal ('..').",
-    );
-  }
-
-  const parts = filePath.replace(/^[./\\]+/, "").split(/[/\\]/);
-  const fileName = parts.pop();
-  if (!fileName) {
-    throw new Error("Invalid file path specified.");
-  }
-
-  const SENSITIVE_NAMES = new Set([
-    ".env",
-    ".git",
-    ".ssh",
-    "id_rsa",
-    "id_ed25519",
-    ".npmrc",
-    ".aws",
-    ".bhavya-code.env",
-    ".bhavya-code.auth.json",
-  ]);
-  for (const part of [...parts, fileName]) {
-    const lower = part.toLowerCase();
-    if (SENSITIVE_NAMES.has(lower) || (lower.startsWith(".env") && !lower.endsWith(".example"))) {
-      throw new Error(`Security Error: Access to sensitive file '${part}' is prohibited.`);
-    }
-  }
-
-  return { parts, fileName };
-}
-
 async function resolveFileHandle(
   rootHandle: FileSystemDirectoryHandle,
   filePath: string,
@@ -147,7 +119,7 @@ async function resolveFileHandle(
   parentDir: FileSystemDirectoryHandle;
   fileName: string;
 }> {
-  const { parts, fileName } = validateWorkspaceParts(filePath);
+  const { parts, fileName } = validateWorkspacePath(filePath);
   let currentDir = rootHandle;
   for (const part of parts) {
     if (!part || part === ".") continue;
@@ -329,7 +301,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       throw new Error("No local project folder is connected.");
     }
 
-    const cleanPath = filePath.replace(/^[./\\]+/, "");
+    const cleanPath = normalizeWorkspacePath(filePath);
     let beforeContent: string | null = null;
     try {
       const existing = await resolveFileHandle(handle, cleanPath, false);
@@ -382,7 +354,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       throw new Error("No local project folder is connected.");
     }
 
-    const cleanPath = filePath.replace(/^[./\\]+/, "");
+    const cleanPath = normalizeWorkspacePath(filePath);
     const { fileHandle } = await resolveFileHandle(handle, cleanPath, false);
     const file = await fileHandle.getFile();
     const originalContent = await file.text();

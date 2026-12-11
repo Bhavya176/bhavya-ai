@@ -9,6 +9,13 @@ export interface ObservabilityConfig {
   modelId: string;
   userId?: string | null;
   conversationId?: string;
+  /**
+   * True only when the request spends a server-owned key. Requests made with a
+   * user's own (BYOK) key are never routed through or tagged for third-party
+   * observability: that would hand the user's key and prompts to Helicone.
+   * Defaults to false (safe) when omitted.
+   */
+  usingServerKey?: boolean;
 }
 
 export interface TelemetryEvent {
@@ -34,7 +41,7 @@ export function injectObservabilityHeaders(
 
   // 1. Helicone Integration (only when routed through Helicone proxy)
   const heliconeKey = process.env.HELICONE_API_KEY;
-  if (heliconeKey && config.provider === "openrouter") {
+  if (heliconeKey && config.usingServerKey === true && config.provider === "openrouter") {
     result["Helicone-Auth"] = `Bearer ${heliconeKey.trim()}`;
     result["Helicone-User-Id"] = config.userId || "anonymous";
     result["Helicone-Property-App"] = "Bhavya-AI";
@@ -51,9 +58,13 @@ export function injectObservabilityHeaders(
 /**
  * Rewrites the upstream URL if Helicone gateway routing is enabled.
  */
-export function getObservabilityUrl(originalUrl: string, provider: string): string {
+export function getObservabilityUrl(
+  originalUrl: string,
+  provider: string,
+  usingServerKey = false,
+): string {
   const heliconeKey = process.env.HELICONE_API_KEY;
-  if (!heliconeKey) return originalUrl;
+  if (!heliconeKey || !usingServerKey) return originalUrl;
 
   // Helicone provides dedicated zero-latency endpoints for major providers
   if (provider === "openrouter") {

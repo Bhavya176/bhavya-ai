@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { getClientIp, takeRateLimit } from "./serverRateLimit";
 
 describe("getClientIp", () => {
-  it("prefers cf-connecting-ip, then x-real-ip, then rightmost x-forwarded-for", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("prefers cf-connecting-ip over forwarding headers", () => {
     const withCf = new Request("https://example.com", {
       headers: {
         "cf-connecting-ip": "203.0.113.9",
@@ -10,13 +12,20 @@ describe("getClientIp", () => {
       },
     });
     expect(getClientIp(withCf)).toBe("203.0.113.9");
+  });
 
-    const withSpoofedXff = new Request("https://example.com", {
-      headers: {
-        "x-forwarded-for": "1.2.3.4, 203.0.113.55",
-      },
+  it("ignores caller-controlled forwarding headers unless TRUST_PROXY_HEADERS=1", () => {
+    const spoofed = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "1.2.3.4, 203.0.113.55", "x-real-ip": "9.9.9.9" },
     });
-    expect(getClientIp(withSpoofedXff)).toBe("203.0.113.55");
+    expect(getClientIp(spoofed)).toBe("anonymous");
+
+    vi.stubEnv("TRUST_PROXY_HEADERS", "1");
+    expect(getClientIp(spoofed)).toBe("9.9.9.9");
+    const xffOnly = new Request("https://example.com", {
+      headers: { "x-forwarded-for": "1.2.3.4, 203.0.113.55" },
+    });
+    expect(getClientIp(xffOnly)).toBe("203.0.113.55");
   });
 });
 

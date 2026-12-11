@@ -3,6 +3,7 @@
 // Called by daily scheduler or triggered on-demand from Settings.
 
 import { createFileRoute } from "@tanstack/react-router";
+import { isAnonDevBypassEnabled, timingSafeEqualString } from "@/lib/http";
 
 interface ORModel {
   id: string;
@@ -46,11 +47,11 @@ async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
 
-  // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
-  // or strictly in local development (when no secret is configured).
-  const isDev = process.env.NODE_ENV === "development";
-  const hasValidSecret = Boolean(secret) && provided === secret;
-  const isAuthorized = hasValidSecret || (!secret && isDev);
+  // Allow only with the hook secret, or in local development (explicit opt-in,
+  // loopback host) when no secret is configured.
+  const hasValidSecret =
+    Boolean(secret) && typeof provided === "string" && timingSafeEqualString(provided, secret!);
+  const isAuthorized = hasValidSecret || (!secret && isAnonDevBypassEnabled(request));
 
   if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
@@ -135,10 +136,8 @@ async function handler({ request }: { request: Request }) {
       at: new Date().toISOString(),
     });
   } catch (e) {
-    return Response.json(
-      { ok: false, error: e instanceof Error ? e.message : "unknown" },
-      { status: 500 },
-    );
+    console.error("[refresh-models] failed:", e);
+    return Response.json({ ok: false, error: "refresh_failed" }, { status: 500 });
   }
 }
 

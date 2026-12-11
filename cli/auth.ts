@@ -7,6 +7,9 @@ import { createClient } from "@supabase/supabase-js";
 import { saveGlobalKey } from "./config.js";
 
 const E2EE_VAULT_PREFIX = "bhavya-e2ee-v1:";
+/** Same bounds as the web vault (src/lib/keyVault.ts): reject CPU-exhaustion payloads (L7). */
+export const MIN_E2EE_PBKDF2_ITERATIONS = 10_000;
+export const MAX_E2EE_PBKDF2_ITERATIONS = 5_000_000;
 
 export function decryptE2EEKeyNode(payload: string, passphrase: string): string {
   if (!payload.startsWith(E2EE_VAULT_PREFIX)) return payload;
@@ -20,6 +23,13 @@ export function decryptE2EEKeyNode(payload: string, passphrase: string): string 
   };
   if (env.v !== 1 || !env.salt || !env.iv || !env.ct || typeof env.iter !== "number") {
     throw new Error("Unsupported E2EE key payload.");
+  }
+  if (
+    !Number.isInteger(env.iter) ||
+    env.iter < MIN_E2EE_PBKDF2_ITERATIONS ||
+    env.iter > MAX_E2EE_PBKDF2_ITERATIONS
+  ) {
+    throw new Error("Unsupported E2EE key payload (iteration count out of range).");
   }
   const salt = Buffer.from(env.salt, "base64");
   const iv = Buffer.from(env.iv, "base64");
@@ -181,9 +191,13 @@ export async function loginWithSupabase(
         else if (provider === "mistral") envVar = "MISTRAL_API_KEY";
 
         if (envVar) {
-          saveGlobalKey(envVar, resolvedKey);
-          syncedCount++;
-          syncedProviders.push(provider);
+          try {
+            saveGlobalKey(envVar, resolvedKey);
+            syncedCount++;
+            syncedProviders.push(provider);
+          } catch {
+            // Malformed key (e.g. embedded newline) — skip it rather than corrupt the env file.
+          }
         }
       }
     }

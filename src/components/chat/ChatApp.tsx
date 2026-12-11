@@ -66,6 +66,8 @@ import { webSearch, formatSearchContext, hitsToCitations } from "@/lib/webSearch
 import { logUsage } from "@/lib/usageStore";
 import { celebrateOnce } from "@/lib/celebrate";
 import { CommandPalette } from "./CommandPalette";
+import { ApprovalDialogHost } from "./ApprovalDialogHost";
+import { requestMemoryApproval } from "@/lib/toolApproval";
 import { PullToRefresh } from "./PullToRefresh";
 import type {
   ChatMessage,
@@ -200,6 +202,10 @@ export function ChatApp() {
   }, [createConversation]);
 
   // Handle "Ask Bhavya" prefill from the browser extension: /?ask=<text>
+  //
+  // Security: any website can link to /?ask=..., so URL-sourced text is only
+  // PREFILLED into the composer of a fresh chat — never auto-sent and never
+  // executed as a slash command. The user reviews it and presses send.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const url = new URL(window.location.href);
@@ -207,16 +213,11 @@ export function ChatApp() {
     if (!ask) return;
     url.searchParams.delete("ask");
     window.history.replaceState({}, "", url.toString());
-    // Defer so an active conversation exists.
+    const text = ask.slice(0, 20_000);
     setTimeout(() => {
-      const a = useChatStore.getState();
-      let id = a.activeId;
-      if (!id) {
-        a.createConversation();
-        id = useChatStore.getState().activeId;
-      }
-      if (!id) return;
-      void handleSendRef.current?.(ask);
+      useChatStore.getState().createConversation();
+      setDraftPrompt(text);
+      toast.info("Text from a link was added to the message box. Review it before sending.");
     }, 50);
   }, []);
 
@@ -421,6 +422,7 @@ export function ChatApp() {
                 mcpBundle.hasMcpTool(name) ? mcpBundle.executeMcpTool(name, argsJson, sig) : null
             : undefined,
         signal: attemptSignal ?? ctrl.signal,
+        approvalScope: conversationId,
         onDelta: sink.onDelta,
         onReasoning: sink.onReasoning,
         onImage: sink.onImage,
@@ -776,11 +778,17 @@ export function ChatApp() {
   ) => {
     if (!active) return;
 
-    // /remember slash-intercept: capture a persistent fact.
-    const rememberMatch = content.trim().match(/^\/remember\s+(.+)$/i);
+    // /remember slash-intercept: capture a persistent fact. Memory is injected
+    // into every future system prompt, so each write needs explicit confirmation.
+    const rememberMatch = content.trim().match(/^\/remember\s+([\s\S]+)$/i);
     if (rememberMatch) {
-      addMemoryFact(rememberMatch[1].trim());
-      toast.success("Saved to memory");
+      const fact = rememberMatch[1].trim();
+      if (await requestMemoryApproval(fact)) {
+        addMemoryFact(fact);
+        toast.success("Saved to memory");
+      } else {
+        toast.info("Not saved to memory");
+      }
       return;
     }
 
@@ -1272,6 +1280,8 @@ export function ChatApp() {
         onOpenSettings={() => setAppSettingsOpen(true)}
         onOpenSearch={() => setSearchDialogOpen(true)}
       />
+
+      <ApprovalDialogHost />
 
       {voiceOpen && (
         <Suspense fallback={null}>

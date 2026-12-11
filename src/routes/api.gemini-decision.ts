@@ -5,7 +5,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { buildDecisionRoutePayload, GEMINI_DECISIONS_URL } from "@/lib/geminiDecision";
 import { getClientIp } from "@/lib/serverRateLimit";
-import { jsonResponse as json, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import {
+  enforceDailyQuota,
+  envLimit,
+  jsonResponse as json,
+  rateLimitResponse,
+  readUserApiKey,
+  requireApiAuth,
+} from "@/lib/http";
 
 const decisionRequestSchema = z.object({
   prompt: z.string().min(1).max(6000),
@@ -15,7 +22,7 @@ export const Route = createFileRoute("/api/gemini-decision")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = request.headers.get("x-user-api-key")?.trim() || "";
+        const userKey = readUserApiKey(request);
         const auth = await requireApiAuth(request, {
           message: "Sign in or add a Gemini API key to use Gemini Decisions.",
         });
@@ -47,6 +54,17 @@ export const Route = createFileRoute("/api/gemini-decision")({
         const apiKey = userKey || process.env.GEMINI_API_KEY || "";
         if (!apiKey) {
           return json({ error: "Missing GEMINI_API_KEY" }, 503);
+        }
+
+        if (!userKey) {
+          const quota = await enforceDailyQuota(
+            request,
+            userId,
+            "decision",
+            envLimit("DAILY_DECISION_LIMIT", 500),
+            "routing decisions",
+          );
+          if (quota) return quota;
         }
 
         try {

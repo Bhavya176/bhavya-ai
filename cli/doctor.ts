@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { isModelCompatibleWithProvider, loadConfig, type CliProvider } from "./config.js";
 import { loadGatewayKeyPools } from "./gateway.js";
 import { getLoggedInUser } from "./auth.js";
+import { DEFAULT_PACKAGE_DIR, isWorkspaceAllowedKey } from "./envLayers.js";
 
 export interface DoctorCheckResult {
   nodeVersion: string;
@@ -17,6 +17,9 @@ export interface DoctorCheckResult {
   envFiles: Array<{ label: string; path: string; exists: boolean; securePermissions: boolean }>;
   providerKeyCounts: Record<CliProvider, number>;
   shadowedKeys: Array<{ key: string; activeSource: string; shadowedIn: string[] }>;
+  /** Settings found in the workspace .env that are ignored (provider/model/endpoint). */
+  ignoredWorkspaceKeys: string[];
+  warnings: string[];
 }
 
 function readEnvKeysOnly(filePath: string): string[] {
@@ -39,11 +42,12 @@ function readEnvKeysOnly(filePath: string): string[] {
 export function collectDoctorReport(cwd = process.cwd()): DoctorCheckResult {
   const config = loadConfig(cwd);
   const pools = loadGatewayKeyPools(cwd);
-  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const packageDir = DEFAULT_PACKAGE_DIR;
 
+  // Listed in precedence order (highest first), after the shell environment.
   const candidateFiles = [
-    { label: "package .env", path: path.join(packageDir, ".env") },
     { label: "~/.bhavya-code.env", path: path.join(os.homedir(), ".bhavya-code.env") },
+    { label: "package .env", path: path.join(packageDir, ".env") },
     { label: "workspace .env", path: path.join(cwd, ".env") },
   ];
 
@@ -65,11 +69,24 @@ export function collectDoctorReport(cwd = process.cwd()): DoctorCheckResult {
     (Object.keys(pools) as CliProvider[]).map((p) => [p, pools[p]?.length ?? 0]),
   ) as Record<CliProvider, number>;
 
-  // Detect shadowed keys across env layers / shell process.env
+  // Detect shadowed keys across env layers / shell process.env.
+  // Precedence: shell > ~/.bhavya-code.env > package .env > workspace .env (API keys only).
   const keyAppearances = new Map<string, string[]>();
+  const ignoredWorkspaceKeys: string[] = [];
+  const samePackageAndWorkspace = path.resolve(packageDir) === path.resolve(cwd);
   for (const ef of envFiles) {
+    if (ef.label === "workspace .env" && samePackageAndWorkspace) continue;
     for (const k of readEnvKeysOnly(ef.path)) {
-      if (!k.endsWith("_API_KEY") && k !== "BHAVYA_PROVIDER" && k !== "BHAVYA_MODEL") continue;
+      const relevant =
+        k.endsWith("_API_KEY") ||
+        k === "BHAVYA_PROVIDER" ||
+        k === "BHAVYA_MODEL" ||
+        k === "ORCAROUTER_BASE_URL";
+      if (!relevant) continue;
+      if (ef.label === "workspace .env" && !isWorkspaceAllowedKey(k)) {
+        ignoredWorkspaceKeys.push(k);
+        continue;
+      }
       const list = keyAppearances.get(k) ?? [];
       list.push(ef.label);
       keyAppearances.set(k, list);
@@ -79,8 +96,8 @@ export function collectDoctorReport(cwd = process.cwd()): DoctorCheckResult {
   for (const [key, sources] of keyAppearances.entries()) {
     const inProcess = Boolean(process.env[key]);
     if (inProcess || sources.length > 1) {
-      const activeSource = inProcess ? "shell process.env" : sources[sources.length - 1];
-      const shadowedIn = inProcess ? sources : sources.slice(0, -1);
+      const activeSource = inProcess ? "shell process.env" : sources[0];
+      const shadowedIn = inProcess ? sources : sources.slice(1);
       shadowedKeys.push({ key, activeSource, shadowedIn });
     }
   }
@@ -97,6 +114,8 @@ export function collectDoctorReport(cwd = process.cwd()): DoctorCheckResult {
     envFiles,
     providerKeyCounts,
     shadowedKeys,
+    ignoredWorkspaceKeys,
+    warnings: config.warnings ?? [],
   };
 }
 
@@ -121,6 +140,16 @@ export function formatDoctorReport(report: DoctorCheckResult): string {
   lines.push("", "Provider Key Pools:");
   for (const [provider, count] of Object.entries(report.providerKeyCounts)) {
     lines.push(`  - ${provider}: ${count} key(s)`);
+  }
+  if (report.ignoredWorkspaceKeys.length > 0) {
+    lines.push(
+      "",
+      `Ignored in workspace .env (a repository cannot set these): ${report.ignoredWorkspaceKeys.join(", ")}`,
+    );
+  }
+  if (report.warnings.length > 0) {
+    lines.push("", "Warnings:");
+    for (const w of report.warnings) lines.push(`  - ${w}`);
   }
   if (report.shadowedKeys.length > 0) {
     lines.push("", "Shadowed Configuration Keys (highest precedence wins):");

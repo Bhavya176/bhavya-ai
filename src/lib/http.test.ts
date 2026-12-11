@@ -9,8 +9,11 @@ import { getAuthenticatedUserId } from "./serverAuth";
 
 const mockedAuth = vi.mocked(getAuthenticatedUserId);
 
-function makeRequest(headers: Record<string, string> = {}): Request {
-  return new Request("https://example.com/api/test", { headers });
+function makeRequest(
+  headers: Record<string, string> = {},
+  url = "https://example.com/api/test",
+): Request {
+  return new Request(url, { headers });
 }
 
 afterEach(() => {
@@ -86,18 +89,41 @@ describe("requireApiAuth", () => {
     expect(response!.status).toBe(401);
   });
 
-  it("allows anonymous access only when NODE_ENV is explicitly development", async () => {
+  it("enforces auth in development without the explicit opt-in (e.g. Lovable preview)", async () => {
     vi.stubEnv("NODE_ENV", "development");
     mockedAuth.mockResolvedValue(null);
-    const { userId, response } = await requireApiAuth(makeRequest());
+    const { response } = await requireApiAuth(makeRequest({}, "http://localhost:8080/api/test"));
+    expect(response!.status).toBe(401);
+  });
+
+  it("enforces auth for non-loopback hosts even with the dev opt-in", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("BHAVYA_ALLOW_ANON_DEV", "1");
+    mockedAuth.mockResolvedValue(null);
+    const { response } = await requireApiAuth(
+      makeRequest({}, "https://id-preview--abc.lovable.app/api/test"),
+    );
+    expect(response!.status).toBe(401);
+  });
+
+  it("allows anonymous access only for local dev with the explicit opt-in", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("BHAVYA_ALLOW_ANON_DEV", "1");
+    mockedAuth.mockResolvedValue(null);
+    const { userId, response } = await requireApiAuth(
+      makeRequest({}, "http://localhost:8080/api/test"),
+    );
     expect(userId).toBeNull();
     expect(response).toBeNull();
   });
 
   it("still enforces `always` routes in development", async () => {
     vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("BHAVYA_ALLOW_ANON_DEV", "1");
     mockedAuth.mockResolvedValue(null);
-    const { response } = await requireApiAuth(makeRequest(), { always: true });
+    const { response } = await requireApiAuth(makeRequest({}, "http://localhost:8080/api/test"), {
+      always: true,
+    });
     expect(response).not.toBeNull();
     expect(response!.status).toBe(401);
   });
@@ -108,5 +134,25 @@ describe("requireApiAuth", () => {
     const { response } = await requireApiAuth(makeRequest(), { message: "Custom message" });
     const body = await response!.json();
     expect(body.error).toBe("Custom message");
+  });
+});
+
+describe("timingSafeEqualString", () => {
+  it("compares secrets exactly", async () => {
+    const { timingSafeEqualString } = await import("./http");
+    expect(timingSafeEqualString("s3cret-value", "s3cret-value")).toBe(true);
+    expect(timingSafeEqualString("s3cret-value", "s3cret-valuf")).toBe(false);
+    expect(timingSafeEqualString("short", "short-but-longer")).toBe(false);
+    expect(timingSafeEqualString("", "x")).toBe(false);
+  });
+});
+
+describe("redactUpstreamDetail", () => {
+  it("removes bearer tokens and provider keys", async () => {
+    const { redactUpstreamDetail } = await import("./http");
+    const out = redactUpstreamDetail(
+      "bad Bearer abc.def-123 key=AIzaSyXXXXXXXXXX token=zzz gsk_ABCDEFGH12345",
+    );
+    expect(out).not.toMatch(/abc\.def|AIzaSy|zzz|gsk_ABCDEFGH/);
   });
 });

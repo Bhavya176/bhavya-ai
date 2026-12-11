@@ -10,6 +10,14 @@ import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
 
 const GH = "https://api.github.com";
 
+/** Percent-encodes each path segment so `?`, `#` or `%2e` can't alter the request. */
+function encodeRepoPath(p: string): string {
+  return p
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+}
+
 interface GitHubRepository {
   default_branch?: string;
   html_url?: string;
@@ -123,7 +131,7 @@ async function fetchTextFile(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const r = await fetch(
-      `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${path}`,
+      `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(branch)}/${encodeRepoPath(path)}`,
       {
         headers: { "User-Agent": "bhavya-ai-repo-inspector" },
         signal: controller.signal,
@@ -213,11 +221,8 @@ export const Route = createFileRoute("/api/github-repo")({
             );
           }
           if (!metaRes.ok) {
-            const t = await metaRes.text();
-            return jsonResponse(
-              { error: `GitHub error ${metaRes.status}: ${t.slice(0, 300)}` },
-              502,
-            );
+            console.error(`[github-repo] GitHub ${metaRes.status}`);
+            return jsonResponse({ error: `GitHub error ${metaRes.status}` }, 502);
           }
 
           const meta = (await metaRes.json()) as GitHubRepository & {
@@ -238,7 +243,13 @@ export const Route = createFileRoute("/api/github-repo")({
 
           if (action === "file") {
             const p = String(body.path || "").replace(/^\/+/, "");
-            if (!p || p.includes("..") || p.includes("\\")) {
+            if (
+              !p ||
+              p.length > 1000 ||
+              p.split("/").some((seg) => seg === ".." || seg === ".") ||
+              // eslint-disable-next-line no-control-regex
+              /[\\\u0000-\u001f]/.test(p)
+            ) {
               return jsonResponse({ error: "Invalid repository file path." }, 400);
             }
             const f = await fetchTextFile(owner, repo, branch, p, maxChars);
@@ -247,7 +258,9 @@ export const Route = createFileRoute("/api/github-repo")({
           }
 
           // Tree (recursive, may be truncated by GitHub)
-          const treeRes = await ghGet(`repos/${owner}/${repo}/git/trees/${branch}?recursive=1`);
+          const treeRes = await ghGet(
+            `repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+          );
           let files: string[] = [];
           let treeTruncated = false;
           if (treeRes.ok) {
@@ -311,7 +324,8 @@ export const Route = createFileRoute("/api/github-repo")({
             manifests,
           });
         } catch (e) {
-          return jsonResponse({ error: `Error: ${(e as Error).message}` }, 500);
+          console.error("[github-repo] error:", e);
+          return jsonResponse({ error: "Repository lookup failed" }, 500);
         }
       },
     },

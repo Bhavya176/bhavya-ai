@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
+    "typecheck:cli": "tsc -p tsconfig.cli.json --noEmit",
     "test": "vitest run",
     "code": "node ./bin/bhavya-code.js"
   },
@@ -110,5 +111,8 @@
     "typescript-eslint": "^8.56.1",
     "vite": "^7.3.1",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "dompurify": "^3.5.1"
   }
 }

@@ -6,6 +6,7 @@ import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { ExternalLink } from "lucide-react";
 import { CodeBlock } from "./CodeBlock";
+import { MarkdownImage } from "./MarkdownImage";
 import { isSafeMarkdownUrl } from "@/lib/ssrfGuard";
 
 interface MarkdownProps {
@@ -42,6 +43,14 @@ function MarkdownInner({ content, streaming }: MarkdownProps) {
           [rehypeHighlight, { ignoreMissing: true }],
         ]}
         components={{
+          // Security: remote images are click-to-load (no zero-click beacons).
+          img: ({ src, alt, title }) => (
+            <MarkdownImage
+              src={typeof src === "string" ? src : undefined}
+              alt={alt}
+              title={title}
+            />
+          ),
           a: ({ href, children, ...props }) => {
             if (!isSafeMarkdownUrl(href)) {
               return (

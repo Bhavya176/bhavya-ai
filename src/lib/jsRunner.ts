@@ -1,8 +1,13 @@
-// Runs untrusted JavaScript inside a sandboxed Web Worker.
-// The worker has NO DOM access and NO network access (we never give it fetch).
-// We expose a tiny console proxy and capture the last expression's value.
+// Runs untrusted JavaScript inside a dedicated Web Worker.
+//
+// Isolation is BEST-EFFORT: the worker has no DOM, its storage APIs are
+// removed, and the common network APIs (fetch, XHR, WebSocket, EventSource,
+// WebTransport, importScripts) are neutralised, and code using dynamic
+// import()/eval is refused. A determined script could still find a way to
+// make a request (e.g. via the Function constructor), so this must NOT be
+// treated as a hard network boundary. Do not pass secrets into it.
 
-const WORKER_SOURCE = `
+export const JS_RUNNER_WORKER_SOURCE = `
 self.onmessage = async (ev) => {
   const { code, timeoutMs } = ev.data || {};
   const logs = [];
@@ -27,7 +32,10 @@ self.onmessage = async (ev) => {
     "fetch",
     "XMLHttpRequest",
     "WebSocket",
+    "EventSource",
+    "WebTransport",
     "importScripts",
+    "eval",
     "Worker",
     "indexedDB",
     "caches",
@@ -49,14 +57,23 @@ self.onmessage = async (ev) => {
   let result;
   let error = null;
   const start = Date.now();
+  if (/\\bimport\\s*\\(/.test(code) || /\\beval\\s*\\(/.test(code)) {
+    realPostMessage({
+      logs,
+      result: "undefined",
+      error: "Dynamic import() and eval() are not allowed in the sandbox.",
+      durationMs: 0,
+    });
+    return;
+  }
   try {
     // Wrap as async to allow await + return last expression.
     const fn = new Function(
-      "console","fetch","XMLHttpRequest","WebSocket","importScripts","Worker","indexedDB","postMessage",
+      "console","fetch","XMLHttpRequest","WebSocket","EventSource","WebTransport","importScripts","Worker","indexedDB","postMessage","eval",
       "return (async () => { " + code + " \\n })();"
     );
     result = await Promise.race([
-      fn(proxyConsole, undefined, undefined, undefined, undefined, undefined, undefined, undefined),
+      fn(proxyConsole, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined),
       new Promise((_, rej) => setTimeout(() => rej(new Error("Timeout after " + timeoutMs + "ms")), timeoutMs)),
     ]);
   } catch (e) {
@@ -89,7 +106,7 @@ export async function runJavaScriptSandboxed(code: string, timeoutMs = 3000): Pr
   return new Promise((resolve) => {
     let worker: Worker | null = null;
     try {
-      const blob = new Blob([WORKER_SOURCE], { type: "application/javascript" });
+      const blob = new Blob([JS_RUNNER_WORKER_SOURCE], { type: "application/javascript" });
       const url = URL.createObjectURL(blob);
       worker = new Worker(url);
       const cleanup = () => {

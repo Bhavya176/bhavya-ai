@@ -9,6 +9,11 @@ import { loadDocumentChunks } from "./documentRAGStore";
 import { parseRetryAfterSeconds, useProviderQuotaStore } from "./providerQuota";
 import { useSettingsStore } from "./settingsStore";
 import { rescueInlineToolCalls, toRescueSpecs } from "./toolCallRescue";
+import {
+  requestToolApproval,
+  toolProducesUntrustedContent,
+  toolRequiresApproval,
+} from "./toolApproval";
 import { compressSystemPrompt } from "./promptCompression";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "./reasoningControl";
 import { isLoopbackEndpointUrl } from "./ssrfGuard";
@@ -61,6 +66,70 @@ export interface StreamChatParams {
   onReasoning?: (chunk: string) => void;
   /** Optional wall-clock Time-To-First-Byte budget (ms) before aborting slow streams for fallback. */
   ttfbTimeoutMs?: number;
+  /**
+   * Scope for "allow this tool for this chat" approvals (normally the
+   * conversation id). Side-effecting tool calls always go through the
+   * user-approval gate; this only controls how a remembered "allow" is keyed.
+   */
+  approvalScope?: string;
+}
+
+/**
+ * True when the conversation already contains content an attacker could have
+ * influenced (web search context, attached/RAG documents, earlier tool output).
+ */
+export function conversationHasUntrustedContent(
+  messages: ChatMessage[],
+  searchContext?: string,
+): boolean {
+  if (searchContext && searchContext.trim()) return true;
+  return messages.some((m) => (m.files?.length ?? 0) > 0 || (m.toolInvocations?.length ?? 0) > 0);
+}
+
+export interface GatedToolCall {
+  id: string;
+  name: string;
+  argsJson: string;
+}
+
+export interface ToolGateContext {
+  offeredToolNames: ReadonlySet<string>;
+  untrustedContext: boolean;
+  approvalScope: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Security gate applied before any model-requested tool runs:
+ *  1. tools that were not offered for this request are never executed;
+ *  2. side-effecting tools (writes, commands, MCP, egress after untrusted
+ *     content) require explicit user approval.
+ * Returns `null` when the call may run, or a refusal result for the model.
+ */
+export async function gateToolCall(
+  tc: GatedToolCall,
+  ctx: ToolGateContext,
+  approve: typeof requestToolApproval = requestToolApproval,
+): Promise<ExtraToolExecResult | null> {
+  if (!ctx.offeredToolNames.has(tc.name)) {
+    return {
+      ok: false,
+      output: `Tool '${tc.name}' was not offered for this request and was not executed.`,
+      display: `⛔ blocked ${tc.name} (not offered)`,
+    };
+  }
+  if (!toolRequiresApproval(tc.name, { untrustedContext: ctx.untrustedContext })) return null;
+  const approved = await approve(
+    { toolName: tc.name, argsJson: tc.argsJson, scope: ctx.approvalScope },
+    ctx.signal,
+  );
+  if (approved) return null;
+  return {
+    ok: false,
+    output:
+      "The user declined this tool call. Do not retry it; continue without it or ask the user how to proceed.",
+    display: `✋ declined ${tc.name}`,
+  };
 }
 
 export const DEFAULT_TTFB_TIMEOUT_MS = 18_000;
@@ -1004,6 +1073,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     onReasoning,
     messages,
     ttfbTimeoutMs,
+    approvalScope,
   } = params;
 
   // Imagen models don't speak OpenAI-compatible chat — route them to the
@@ -1062,6 +1132,16 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   let continuations = 0;
   const mergedTools = [...(enableTools ? TOOL_DEFS : []), ...(extraTools ?? [])];
   const hasTools = mergedTools.length > 0 && !isAgentModel;
+  // Only tools actually sent to the model for this request may ever run.
+  const offeredToolNames = new Set<string>(
+    hasTools
+      ? mergedTools
+          .map((t) => (t as { function?: { name?: string } }).function?.name)
+          .filter((n): n is string => Boolean(n))
+      : [],
+  );
+  let untrustedContext = conversationHasUntrustedContent(messages, searchContext);
+  const gateScope = approvalScope || "default";
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     activeApiKey = useSettingsStore.getState().apiKeys[provider] ?? activeApiKey;
@@ -1161,10 +1241,25 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         return { ok: false, error: "Cancelled" };
       }
       onToolEvent?.({ id: tc.id, name: tc.name, argsJson: tc.argsJson, status: "running" });
-      const extraExec = onExecuteExtraTool
-        ? await onExecuteExtraTool(tc.name, tc.argsJson, signal)
-        : null;
-      const exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal));
+      const refusal = await gateToolCall(tc, {
+        offeredToolNames,
+        untrustedContext,
+        approvalScope: gateScope,
+        signal,
+      });
+      if (signal?.aborted) {
+        return { ok: false, error: "Cancelled" };
+      }
+      let exec: ExtraToolExecResult;
+      if (refusal) {
+        exec = refusal;
+      } else {
+        const extraExec = onExecuteExtraTool
+          ? await onExecuteExtraTool(tc.name, tc.argsJson, signal)
+          : null;
+        exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal));
+        if (toolProducesUntrustedContent(tc.name)) untrustedContext = true;
+      }
       if (signal?.aborted) {
         return { ok: false, error: "Cancelled" };
       }

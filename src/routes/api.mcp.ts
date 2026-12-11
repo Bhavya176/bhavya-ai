@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MCP_PROTOCOL_VERSION, parseMcpRpcResponses } from "@/lib/mcpTypes";
 import { getClientIp } from "@/lib/serverRateLimit";
 import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
-import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import { jsonResponse, rateLimitResponse, redactUpstreamDetail, requireApiAuth } from "@/lib/http";
 
 const BANNED_HEADER_NAMES = new Set([
   "host",
@@ -144,7 +144,7 @@ export const Route = createFileRoute("/api/mcp")({
           if (!upstream.ok) {
             return jsonResponse(
               {
-                error: `MCP server error (${upstream.status}): ${rawText.slice(0, 300)}`,
+                error: `MCP server error (${upstream.status}): ${redactUpstreamDetail(rawText, 300)}`,
               },
               upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502,
             );
@@ -180,7 +180,10 @@ export const Route = createFileRoute("/api/mcp")({
         } catch (err) {
           return jsonResponse(
             {
-              error: `Failed to reach MCP server: ${(err as Error).message}`,
+              error:
+                (err as Error).name === "AbortError"
+                  ? "MCP server timed out"
+                  : "Failed to reach MCP server",
             },
             502,
           );

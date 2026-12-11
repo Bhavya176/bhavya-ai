@@ -30,12 +30,17 @@ function purgeExpired(now: number) {
 }
 
 /**
- * Extract the best client IP for rate-limiting without trusting spoofable
- * leftmost `x-forwarded-for` values supplied by callers.
+ * Extract the best client IP for rate-limiting.
+ *
+ * `cf-connecting-ip` is set (and overwritten) by Cloudflare, which is where
+ * Lovable deploys. `x-real-ip` / `x-forwarded-for` are caller-controlled unless
+ * a trusted reverse proxy rewrites them, so they are only honoured when the
+ * deployment opts in with TRUST_PROXY_HEADERS=1.
  */
 export function getClientIp(request: Request): string {
   const cfIp = request.headers.get("cf-connecting-ip")?.trim();
   if (cfIp) return cfIp;
+  if (process.env.TRUST_PROXY_HEADERS !== "1") return "anonymous";
   const realIp = request.headers.get("x-real-ip")?.trim();
   if (realIp) return realIp;
   const forwarded = request.headers.get("x-forwarded-for");
