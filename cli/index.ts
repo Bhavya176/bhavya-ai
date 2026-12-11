@@ -12,7 +12,15 @@ import {
   type CliModelEntry,
 } from "./config.js";
 import { AgentSession, type AgentSessionOptions } from "./agent.js";
-import { buildProjectSummary, type ConfirmToolAction } from "./tools.js";
+import { buildProjectSummary, undoLastFileChange, type ConfirmToolAction } from "./tools.js";
+import {
+  expandCommandTemplate,
+  loadCustomCommands,
+  loadLatestSession,
+  newSessionId,
+  renderSkill,
+  saveSession,
+} from "./extensions.js";
 import { loginWithSupabase, getLoggedInUser, logoutUser } from "./auth.js";
 import { promptInteractiveModelSelect, promptInteractiveCommandSelect } from "./selector.js";
 import { startBridgeServer } from "./bridge.js";
@@ -189,6 +197,8 @@ export interface ParsedCliFlags {
   allowExec: boolean;
   /** Load workspace `.bhavya-code/mcp.json` servers without the trust prompt (this run only). */
   trustWorkspace: boolean;
+  /** Resume the most recent saved session for this folder (`--continue` / `-c`). */
+  continueSession: boolean;
   port?: number;
   token?: string;
   /** True when the token was passed on the command line (visible to other local users via `ps`). */
@@ -206,6 +216,7 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
   let readOnly = false;
   let allowExec = process.env.BHAVYA_MCP_ALLOW_EXEC === "1";
   let trustWorkspace = process.env.BHAVYA_TRUST_WORKSPACE === "1";
+  let continueSession = false;
   let port: number | undefined;
   let token = process.env.BHAVYA_MCP_TOKEN?.trim() || undefined;
   let tokenFromArgv = false;
@@ -230,6 +241,8 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
       allowExec = true;
     } else if (a === "--trust-workspace") {
       trustWorkspace = true;
+    } else if (a === "--continue" || a === "-c") {
+      continueSession = true;
     } else if (a.startsWith("--port=")) {
       const n = Number(a.slice("--port=".length));
       if (Number.isFinite(n) && n > 0) port = n;
@@ -261,6 +274,7 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
     readOnly,
     allowExec,
     trustWorkspace,
+    continueSession,
     port,
     token,
     tokenFromArgv,
@@ -414,8 +428,21 @@ export async function main() {
     mcpTrustPrompt,
     trustWorkspace: flags.trustWorkspace,
     onNotice: (msg) => console.log(`  ${c.yellow}${msg}${c.reset}`),
+    // With --yes and no --trust-workspace, a cloned repo's BHAVYA.md/skills/commands could
+    // steer auto-approved tool calls, so they are not loaded.
+    allowWorkspaceExtensions: !autoApprove || flags.trustWorkspace,
   };
-  const newSession = (cfg: CliConfig) => new AgentSession(cfg, confirmToolAction, sessionOptions);
+  /** New session for a (possibly changed) config; keeps history and modes from `prev`. */
+  const newSession = (cfg: CliConfig, prev?: AgentSession) => {
+    const s = new AgentSession(cfg, confirmToolAction, sessionOptions);
+    if (prev) {
+      s.setHistory(prev.getHistory());
+      s.planMode = prev.planMode;
+      s.setStyle(prev.style);
+      s.totalUsage = prev.totalUsage;
+    }
+    return s;
+  };
   const printConfigWarnings = (cfg: CliConfig) => {
     for (const w of cfg.warnings ?? []) {
       console.log(`${c.yellow}⚠ ${escapeForTerminal(w)}${c.reset}`);
@@ -424,12 +451,49 @@ export async function main() {
 
   let session = newSession(config);
 
+  // Streaming state: text is printed as it arrives; status lines start on a fresh line.
+  let midLine = false;
+  let stepText = "";
   const onStatus = (status: string) => {
+    if (midLine) {
+      process.stdout.write("\n");
+      midLine = false;
+    }
+    if (status.startsWith("🤔")) stepText = "";
     const safe = escapeForTerminalOutput(status);
     if (safe.startsWith("⚡")) {
       console.log(`  ${c.yellow}${safe}${c.reset}`);
     } else {
       console.log(`  ${c.dim}${safe}${c.reset}`);
+    }
+  };
+  const onText = (chunk: string) => {
+    if (!midLine && !stepText) process.stdout.write(`${c.green}●${c.reset} `);
+    stepText += chunk;
+    process.stdout.write(escapeForTerminalOutput(chunk));
+    midLine = !chunk.endsWith("\n");
+  };
+  let sessionId = newSessionId();
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  /** Runs one turn with streaming output, then prints a footer with time and tokens. */
+  const runAndPrint = async (prompt: string): Promise<void> => {
+    const start = Date.now();
+    stepText = "";
+    midLine = false;
+    const response = await session.runTurn(prompt, onStatus, onText);
+    if (midLine) process.stdout.write("\n");
+    midLine = false;
+    // Text that did not stream (step-limit notice, empty reply) is printed here.
+    if (!stepText.trim()) console.log(escapeForTerminalOutput(response));
+    const u = session.lastTurnUsage;
+    const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+    console.log(
+      `${c.dim}── ${elapsed}s · ${u.estimated ? "~" : ""}${fmt(u.prompt)} in / ${fmt(u.completion)} out tokens${u.cached ? ` (${fmt(u.cached)} cached)` : ""} · ${u.requests} request(s)${session.planMode ? " · plan mode" : ""}${c.reset}\n`,
+    );
+    try {
+      saveSession(cwd, sessionId, session.getHistory());
+    } catch {
+      /* saving is best-effort */
     }
   };
 
@@ -561,6 +625,7 @@ ${c.bold}MCP Flags:${c.reset}
 ${c.bold}Safety Flags:${c.reset}
   --yes / -y                        Auto-approve ordinary tool calls (protected paths still ask)
   --trust-workspace                 Start this repo's .bhavya-code/mcp.json servers without asking
+  --continue / -c                   Resume the last saved session for this folder
                                     (also BHAVYA_TRUST_WORKSPACE=1); default asks once per change
   BHAVYA_ALLOW_PROTECTED_WRITES=1   With --yes and no TTY, allow writes to protected paths
   BHAVYA_ALLOWED_ORIGINS=<a,b>      Extra browser origins allowed to reach local servers
@@ -674,13 +739,15 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
     }
     printConfigWarnings(config);
     console.log("");
-    const start = Date.now();
     try {
-      const response = await session.runTurn(oneShotPrompt, onStatus);
-      const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-      console.log(
-        `\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${escapeForTerminalOutput(response)}\n`,
-      );
+      if (flags.continueSession) {
+        const saved = loadLatestSession(cwd);
+        if (saved) {
+          session.setHistory(saved.messages);
+          sessionId = saved.id;
+        }
+      }
+      await runAndPrint(oneShotPrompt);
       await session.dispose();
       process.exit(0);
     } catch (err: unknown) {
@@ -723,6 +790,22 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
     console.log(`\n${c.yellow}⚠️ No API key detected.${c.reset}`);
     console.log(
       `${c.dim}Tip: Type ${c.cyan}/login${c.dim} to sign in with your Bhavya AI account and sync your keys, or type ${c.cyan}/key${c.dim} to paste one.${c.reset}`,
+    );
+  }
+
+  if (flags.continueSession) {
+    const saved = loadLatestSession(cwd);
+    if (saved) {
+      session.setHistory(saved.messages);
+      sessionId = saved.id;
+      console.log(`${c.green}Resumed last session (${saved.messages.length} messages).${c.reset}`);
+    } else {
+      console.log(`${c.dim}No saved session for this folder.${c.reset}`);
+    }
+  }
+  if (session.memory.length > 0) {
+    console.log(
+      `${c.dim}Memory:${c.reset}    ${session.memory.map((m) => escapeForTerminal(m.label)).join(", ")}`,
     );
   }
 
@@ -774,7 +857,7 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
       if (ok) {
         await session.dispose();
         config = loadConfig(cwd);
-        session = newSession(config);
+        session = newSession(config, session);
         console.log(`${c.dim}Using provider: ${config.provider} (${config.model})${c.reset}\n`);
       }
       continue;
@@ -825,7 +908,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         process.env.BHAVYA_MODEL = defaultModel;
         await session.dispose();
         config = loadConfig(cwd);
-        session = newSession(config);
+        session = newSession(config, session);
         console.log(
           `\n${c.green}✓ Switched provider to ${config.provider} (${config.model})!${c.reset}\n`,
         );
@@ -894,7 +977,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         process.env.BHAVYA_MODEL = targetModel.id;
         await session.dispose();
         config = loadConfig(cwd);
-        session = newSession(config);
+        session = newSession(config, session);
         console.log(
           `\n${c.green}✓ Switched to ${c.bold}${targetModel.label}${c.reset} ${c.dim}(${targetModel.id})${c.reset} ${c.green}via ${targetModel.provider}!${c.reset}\n`,
         );
@@ -908,6 +991,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
 
     if (activeInput === "/clear") {
       session.clearHistory();
+      sessionId = newSessionId();
       console.clear();
       printBanner();
       console.log(`${c.green}Conversation history cleared.${c.reset}\n`);
@@ -934,7 +1018,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
         }
         await session.dispose();
         config = loadConfig(cwd);
-        session = newSession(config);
+        session = newSession(config, session);
         console.log(`\n${c.green}✓ Saved ${detected.envVar} to ~/.bhavya-code.env!${c.reset}`);
         console.log(`${c.dim}Provider: ${config.provider} (${config.model})${c.reset}\n`);
       } else {
@@ -962,6 +1046,15 @@ ${c.bold}Available Commands:${c.reset}
   ${c.cyan}/logout${c.reset}   - Sign out
   ${c.cyan}/key${c.reset}      - Save or update API key manually
   ${c.cyan}/clear${c.reset}    - Clear conversation history
+  ${c.cyan}/compact${c.reset}  - Summarize history to save tokens (also automatic)
+  ${c.cyan}/cost${c.reset}     - Token usage this session and current context size
+  ${c.cyan}/plan${c.reset}     - Toggle plan mode (read-only, proposes a plan)
+  ${c.cyan}/style${c.reset}    - Toggle terse output (fewer output tokens)
+  ${c.cyan}/undo${c.reset}     - Revert the last file write/edit
+  ${c.cyan}/resume${c.reset}   - Resume the last saved session (or start with --continue)
+  ${c.cyan}/init${c.reset}     - Create BHAVYA.md project memory
+  ${c.cyan}/memory${c.reset}   - Show loaded BHAVYA.md / AGENTS.md / CLAUDE.md
+  ${c.cyan}/skills${c.reset}   - List skills and custom commands (run as /<name> [task])
   ${c.cyan}/exit${c.reset}     - Exit Bhavya Code
 
 ${c.bold}Example Tasks:${c.reset}
@@ -1010,14 +1103,129 @@ ${c.bold}Status:${c.reset}
       continue;
     }
 
+    if (activeInput === "/cost" || activeInput === "/context") {
+      const t = session.totalUsage;
+      console.log(`
+${c.bold}Tokens this session:${c.reset} ${t.estimated ? "~" : ""}${fmt(t.prompt)} in / ${fmt(t.completion)} out${t.cached ? ` (${fmt(t.cached)} cached)` : ""} · ${t.requests} request(s)
+${c.bold}Context now:${c.reset}         ~${fmt(session.estimateContextTokens())} tokens (auto-compact above ${fmt(session.contextBudget)})
+`);
+      continue;
+    }
+
+    if (activeInput === "/compact") {
+      try {
+        console.log(`${c.green}${await session.compact(onStatus)}${c.reset}\n`);
+      } catch (err) {
+        console.log(
+          `${c.red}Compact failed: ${escapeForTerminal((err as Error).message)}${c.reset}\n`,
+        );
+      }
+      continue;
+    }
+
+    if (activeInput === "/plan") {
+      session.planMode = !session.planMode;
+      console.log(
+        session.planMode
+          ? `${c.yellow}Plan mode ON: read-only tools; the agent will propose a plan. Type /plan again to execute.${c.reset}\n`
+          : `${c.green}Plan mode OFF: the agent can edit files and run commands again.${c.reset}\n`,
+      );
+      continue;
+    }
+
+    if (activeInput === "/style" || activeInput.startsWith("/style ")) {
+      const want = activeInput.slice(6).trim();
+      const next =
+        want === "terse" || want === "normal"
+          ? want
+          : session.style === "terse"
+            ? "normal"
+            : "terse";
+      session.setStyle(next);
+      console.log(`${c.green}Output style: ${next}${c.reset}\n`);
+      continue;
+    }
+
+    if (activeInput === "/undo") {
+      console.log(`${c.green}${escapeForTerminal(undoLastFileChange())}${c.reset}\n`);
+      continue;
+    }
+
+    if (activeInput === "/resume") {
+      const saved = loadLatestSession(cwd);
+      if (saved) {
+        session.setHistory(saved.messages);
+        sessionId = saved.id;
+        console.log(
+          `${c.green}Resumed last session (${saved.messages.length} messages).${c.reset}\n`,
+        );
+      } else {
+        console.log(`${c.yellow}No saved session for this folder.${c.reset}\n`);
+      }
+      continue;
+    }
+
+    if (activeInput === "/memory") {
+      console.log(
+        session.memory.length
+          ? `\n${session.memory.map((m) => `${c.cyan}${escapeForTerminal(m.label)}${c.reset} (${m.content.length} chars)`).join("\n")}\n`
+          : `${c.dim}No BHAVYA.md / AGENTS.md / CLAUDE.md loaded. Run /init to create BHAVYA.md.${c.reset}\n`,
+      );
+      continue;
+    }
+
+    if (activeInput === "/skills") {
+      const cmds = loadCustomCommands(cwd, sessionOptions.allowWorkspaceExtensions !== false);
+      console.log(
+        `\n${c.bold}Skills${c.reset} (run as /<name> [task], or the agent loads them itself):`,
+      );
+      for (const sk of session.skills) {
+        console.log(
+          `  ${c.cyan}/${escapeForTerminal(sk.name)}${c.reset} ${c.dim}[${sk.source}]${c.reset} ${escapeForTerminal(sk.description)}`,
+        );
+      }
+      if (cmds.length) {
+        console.log(`${c.bold}Custom commands:${c.reset}`);
+        for (const cm of cmds)
+          console.log(
+            `  ${c.cyan}/${escapeForTerminal(cm.name)}${c.reset} ${c.dim}[${cm.source}]${c.reset}`,
+          );
+      }
+      console.log(
+        `${c.dim}Add skills in .bhavya-code/skills/<name>/SKILL.md, commands in .bhavya-code/commands/<name>.md${c.reset}\n`,
+      );
+      continue;
+    }
+
+    let turnPrompt = activeInput;
+    if (activeInput === "/init") {
+      turnPrompt = `Create or update BHAVYA.md in the workspace root: concise project memory for an AI coding agent (≤ 60 lines). Include: what the project is, tech stack, key folders, exact commands for dev/build/lint/test, coding conventions you observe, and gotchas. Explore with get_project_summary, list_dir and outline reads first. Do not include secrets.`;
+    } else {
+      const slash = /^\/([a-z0-9][a-z0-9_-]*)(?:\s+([\s\S]*))?$/i.exec(activeInput);
+      if (slash) {
+        const name = slash[1].toLowerCase();
+        const args = (slash[2] || "").trim();
+        const skill = session.skills.find((sk) => sk.name.toLowerCase() === name);
+        const custom = loadCustomCommands(
+          cwd,
+          sessionOptions.allowWorkspaceExtensions !== false,
+        ).find((cm) => cm.name.toLowerCase() === name);
+        if (custom) {
+          turnPrompt = expandCommandTemplate(custom.template, args);
+        } else if (skill) {
+          turnPrompt = `${renderSkill(skill)}\n\nTask: ${args || "Apply this skill to the current workspace."}`;
+        } else {
+          console.log(
+            `${c.yellow}Unknown command '/${escapeForTerminal(name)}'. Type /help or /skills.${c.reset}\n`,
+          );
+          continue;
+        }
+      }
+    }
+
     try {
       console.log("");
-      const start = Date.now();
-      const response = await session.runTurn(activeInput, onStatus);
-      const elapsed = ((Date.now() - start) / 1000).toFixed(1);
-      console.log(
-        `\n${c.green}${c.bold}Bhavya Code (${elapsed}s):${c.reset}\n${escapeForTerminalOutput(response)}\n`,
-      );
+      await runAndPrint(turnPrompt);
     } catch (err: unknown) {
       console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
     }

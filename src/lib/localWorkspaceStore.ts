@@ -136,6 +136,8 @@ export interface LocalWorkspaceState {
   isConnected: boolean;
   isScanning: boolean;
   files: string[];
+  /** BHAVYA.md / AGENTS.md / CLAUDE.md from the folder root, added to the system prompt. */
+  projectMemory: { name: string; content: string } | null;
   activeFilePreview: { path: string; content: string } | null;
   editHistory: WorkspaceEditCheckpoint[];
   lastAction: {
@@ -159,6 +161,8 @@ export interface LocalWorkspaceState {
   disconnectFolder: () => void;
   rescanFiles: () => Promise<void>;
   readFile: (filePath: string) => Promise<string>;
+  /** Reads without updating UI state (used by search, which reads many files). */
+  readFileRaw: (filePath: string) => Promise<string>;
   writeFile: (
     filePath: string,
     content: string,
@@ -181,12 +185,41 @@ export interface LocalWorkspaceState {
   runBridgeCommand: (command: string) => Promise<BridgeCommandResult>;
 }
 
+const PROJECT_MEMORY_FILES = ["BHAVYA.md", "AGENTS.md", "CLAUDE.md"];
+const MAX_PROJECT_MEMORY_CHARS = 6000;
+
+/** First root-level project instruction file, capped, or null. */
+async function loadProjectMemory(
+  handle: FileSystemDirectoryHandle,
+  files: string[],
+): Promise<{ name: string; content: string } | null> {
+  for (const name of PROJECT_MEMORY_FILES) {
+    if (!files.includes(name)) continue;
+    try {
+      const { fileHandle } = await resolveFileHandle(handle, name, false);
+      const text = (await (await fileHandle.getFile()).text()).trim();
+      if (!text) continue;
+      return {
+        name,
+        content:
+          text.length > MAX_PROJECT_MEMORY_CHARS
+            ? `${text.slice(0, MAX_PROJECT_MEMORY_CHARS)}\n[… truncated]`
+            : text,
+      };
+    } catch {
+      /* unreadable: try the next name */
+    }
+  }
+  return null;
+}
+
 export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => ({
   handle: null,
   folderName: null,
   isConnected: false,
   isScanning: false,
   files: [],
+  projectMemory: null,
   activeFilePreview: null,
   editHistory: [],
   lastAction: null,
@@ -237,6 +270,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       set({
         files: fileList,
         isScanning: false,
+        projectMemory: await loadProjectMemory(handle, fileList),
       });
 
       return true;
@@ -255,6 +289,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       isConnected: false,
       isScanning: false,
       files: [],
+      projectMemory: null,
       activeFilePreview: null,
       editHistory: [],
       lastAction: null,
@@ -267,10 +302,23 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     set({ isScanning: true });
     try {
       const fileList = await crawlDirectory(handle);
-      set({ files: fileList, isScanning: false });
+      set({
+        files: fileList,
+        isScanning: false,
+        projectMemory: await loadProjectMemory(handle, fileList),
+      });
     } catch {
       set({ isScanning: false });
     }
+  },
+
+  readFileRaw: async (filePath: string) => {
+    const { handle, isConnected } = get();
+    if (!handle || !isConnected) {
+      throw new Error("No local project folder is connected.");
+    }
+    const { fileHandle } = await resolveFileHandle(handle, filePath, false);
+    return (await fileHandle.getFile()).text();
   },
 
   readFile: async (filePath: string) => {

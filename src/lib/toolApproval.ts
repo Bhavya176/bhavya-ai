@@ -28,6 +28,7 @@ export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "get_current_time",
   "list_project_files",
   "read_local_file",
+  "search_local_files",
 ]);
 
 /**
@@ -42,6 +43,7 @@ export const UNTRUSTED_SOURCE_TOOLS: ReadonlySet<string> = new Set([
   "github_file",
   "read_local_file",
   "list_project_files",
+  "search_local_files",
 ]);
 
 const KNOWN_BUILTIN_TOOLS: ReadonlySet<string> = new Set([

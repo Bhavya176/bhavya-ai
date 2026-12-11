@@ -343,17 +343,19 @@ export function ChatApp() {
     const ws = useLocalWorkspaceStore.getState();
     const isWorkspaceActive = ws.isConnected && !!ws.folderName;
     if (isWorkspaceActive) {
-      const sampleFiles = ws.files.slice(0, 35).join(", ");
+      const sampleFiles = ws.files.slice(0, 20).join(", ");
       parts.push(
-        `[LOCAL WORKSPACE CONNECTED]\n` +
-          `User's local laptop project folder '${ws.folderName}' is connected via File System Access API (${ws.files.length} files detected).\n` +
-          `Sample files: ${sampleFiles}${ws.files.length > 35 ? "..." : ""}\n` +
-          `You have direct file tools to inspect and modify this local codebase:\n` +
-          `- 'list_project_files': Get complete workspace file tree\n` +
-          `- 'read_local_file': Read any file in the workspace\n` +
-          `- 'patch_local_file': Surgically edit code lines with exact target string and replacement\n` +
-          `- 'write_local_file': Create or overwrite a file\n` +
-          `Always read a file before modifying it. When modifying code, prefer 'patch_local_file' with exact whitespace matching to avoid rewriting full files.`,
+        `[LOCAL WORKSPACE CONNECTED: '${ws.folderName}', ${ws.files.length} files]\n` +
+          `Sample: ${sampleFiles}${ws.files.length > 20 ? ", …" : ""}\n` +
+          `Work efficiently: find code with search_local_files or list_project_files (dir/pattern); on big files read_local_file with outline=true, then only the needed start_line/end_line. ` +
+          `Edit with patch_local_file (small exact target, no "N | " prefixes); write_local_file only for new files.` +
+          (ws.bridgeStatus === "connected"
+            ? ` Verify with run_local_command (the narrowest test/typecheck) and fix failures.`
+            : "") +
+          ` Finish with a short summary of changed files.` +
+          (ws.projectMemory
+            ? `\n\nProject instructions from ${ws.projectMemory.name}:\n${ws.projectMemory.content}`
+            : ""),
       );
     }
 

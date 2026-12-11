@@ -2,6 +2,8 @@ import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import { MODELS, type Provider } from "./models";
 import { OPENROUTER_HTTP_REFERER, OPENROUTER_TITLE, PROVIDER_BASE_URLS } from "./providerEndpoints";
 import { TOOL_DEFS, executeTool } from "./tools";
+import { useLocalWorkspaceStore } from "./localWorkspaceStore";
+import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
 import { formatRAGContext, retrieveRelevantChunks } from "./documentRAG";
@@ -962,6 +964,14 @@ async function streamRoundWithSignal(
   };
 }
 
+const LOCAL_FOLDER_TOOLS = new Set([
+  "list_project_files",
+  "read_local_file",
+  "search_local_files",
+  "patch_local_file",
+  "write_local_file",
+]);
+
 export type InProgressTurn =
   | { role: "assistant"; content: string; tool_calls?: AccumulatedToolCall[] }
   | { role: "tool"; tool_call_id: string; name: string; content: string }
@@ -1127,10 +1137,23 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
 
   let activeApiKey = apiKey;
-  const MAX_ROUNDS = 8;
+  const workspace = useLocalWorkspaceStore.getState();
+  const workspaceConnected = workspace.isConnected && Boolean(workspace.handle);
+  // Coding in a connected folder needs more read/edit/verify rounds than a plain chat.
+  const MAX_ROUNDS = workspaceConnected ? 25 : 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
-  const mergedTools = [...(enableTools ? TOOL_DEFS : []), ...(extraTools ?? [])];
+  const loopGuard = new ToolLoopGuard();
+  // Don't pay for tool schemas that cannot work right now.
+  const builtinTools = enableTools
+    ? TOOL_DEFS.filter((t) => {
+        const n = t.function.name;
+        if (n === "run_local_command") return workspace.bridgeStatus === "connected";
+        if (LOCAL_FOLDER_TOOLS.has(n)) return workspaceConnected;
+        return true;
+      })
+    : [];
+  const mergedTools = [...builtinTools, ...(extraTools ?? [])];
   const hasTools = mergedTools.length > 0 && !isAgentModel;
   // Only tools actually sent to the model for this request may ever run.
   const offeredToolNames = new Set<string>(
@@ -1140,7 +1163,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
           .filter((n): n is string => Boolean(n))
       : [],
   );
-  let untrustedContext = conversationHasUntrustedContent(messages, searchContext);
+  // A connected folder's BHAVYA.md/AGENTS.md is repository content in the system prompt.
+  let untrustedContext =
+    conversationHasUntrustedContent(messages, searchContext) ||
+    (workspaceConnected && Boolean(workspace.projectMemory));
   const gateScope = approvalScope || "default";
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -1157,7 +1183,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       searchContext: round === 0 ? searchContext : undefined,
       messages: buildMessagesForRound(
         optimizeChatContext(ragMessages, { compressionMode }),
-        inProgress,
+        compactToolHistory(inProgress),
       ),
     };
     if (hasTools) body.tools = mergedTools;
@@ -1282,10 +1308,13 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         role: "tool",
         tool_call_id: tc.id,
         name: tc.name,
-        content: exec.output,
+        content: loopGuard.check(tc.name, tc.argsJson, exec.output) ?? exec.output,
       });
     }
   }
 
-  return { ok: false, error: "Tool call loop exceeded max rounds" };
+  return {
+    ok: false,
+    error: `Stopped after ${MAX_ROUNDS} tool rounds. Reply "continue" to let the assistant carry on.`,
+  };
 }

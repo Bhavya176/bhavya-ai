@@ -4,6 +4,7 @@ import type { ToolInvocation } from "./types";
 const LOCAL_FILESYSTEM_TOOLS = new Set([
   "read_local_file",
   "list_project_files",
+  "search_local_files",
   "write_local_file",
   "patch_local_file",
   "run_local_command",

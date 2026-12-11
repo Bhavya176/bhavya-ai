@@ -106,6 +106,12 @@ const TOOL_META: Record<
     actionVerb: "Reading local file",
     color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20",
   },
+  search_local_files: {
+    label: "Local Code Search",
+    icon: FileText,
+    actionVerb: "Searching local project",
+    color: "text-emerald-500 bg-emerald-500/10 border-emerald-500/20",
+  },
   patch_local_file: {
     label: "Local File Patch",
     icon: Code2,

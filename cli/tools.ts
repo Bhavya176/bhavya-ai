@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { exec } from "node:child_process";
 import { containsDisallowedControlChars, escapeForTerminal } from "./localSecurity.js";
+import { filterCommandOutput, retrieveStoredOutput } from "./outputFilter.js";
 
 export interface ToolDefinition {
   type: "function";
@@ -35,7 +36,7 @@ export const CLI_TOOLS: ToolDefinition[] = [
     function: {
       name: "read_file",
       description:
-        "Read contents of a file with line numbers. For large files, specify start_line and end_line to conserve tokens.",
+        "Read a file with line numbers (default 200 lines). Use outline=true first on big files to get function/class lines, then read only the range you need.",
       parameters: {
         type: "object",
         properties: {
@@ -50,6 +51,11 @@ export const CLI_TOOLS: ToolDefinition[] = [
           end_line: {
             type: "number",
             description: "Optional 1-based end line (defaults to min(total_lines, 200)).",
+          },
+          outline: {
+            type: "boolean",
+            description:
+              "Return only declaration lines (functions, classes, exports) with line numbers.",
           },
         },
         required: ["path"],
@@ -181,7 +187,67 @@ export const CLI_TOOLS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "retrieve_output",
+      description: "Page through the full text of a filtered command output by its id.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          start_line: { type: "number" },
+          end_line: { type: "number" },
+        },
+        required: ["id"],
+      },
+    },
+  },
 ];
+
+/** Tools that never change anything: safe to run in parallel and in plan mode. */
+export const READ_ONLY_TOOLS = new Set([
+  "get_project_summary",
+  "read_file",
+  "search_files",
+  "find_files",
+  "list_dir",
+  "retrieve_output",
+]);
+
+const OUTLINE_LINE =
+  /^\s*(export\s+|default\s+|public\s+|private\s+|protected\s+|static\s+|async\s+|pub\s+)*((function|class|interface|type|enum|def|fn|func|struct|impl|trait|module)\b|const\s+\w+\s*=\s*(async\s*)?\(|(describe|it|test)\()/;
+
+// Snapshots taken before each write/edit so `/undo` can restore them (most recent last).
+const fileCheckpoints: Array<{ realPath: string; relPath: string; before: string | null }> = [];
+const MAX_CHECKPOINTS = 30;
+
+function checkpoint(realPath: string, relPath: string): void {
+  let before: string | null = null;
+  try {
+    before = fs.readFileSync(realPath, "utf8");
+  } catch {
+    before = null;
+  }
+  fileCheckpoints.push({ realPath, relPath, before });
+  if (fileCheckpoints.length > MAX_CHECKPOINTS) fileCheckpoints.shift();
+}
+
+/** Reverts the most recent write_file/edit_file. Returns a message for the user. */
+export function undoLastFileChange(): string {
+  const last = fileCheckpoints.pop();
+  if (!last) return "Nothing to undo.";
+  if (last.before === null) {
+    try {
+      fs.unlinkSync(last.realPath);
+    } catch {
+      /* already gone */
+    }
+    return `Removed new file '${last.relPath}'.`;
+  }
+  atomicWriteFile(last.realPath, last.before);
+  return `Restored '${last.relPath}' to its previous content.`;
+}
 
 const IGNORE_PATTERNS = [
   "node_modules",
@@ -202,14 +268,6 @@ function stripAnsi(str: string): string {
     "",
   );
   /* eslint-enable no-control-regex */
-}
-
-function truncateOutput(text: string, maxChars = 4500): string {
-  if (text.length <= maxChars) return text;
-  const headSize = 1800;
-  const tailSize = 2500;
-  const omitted = text.length - headSize - tailSize;
-  return `${text.slice(0, headSize)}\n\n... [${omitted} characters omitted for token efficiency] ...\n\n${text.slice(-tailSize)}`;
 }
 
 export async function buildProjectSummary(cwd: string): Promise<string> {
@@ -672,6 +730,17 @@ export async function executeCliTool(
 ): Promise<{ success: boolean; output: string }> {
   try {
     switch (name) {
+      case "retrieve_output": {
+        return {
+          success: true,
+          output: retrieveStoredOutput(
+            String(args.id || ""),
+            typeof args.start_line === "number" ? args.start_line : 1,
+            typeof args.end_line === "number" ? args.end_line : undefined,
+          ),
+        };
+      }
+
       case "get_project_summary": {
         const summary = await buildProjectSummary(cwd);
         return { success: true, output: summary };
@@ -706,6 +775,21 @@ export async function executeCliTool(
         const content = fs.readFileSync(fullPath, "utf8");
         const lines = content.split("\n");
         const total = lines.length;
+
+        if (args.outline === true) {
+          const decl = lines
+            .map((line, idx) => ({ line, idx }))
+            .filter(({ line }) => OUTLINE_LINE.test(line))
+            .slice(0, 300)
+            .map(
+              ({ line, idx }) =>
+                `${String(idx + 1).padStart(4, " ")} | ${line.trim().slice(0, 160)}`,
+            );
+          return {
+            success: true,
+            output: `Outline: ${relPath} (${total} lines)\n${decl.join("\n") || "(no declarations found)"}`,
+          };
+        }
 
         // Default pagination: read first 200 lines if not specified
         const start = Math.max(
@@ -775,6 +859,7 @@ export async function executeCliTool(
             output: `Security Policy: '${relPath}' is a protected path (hooks, CI, editor tasks, package scripts or agent config). Writing it requires interactive approval or --allow-exec.`,
           };
         }
+        checkpoint(resolved.realPath, relPath);
         atomicWriteFile(resolved.realPath, content);
         return {
           success: true,
@@ -851,6 +936,7 @@ export async function executeCliTool(
           };
         }
 
+        checkpoint(fullPath, relPath);
         atomicWriteFile(fullPath, updated);
         return {
           success: true,
@@ -1021,7 +1107,7 @@ export async function executeCliTool(
                 .filter(Boolean)
                 .join("\n\n");
 
-              const truncated = truncateOutput(combined || "(no output)");
+              const truncated = filterCommandOutput(cmd, combined || "(no output)").text;
               const exitCode = err ? (err.code ?? 1) : 0;
 
               resolve({

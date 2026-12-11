@@ -62,6 +62,48 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
     icon: "🧹",
   },
   {
+    command: "/compact",
+    label: "Compact Context",
+    description: "Summarize history to cut tokens",
+    icon: "🗜",
+  },
+  {
+    command: "/cost",
+    label: "Token Usage",
+    description: "Tokens used this session and context size",
+    icon: "📊",
+  },
+  {
+    command: "/plan",
+    label: "Toggle Plan Mode",
+    description: "Read-only investigation that ends in a plan",
+    icon: "📝",
+  },
+  {
+    command: "/skills",
+    label: "Skills & Commands",
+    description: "List skills and custom slash commands",
+    icon: "🧩",
+  },
+  {
+    command: "/undo",
+    label: "Undo Last Edit",
+    description: "Revert the last file write/edit",
+    icon: "↩",
+  },
+  {
+    command: "/resume",
+    label: "Resume Session",
+    description: "Load the last saved session for this folder",
+    icon: "⏯",
+  },
+  {
+    command: "/init",
+    label: "Create BHAVYA.md",
+    description: "Generate project memory for the agent",
+    icon: "📘",
+  },
+  {
     command: "/help",
     label: "Help & Commands",
     description: "Display usage instructions and command list",

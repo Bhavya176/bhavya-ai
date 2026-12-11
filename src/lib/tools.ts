@@ -7,6 +7,13 @@ import { runJavaScriptSandboxed } from "./jsRunner";
 import { webSearch } from "./webSearch";
 import { supabase } from "@/integrations/supabase/client";
 import { useLocalWorkspaceStore } from "./localWorkspaceStore";
+import {
+  capCommandOutput,
+  formatFileForModel,
+  formatFileList,
+  searchWorkspace,
+  stripLineNumberPrefixes,
+} from "./workspaceTools";
 import type { MessageImage } from "./types";
 
 export interface ToolDefinition {
@@ -182,10 +189,13 @@ export const TOOL_DEFS: ToolDefinition[] = [
     function: {
       name: "list_project_files",
       description:
-        "List all source files and relative paths in the user's connected local project folder. Use this when the user asks you to explore, examine, or understand the project structure.",
+        "List files in the connected local project folder. Narrow with dir (folder prefix) or pattern (substring) on big projects.",
       parameters: {
         type: "object",
-        properties: {},
+        properties: {
+          dir: { type: "string", description: "Optional folder, e.g. 'src/components'." },
+          pattern: { type: "string", description: "Optional substring filter, e.g. 'auth'." },
+        },
       },
     },
   },
@@ -194,13 +204,19 @@ export const TOOL_DEFS: ToolDefinition[] = [
     function: {
       name: "read_local_file",
       description:
-        "Read the complete text contents of a file directly from the user's connected local project folder on their laptop (e.g. 'src/App.tsx' or 'package.json'). Always read a file before modifying it.",
+        "Read a file from the connected local project with line numbers (default first 250 lines). On big files use outline=true first, then read only the needed start_line/end_line range. Read before patching.",
       parameters: {
         type: "object",
         properties: {
           path: {
             type: "string",
             description: "Relative path of the file to read, e.g. 'src/App.tsx'.",
+          },
+          start_line: { type: "number", description: "Optional 1-based first line." },
+          end_line: { type: "number", description: "Optional 1-based last line." },
+          outline: {
+            type: "boolean",
+            description: "Return only declaration lines (functions, classes, exports).",
           },
         },
         required: ["path"],
@@ -210,9 +226,26 @@ export const TOOL_DEFS: ToolDefinition[] = [
   {
     type: "function",
     function: {
+      name: "search_local_files",
+      description:
+        "Search text (or a regex) across the connected local project's source files. Returns path:line matches. Use it to find code instead of reading many files.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "Text or regex to find." },
+          dir: { type: "string", description: "Optional folder prefix to limit the search." },
+          regex: { type: "boolean", description: "Treat pattern as a regular expression." },
+        },
+        required: ["pattern"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "patch_local_file",
       description:
-        "Surgically replace a specific block of text in an existing file on the user's laptop with updated code. 'target' must match the exact existing string (including whitespace and indentation), and 'replacement' is the new replacement code.",
+        "Replace one exact block of text in an existing local file. 'target' must match the file exactly (whitespace included, without the 'N | ' line-number prefix from read_local_file) and should be small but unique.",
       parameters: {
         type: "object",
         properties: {
@@ -623,18 +656,10 @@ export async function executeTool(
       };
     }
     await store.rescanFiles();
-    const files = store.files;
+    const files = useLocalWorkspaceStore.getState().files;
     return {
       ok: true,
-      output: JSON.stringify(
-        {
-          project: store.folderName,
-          totalFiles: files.length,
-          files: files.slice(0, 500),
-        },
-        null,
-        2,
-      ),
+      output: formatFileList(store.folderName || "project", files, args),
       display: `📁 ${store.folderName} · ${files.length} files scanned`,
     };
   }
@@ -651,21 +676,43 @@ export async function executeTool(
       };
     }
     try {
-      let content = await store.readFile(filePath);
-      let truncated = false;
-      if (content.length > 250_000) {
-        content = content.slice(0, 250_000) + "\n\n...(file truncated at 250,000 characters)...";
-        truncated = true;
-      }
-      const lines = content.split("\n").length;
+      const content = await store.readFile(filePath);
+      const view = formatFileForModel(filePath, content, args);
       return {
         ok: true,
-        output: content,
-        display: `📄 read ${filePath} (${lines} lines${truncated ? " · truncated" : ""})`,
+        output: view.output,
+        display: `📄 read ${filePath} (${view.shown === "full" ? `${view.lines} lines` : `${view.shown} of ${view.lines}`})`,
       };
     } catch (e) {
       return { ok: false, output: `Failed to read ${filePath}: ${(e as Error).message}` };
     }
+  }
+
+  if (name === "search_local_files") {
+    const pattern = String(args.pattern || "").trim();
+    if (!pattern) return { ok: false, output: "Missing 'pattern'." };
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
+      };
+    }
+    const res = await searchWorkspace(store.files, store.readFileRaw, {
+      pattern,
+      dir: typeof args.dir === "string" ? args.dir : undefined,
+      regex: args.regex === true,
+    });
+    if (res.error) return { ok: false, output: `Invalid pattern: ${res.error}` };
+    const lines = res.matches.map((m) => `${m.path}:${m.line}: ${m.text}`);
+    return {
+      ok: true,
+      output: lines.length
+        ? `${lines.join("\n")}${res.truncated ? "\n[More matches exist; narrow with dir or a more specific pattern.]" : ""}`
+        : `No matches for "${pattern}" in ${res.filesScanned} files.`,
+      display: `🔎 "${pattern.slice(0, 40)}" · ${res.matches.length}${res.truncated ? "+" : ""} matches`,
+    };
   }
 
   if (name === "patch_local_file") {
@@ -683,7 +730,19 @@ export async function executeTool(
       };
     }
     try {
-      const res = await store.patchFile(filePath, target, replacement);
+      let res;
+      try {
+        res = await store.patchFile(filePath, target, replacement);
+      } catch (err) {
+        // Models sometimes copy the "N | " prefixes from read_local_file into the patch.
+        const bareTarget = stripLineNumberPrefixes(target);
+        if (!bareTarget) throw err;
+        res = await store.patchFile(
+          filePath,
+          bareTarget,
+          stripLineNumberPrefixes(replacement) ?? replacement,
+        );
+      }
       return {
         ok: true,
         output: `Successfully patched ${res.path} directly on disk (${res.beforeLines} → ${res.afterLines} lines).`,
@@ -733,7 +792,7 @@ export async function executeTool(
       const res = await store.runBridgeCommand(command);
       return {
         ok: res.ok,
-        output: res.output || `Command exited with code ${res.exitCode}`,
+        output: capCommandOutput(res.output || `Command exited with code ${res.exitCode}`),
         display: `${res.ok ? "✓" : "✗"} ${command} (exit ${res.exitCode})`,
       };
     } catch (e) {
