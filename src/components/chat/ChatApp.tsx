@@ -13,6 +13,13 @@ import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 
 // Lazy-loaded dialogs & heavy panels
+/** Providers whose free tiers are limited per request rather than per token. */
+const REQUEST_QUOTA_PROVIDERS: ReadonlySet<string> = new Set([
+  "openrouter",
+  "nvidia",
+  "orcarouter",
+]);
+
 const ArtifactsCanvas = lazy(() =>
   import("./ArtifactsCanvas").then((m) => ({ default: m.ArtifactsCanvas })),
 );
@@ -501,17 +508,28 @@ export function ChatApp() {
         !activeModel.isImage &&
         !activeModel.isAgent &&
         activeModel.provider !== "custom" &&
+        // These free tiers are limited by request count (and NVIDIA bills a credit per
+        // request): a speculative second request would spend that quota twice.
+        !REQUEST_QUOTA_PROVIDERS.has(activeModel.provider) &&
         !enableTools &&
         !isWorkspaceActive &&
         mcpBundle.toolDefs.length === 0;
 
       if (canTurboRace) {
+        // Hedge only on a different provider: a same-provider hedge shares the key's limits.
         const hedgeCandidate = getFallbackModel(
           activeModel.id,
           allModelsList,
           apiKeys,
           modelHealth,
-          new Set([activeModel.id]),
+          new Set(
+            allModelsList
+              .filter(
+                (x) =>
+                  x.provider === activeModel.provider || REQUEST_QUOTA_PROVIDERS.has(x.provider),
+              )
+              .map((x) => x.id),
+          ),
           customFallbackChains,
         );
         const raceOutcome = await runSpeculativeRace<StreamChatResult>({
@@ -569,12 +587,19 @@ export function ChatApp() {
             break;
           }
 
+          // After a 429 the key (and its other models) is rate-limited too, so skip the whole
+          // provider instead of spending another request that will also be refused.
+          const excluded = new Set(triedModels);
+          if (result.status === 429) {
+            const limitedProvider = activeModel.provider;
+            for (const x of allModelsList) if (x.provider === limitedProvider) excluded.add(x.id);
+          }
           const fallbackModel = getFallbackModel(
             activeModel.id,
             allModelsList,
             apiKeys,
             modelHealth,
-            triedModels,
+            excluded,
             customFallbackChains,
           );
           if (!fallbackModel || triedModels.has(fallbackModel.id)) break;

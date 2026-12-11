@@ -143,7 +143,7 @@ describe("llmClient", () => {
     expect(events).toEqual(['{"a":1}', "[DONE]"]);
   });
 
-  it("streams text and usage, and falls back to the next model on 429", async () => {
+  it("streams text and usage, and falls back to the next model on 503", async () => {
     const sse = [
       'data: {"choices":[{"delta":{"content":"Hel"}}]}',
       'data: {"choices":[{"delta":{"content":"lo"}}]}',
@@ -153,7 +153,7 @@ describe("llmClient", () => {
     ].join("\n");
     const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
       const model = JSON.parse(init.body).model;
-      if (model === "bad") return new Response("rate limited", { status: 429 });
+      if (model === "bad") return new Response("overloaded", { status: 503 });
       return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -173,6 +173,55 @@ describe("llmClient", () => {
     expect(res.content).toBe("Hello");
     expect(printed).toBe("Hello");
     expect(res.usage).toEqual({ prompt: 10, completion: 2, cached: 0 });
+  });
+
+  it("on 429 retries once on the same model and never spends requests on sibling models", async () => {
+    const fetchMock = vi.fn(async () => new Response("rate limited", { status: 429 }));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const p = streamChat({ url: "https://x", headers: {}, body: {}, models: ["a", "b", "c"] });
+    const settled = p.catch((e: Error) => e);
+    await vi.runAllTimersAsync();
+    const err = await settled;
+    vi.useRealTimers();
+    expect(String(err)).toContain("429");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a 429 when the daily quota is exhausted", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response("Rate limit exceeded: free-models-per-day", { status: 429 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      streamChat({ url: "https://x", headers: {}, body: {}, models: ["a"] }),
+    ).rejects.toThrow(/429/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a 402 'can only afford' with a smaller max_tokens", async () => {
+    const sent: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_u: string, init: { body: string }) => {
+        const b = JSON.parse(init.body);
+        sent.push(b.max_tokens);
+        if (b.max_tokens === 8192)
+          return new Response(
+            '{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 8192 tokens, but can only afford 3000."}}',
+            { status: 402 },
+          );
+        return Response.json({ choices: [{ message: { content: "ok" } }] });
+      }),
+    );
+    const res = await streamChat({
+      url: "https://x",
+      headers: {},
+      body: { max_tokens: 8192 },
+      models: ["m"],
+    });
+    expect(res.content).toBe("ok");
+    expect(sent).toEqual([8192, 2700]);
   });
 
   it("retries without streaming when the provider rejects it with 400", async () => {

@@ -13,6 +13,7 @@ import { providerChatUrl, providerExtraHeaders } from "../src/lib/providerEndpoi
 import { CliMcpManager, type CliMcpManagerOptions } from "./mcpClient.js";
 import { escapeForTerminal } from "./localSecurity.js";
 import { streamChat, type ChatResult } from "./llmClient.js";
+import { defaultMaxTokensFor } from "../src/lib/outputBudget.js";
 import {
   LoopGuard,
   compactMessages,
@@ -261,6 +262,12 @@ export class AgentSession {
   ): Promise<ChatResult> {
     const { url, headers } = this.getApiEndpoint();
     const body: Record<string, unknown> = { messages, temperature: 0.1 };
+    // Without a cap NVIDIA stops at ~1024 tokens (cutting tool-call arguments) and OpenRouter
+    // reserves the full output window against the key's credit.
+    const maxTokens =
+      Number(process.env.BHAVYA_MAX_TOKENS) ||
+      defaultMaxTokensFor(this.config.provider, this.config.model);
+    if (maxTokens) body.max_tokens = maxTokens;
     if (tools && tools.length > 0) {
       body.tools = tools;
       body.tool_choice = "auto";

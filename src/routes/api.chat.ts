@@ -22,6 +22,7 @@ import {
   recordLlmTelemetry,
 } from "@/lib/llmObservability";
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
+import { defaultMaxTokensFor } from "@/lib/outputBudget";
 import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
 import {
   jsonResponse,
@@ -655,8 +656,12 @@ export const Route = createFileRoute("/api/chat")({
         if (typeof temperature === "number") {
           upstreamBody.temperature = Math.max(0, Math.min(2, temperature));
         }
-        if (typeof maxTokens === "number" && maxTokens > 0 && !isImageModel) {
-          upstreamBody.max_tokens = Math.min(32000, Math.floor(maxTokens));
+        const effectiveMaxTokens =
+          typeof maxTokens === "number" && maxTokens > 0
+            ? maxTokens
+            : defaultMaxTokensFor(provider, modelId);
+        if (effectiveMaxTokens && !isImageModel) {
+          upstreamBody.max_tokens = Math.min(32000, Math.floor(effectiveMaxTokens));
         }
         if (responseFormatJson && !isImageModel) {
           upstreamBody.response_format = { type: "json_object" };
@@ -863,8 +868,18 @@ export const Route = createFileRoute("/api/chat")({
             // Forward the provider's own cooldown so the client can schedule
             // its fallback instead of guessing a fixed delay.
             const retryAfter = Number(upstream.headers.get("retry-after"));
+            let detail = "";
+            try {
+              const parsed = JSON.parse(errText);
+              detail = String(parsed?.error?.message || parsed?.message || "");
+            } catch {
+              detail = errText.slice(0, 200);
+            }
+            // Keep the provider's reason (e.g. "free-models-per-day") so the client can tell a
+            // short per-minute limit from an exhausted daily quota.
+            detail = redactUpstreamDetail(detail, 200);
             return errorResponse(
-              `${cfg.label} rate limit reached. Please wait a moment.`,
+              `${cfg.label} rate limit reached${detail ? `: ${detail}` : ". Please wait a moment."}`,
               429,
               Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
             );

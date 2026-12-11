@@ -136,7 +136,7 @@ export const useSettingsStore = create<SettingsState>()(
         modelId: "",
       },
       directByokMode: true,
-      turboRaceMode: true,
+      turboRaceMode: false, // opt-in: a hedge request doubles quota use
       semanticCacheEnabled: true,
       quotaShieldEnabled: true,
       autoVerifyEnabled: false,

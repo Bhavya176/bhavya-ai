@@ -4,6 +4,7 @@ import { OPENROUTER_HTTP_REFERER, OPENROUTER_TITLE, PROVIDER_BASE_URLS } from ".
 import { TOOL_DEFS, executeTool } from "./tools";
 import { useLocalWorkspaceStore } from "./localWorkspaceStore";
 import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
+import { affordableMaxTokens, defaultMaxTokensFor, retryDelayFor429 } from "./outputBudget";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
 import { formatRAGContext, retrieveRelevantChunks } from "./documentRAG";
@@ -134,7 +135,9 @@ export async function gateToolCall(
   };
 }
 
-export const DEFAULT_TTFB_TIMEOUT_MS = 18_000;
+// Free NVIDIA/OpenRouter models can queue for a while before the first byte; aborting too early
+// wastes the request (it is still counted) and starts another one on a fallback model.
+export const DEFAULT_TTFB_TIMEOUT_MS = 30_000;
 
 /**
  * Combines a user AbortSignal with an optional wall-clock TTFB timer so hung upstreams
@@ -289,15 +292,17 @@ export function buildDirectOpenAiPayload(
   }
 
   const isImageModel = /image/i.test(String(body.modelId ?? ""));
+  const maxTokens =
+    typeof body.maxTokens === "number" && body.maxTokens > 0
+      ? body.maxTokens
+      : defaultMaxTokensFor(provider, String(body.modelId ?? ""));
   const payload: Record<string, unknown> = {
     model: body.modelId,
     messages: directMessages,
     stream: true,
     ...(isImageModel ? { modalities: ["image", "text"] } : {}),
     ...(typeof body.temperature === "number" ? { temperature: body.temperature } : {}),
-    ...(typeof body.maxTokens === "number" && body.maxTokens > 0 && !isImageModel
-      ? { max_tokens: body.maxTokens }
-      : {}),
+    ...(maxTokens && !isImageModel ? { max_tokens: maxTokens } : {}),
     ...(Array.isArray(body.tools) && body.tools.length > 0
       ? { tools: body.tools, tool_choice: "auto" }
       : {}),
@@ -521,6 +526,8 @@ async function streamRoundWithSignal(
 
   let resp: Response | null = null;
   const MAX_RETRIES = 2;
+  let budgetRetried = false;
+  let rateLimitRetried = false;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
@@ -609,6 +616,20 @@ async function streamRoundWithSignal(
         });
       }
       if (resp.ok) break;
+      // OpenRouter 402 "can only afford N tokens": retry once with a budget the key can pay for.
+      if (resp.status === 402 && !budgetRetried && attempt < MAX_RETRIES) {
+        const affordable = affordableMaxTokens(
+          await resp
+            .clone()
+            .text()
+            .catch(() => ""),
+        );
+        if (affordable) {
+          budgetRetried = true;
+          body.maxTokens = affordable;
+          continue;
+        }
+      }
       if (resp.status === 429 && currentApiKey && typeof body.provider === "string") {
         const rotated = useSettingsStore
           .getState()
@@ -618,10 +639,26 @@ async function streamRoundWithSignal(
           continue;
         }
       }
-      if ((resp.status !== 503 && resp.status !== 429) || attempt === MAX_RETRIES) {
+      if (resp.status === 429) {
+        // One retry at most, and only when the provider says the wait is short. Hammering a
+        // rate-limited key (old behaviour: 2 quick retries) burns more of the same quota.
+        if (rateLimitRetried || attempt === MAX_RETRIES) break;
+        const delay = retryDelayFor429(
+          resp.headers.get("retry-after"),
+          await resp
+            .clone()
+            .text()
+            .catch(() => ""),
+        );
+        if (delay === null) break;
+        rateLimitRetried = true;
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+      if (resp.status !== 503 || attempt === MAX_RETRIES) {
         break;
       }
-      // Wait before retrying on 503 (High demand) or 429 (Rate limit)
+      // Wait before retrying on 503 (High demand)
       await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
     } catch (err) {
       if ((err as Error).name === "AbortError") {

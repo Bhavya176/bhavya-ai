@@ -1,3 +1,5 @@
+import { affordableMaxTokens, retryDelayFor429 } from "../src/lib/outputBudget.js";
+
 // Streaming chat-completions client for the CLI: prints text as it arrives, assembles
 // streamed tool calls, reports token usage, and survives 429/5xx with retry + model fallback.
 
@@ -33,6 +35,7 @@ export class ChatHttpError extends Error {
   constructor(
     public status: number,
     message: string,
+    public retryAfter: string | null = null,
   ) {
     super(message);
   }
@@ -140,7 +143,11 @@ async function requestOnce(req: ChatRequest, model: string, stream: boolean): Pr
     });
     if (!resp.ok) {
       const text = (await resp.text()).slice(0, 600);
-      throw new ChatHttpError(resp.status, `API Error (${resp.status}): ${text}`);
+      throw new ChatHttpError(
+        resp.status,
+        `API Error (${resp.status}): ${text}`,
+        resp.headers.get("retry-after"),
+      );
     }
 
     if (
@@ -216,6 +223,7 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
   for (let m = 0; m < models.length; m++) {
     const model = models[m];
     let stream = true;
+    let budgetRetried = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         return await requestOnce(req, model, stream);
@@ -223,15 +231,38 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
         lastError = err;
         if (req.signal?.aborted) throw err;
         const status = err instanceof ChatHttpError ? err.status : 0;
+        const message = err instanceof Error ? err.message : "";
         if (stream && (status === 400 || status === 422)) {
           stream = false;
+          continue;
+        }
+        // OpenRouter: "can only afford N tokens" -> retry once with an affordable max_tokens.
+        if (status === 402 && !budgetRetried) {
+          const affordable = affordableMaxTokens(message);
+          if (affordable) {
+            budgetRetried = true;
+            req.body = { ...req.body, max_tokens: affordable };
+            req.onStatus?.(`↘ Lowering max_tokens to ${affordable} to fit the key's credit`);
+            continue;
+          }
+        }
+        if (status === 429) {
+          // The other models share this key's limit: wait once if the provider says it is
+          // short, otherwise stop instead of burning more requests.
+          const delay =
+            attempt === 0
+              ? retryDelayFor429(err instanceof ChatHttpError ? err.retryAfter : null, message, 20)
+              : null;
+          if (delay === null) throw err;
+          req.onStatus?.(`⏳ Rate limited on ${model}, retrying in ${Math.round(delay / 1000)}s…`);
+          await sleep(delay);
           continue;
         }
         const retryable = status === 0 || RETRYABLE.has(status);
         if (!retryable) throw err;
         if (attempt === 0) {
           req.onStatus?.(`⏳ ${status || "network"} error on ${model}, retrying…`);
-          await sleep(status === 429 ? 2500 : 800);
+          await sleep(800);
           continue;
         }
         break;
