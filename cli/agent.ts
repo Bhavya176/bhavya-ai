@@ -744,7 +744,7 @@ export class AgentSession {
     }
     if (!offeredToolNames.has(fnName)) {
       // Never execute a tool the model was not offered this turn (hallucinated or injected).
-      return `Error: tool '${fnName}' is not available${turnPlanMode ? " in Plan Mode is read-only" : ""}.`;
+      return `Error: tool '${fnName}' is not available${turnPlanMode ? " in Plan Mode (read-only)" : ""}.`;
     }
     let fnArgs: Record<string, unknown> = {};
     try {

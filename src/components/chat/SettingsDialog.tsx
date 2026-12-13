@@ -464,6 +464,8 @@ function maskKeyPreview(key: string): string {
 function ApiKeyRow({ provider }: { provider: Provider }) {
   const stored = useSettingsStore((s) => s.apiKeys[provider]);
   const syncApiKeys = useSettingsStore((s) => s.syncApiKeys);
+  const e2eeVaultEnabled = useSettingsStore((s) => s.e2eeVaultEnabled);
+  const vaultPassphrase = useKeyVaultStore((s) => s.passphrase);
   const { user } = useAuth();
   const pool = useSettingsStore((s) => s.apiKeyPools[provider]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
@@ -494,6 +496,7 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
         : [];
   const isSet = effectivePool.length > 0 || !!stored;
   const dirty = value !== (stored ?? "");
+  const cloudSyncedNow = Boolean(user && syncApiKeys && e2eeVaultEnabled && vaultPassphrase);
 
   const save = () => {
     if (!value.trim()) {
@@ -501,11 +504,15 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
       return;
     }
     setApiKey(provider, value.trim());
-    toast.success(
-      user && syncApiKeys
-        ? `${label} key saved & synced to your account`
-        : `${label} primary key saved`,
-    );
+    if (cloudSyncedNow) {
+      toast.success(`${label} key saved & E2EE synced to your account`);
+    } else if (user && syncApiKeys) {
+      toast.info(
+        `${label} key saved locally — enter your Zero-Trust E2EE Vault passphrase below to sync across browsers.`,
+      );
+    } else {
+      toast.success(`${label} primary key saved`);
+    }
   };
 
   const remove = () => {
@@ -540,9 +547,11 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
               <Check className="h-3 w-3" />
               {effectivePool.length > 1
                 ? `${effectivePool.length} keys · Auto-rotate`
-                : user && syncApiKeys
-                  ? "Saved · Cloud Sync"
-                  : "Saved"}
+                : cloudSyncedNow
+                  ? "Saved · E2EE Synced"
+                  : user && syncApiKeys
+                    ? "Saved Locally · Vault Locked"
+                    : "Saved"}
             </span>
           )}
         </Label>
@@ -690,7 +699,9 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
 }
 
 function BulkEnvImporter() {
-  const { addPooledKey, setCustomEndpoint } = useSettingsStore();
+  const { addPooledKey, setCustomEndpoint, syncApiKeys, e2eeVaultEnabled } = useSettingsStore();
+  const vaultPassphrase = useKeyVaultStore((s) => s.passphrase);
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [rawEnv, setRawEnv] = useState("");
 
@@ -711,11 +722,15 @@ function BulkEnvImporter() {
         ...(preview.customModelId ? { modelId: preview.customModelId } : {}),
       });
     }
-    toast.success(
-      `Imported ${preview.keys.length} key${preview.keys.length === 1 ? "" : "s"}${
-        providerSummary.length > 0 ? ` (${providerSummary.join(", ")})` : ""
-      }`,
-    );
+    const cloudSyncedNow = Boolean(user && syncApiKeys && e2eeVaultEnabled && vaultPassphrase);
+    const baseMsg = `Imported ${preview.keys.length} key${preview.keys.length === 1 ? "" : "s"}${
+      providerSummary.length > 0 ? ` (${providerSummary.join(", ")})` : ""
+    }`;
+    if (user && syncApiKeys && !cloudSyncedNow) {
+      toast.info(`${baseMsg} locally — enter your Zero-Trust E2EE Vault passphrase below to sync.`);
+    } else {
+      toast.success(cloudSyncedNow ? `${baseMsg} & E2EE synced` : baseMsg);
+    }
     setRawEnv("");
     setOpen(false);
   };

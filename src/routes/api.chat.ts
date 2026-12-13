@@ -756,13 +756,6 @@ export const Route = createFileRoute("/api/chat")({
         try {
           upstream = await doFetch(initialUpstreamPayload, activeKey);
 
-          if (provider === "custom" && upstream.status >= 300 && upstream.status < 400) {
-            return jsonResponse(
-              { error: "Blocked HTTP redirect from custom OpenAI endpoint." },
-              400,
-            );
-          }
-
           // Rotate across server key pool once if upstream returns 429 for primary server key.
           if (!userKey && !upstream.ok && upstream.status === 429 && serverKeyPool.length > 1) {
             for (let k = 1; k < Math.min(serverKeyPool.length, 4); k++) {

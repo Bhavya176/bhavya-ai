@@ -1336,12 +1336,12 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       lastMetrics = result.metrics;
     }
 
-    if (result.ok) {
+    if (result.ok || result.status === 429) {
       const catalogModelId =
         MODELS.find((m) => m.provider === provider && m.modelId === modelId)?.id ??
         `${provider}/${modelId}`;
       const tokensThisRound =
-        result.usage?.totalTokens ?? Math.ceil(assistantTextThisRound.length / 4);
+        result.usage?.totalTokens ?? (result.ok ? Math.ceil(assistantTextThisRound.length / 4) : 0);
       useProviderQuotaStore.getState().recordModelUsage(catalogModelId, tokensThisRound);
     }
 

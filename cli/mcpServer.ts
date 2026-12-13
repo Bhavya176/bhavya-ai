@@ -568,16 +568,6 @@ export async function startHttpMcpServer(
 
   const server = http.createServer(async (req, res) => {
     try {
-      const method = req.method || "GET";
-      let reqUrl: URL;
-      try {
-        reqUrl = new URL(req.url || "/", `http://${host}`);
-      } catch {
-        res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
-        res.end(JSON.stringify({ error: "Invalid request URL." }));
-        return;
-      }
-
       // DNS-rebinding defence: only loopback Host headers are served.
       if (!isLoopbackHostHeader(req.headers.host)) {
         res.writeHead(421, { "Content-Type": "application/json" });
@@ -590,6 +580,16 @@ export async function startHttpMcpServer(
       if (!isAllowedLocalBrowserOrigin(origin)) {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "Forbidden origin." }));
+        return;
+      }
+
+      const method = req.method || "GET";
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(req.url || "/", `http://${host}`);
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify({ error: "Invalid request URL." }));
         return;
       }
 
