@@ -40,8 +40,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useChatStore } from "@/lib/chatStore";
+import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
 import { useMemoryStore } from "@/lib/memoryStore";
 import { useSettingsStore } from "@/lib/settingsStore";
+import { mergeSkillsCatalog, useSkillsStore } from "@/lib/skillsStore";
 import { cn } from "@/lib/utils";
 import { AccountButton } from "./AccountButton";
 import type { Conversation, Folder } from "@/lib/types";
@@ -53,6 +55,9 @@ const SettingsDialog = lazy(() =>
 );
 const PromptsDialog = lazy(() =>
   import("./PromptsDialog").then((m) => ({ default: m.PromptsDialog })),
+);
+const SkillsDialog = lazy(() =>
+  import("./SkillsDialog").then((m) => ({ default: m.SkillsDialog })),
 );
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const MemoryDialog = lazy(() =>
@@ -128,6 +133,7 @@ export function Sidebar({ onClose }: SidebarProps) {
     "keys",
   );
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [folderToEdit, setFolderToEdit] = useState<Folder | null>(null);
@@ -156,6 +162,13 @@ export function Sidebar({ onClose }: SidebarProps) {
 
   const memoryCount = useMemoryStore((s) => s.facts.length);
   const memoryEnabled = useMemoryStore((s) => s.enabled);
+  const storeSkills = useSkillsStore((s) => s.skills);
+  const workspaceSkills = useLocalWorkspaceStore((s) => s.workspaceSkills);
+  const activeSkillsCount = useMemo(
+    () =>
+      mergeSkillsCatalog(storeSkills, workspaceSkills).filter((s) => s.enabled !== false).length,
+    [storeSkills, workspaceSkills],
+  );
 
   const toggleFolderExpand = (folderId: string) => {
     setExpandedFolders((prev) => ({
@@ -338,6 +351,21 @@ export function Sidebar({ onClose }: SidebarProps) {
               >
                 <BookMarked className="h-3.5 w-3.5 text-emerald-500" />
                 <span className="truncate">Prompts</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSkillsOpen(true)}
+                className="col-span-2 flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  <span>Skills &amp; Instructions</span>
+                </span>
+                {activeSkillsCount > 0 && (
+                  <span className="rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 px-1.5 py-0.2 text-[10px] font-medium">
+                    {activeSkillsCount}
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -803,6 +831,11 @@ export function Sidebar({ onClose }: SidebarProps) {
       {promptsOpen && (
         <Suspense fallback={null}>
           <PromptsDialog open={promptsOpen} onOpenChange={setPromptsOpen} />
+        </Suspense>
+      )}
+      {skillsOpen && (
+        <Suspense fallback={null}>
+          <SkillsDialog open={skillsOpen} onOpenChange={setSkillsOpen} />
         </Suspense>
       )}
       {memoryOpen && (

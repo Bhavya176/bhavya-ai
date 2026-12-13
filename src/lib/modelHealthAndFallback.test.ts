@@ -123,15 +123,63 @@ describe("buildContextHandoffPrompt", () => {
 
   it("includes updated active OpenRouter free models and excludes deprecated slugs", () => {
     const ids = new Set(MODELS.map((m) => m.id));
-    expect(ids.has("openrouter/particle-1")).toBe(true);
+    expect(ids.has("openrouter/muse-ember-1.1")).toBe(true);
     expect(ids.has("openrouter/lfm-3-1.7b")).toBe(true);
-    expect(ids.has("openrouter/tinsel-alpha")).toBe(true);
+    expect(MODELS.find((m) => m.id === "openrouter/muse-ember-1.1")?.modelId).toBe(
+      "meta/muse-ember-1.1:free",
+    );
     expect(MODELS.find((m) => m.id === "openrouter/flint")?.modelId).toBe(
       "recursive/flint-v1.1:free",
     );
+    expect(ids.has("openrouter/particle-1")).toBe(false);
+    expect(ids.has("openrouter/tinsel-alpha")).toBe(false);
     expect(ids.has("openrouter/cohere-north-mini")).toBe(false);
     expect(ids.has("openrouter/inkling")).toBe(false);
     expect(ids.has("openrouter/xing-4")).toBe(false);
     expect(ids.has("openrouter/dots-3-note")).toBe(false);
+  });
+
+  it("skips cooled-down models and low-TPM models during fallback selection", () => {
+    const picked = getFallbackModel(
+      "gemini/gemini-3.8-flash",
+      MODELS,
+      { gemini: "AIza-1", openrouter: "sk-or-1" },
+      null,
+      undefined,
+      {
+        "gemini/gemini-3.8-flash": ["groq/gpt-oss-120b", "gemini/gemini-3.5-flash-lite"],
+      },
+      {
+        estimatedInputTokens: 20_000,
+        modelCooldowns: {
+          "gemini/gemini-3.5-flash-lite": {
+            until: Date.now() + 60_000,
+            retrySec: 60,
+            reason: "429",
+          },
+        },
+      },
+    );
+    expect(picked?.id).not.toBe("groq/gpt-oss-120b");
+    expect(picked?.id).not.toBe("gemini/gemini-3.5-flash-lite");
+  });
+
+  it("never falls back to unconfigured keyless non-free providers when server health is present", () => {
+    const picked = getFallbackModel(
+      "openrouter/free",
+      MODELS,
+      {},
+      {
+        checkedAt: Date.now(),
+        models: {
+          "openrouter/muse-ember-1.1": { ok: true, status: 200 },
+        },
+      },
+      undefined,
+      {
+        "openrouter/free": ["groq/gpt-oss-120b", "openrouter/muse-ember-1.1"],
+      },
+    );
+    expect(picked?.id).toBe("openrouter/muse-ember-1.1");
   });
 });

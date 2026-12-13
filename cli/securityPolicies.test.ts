@@ -13,8 +13,15 @@ describe("local server security policies", () => {
     const ctx = {
       cwd: process.cwd(),
       config: {} as never,
-      keyPools: {},
-    } as unknown as McpServerContext;
+      keyPools: {
+        gemini: [],
+        openrouter: [],
+        groq: [],
+        nvidia: [],
+        orcarouter: [],
+        mistral: [],
+      },
+    } as McpServerContext;
     const res = (await handleMcpServerRequest(
       {
         jsonrpc: "2.0",

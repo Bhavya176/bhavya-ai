@@ -3,7 +3,15 @@ import { z } from "zod";
 import { MCP_PROTOCOL_VERSION, parseMcpRpcResponses } from "@/lib/mcpTypes";
 import { getClientIp } from "@/lib/serverRateLimit";
 import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
-import { jsonResponse, rateLimitResponse, redactUpstreamDetail, requireApiAuth } from "@/lib/http";
+import {
+  errorResponse,
+  jsonResponse,
+  parseUpstreamRetryAfter,
+  rateLimitResponse,
+  readTextWithLimit,
+  redactUpstreamDetail,
+  requireApiAuth,
+} from "@/lib/http";
 
 const BANNED_HEADER_NAMES = new Set([
   "host",
@@ -140,8 +148,19 @@ export const Route = createFileRoute("/api/mcp")({
           });
 
           const nextSessionId = upstream.headers.get("mcp-session-id") || undefined;
-          const rawText = await upstream.text();
+          const limited = await readTextWithLimit(upstream, 2_000_000);
+          if (!limited.ok) {
+            return errorResponse("MCP response exceeded the 2 MB size limit", 502);
+          }
+          const rawText = limited.text;
           if (!upstream.ok) {
+            if (upstream.status === 429) {
+              return errorResponse(
+                `MCP server rate limited (429): ${rawText.slice(0, 300)}`,
+                429,
+                parseUpstreamRetryAfter(upstream),
+              );
+            }
             return jsonResponse(
               {
                 error: `MCP server error (${upstream.status}): ${redactUpstreamDetail(rawText, 300)}`,

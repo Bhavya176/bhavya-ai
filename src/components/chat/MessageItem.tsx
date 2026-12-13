@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, memo } from "react";
+import { useState, useMemo, useRef, useEffect, memo } from "react";
 import {
   Check,
   Copy,
@@ -27,6 +27,8 @@ import {
   ShieldAlert,
   Loader2,
   MessageSquarePlus,
+  Play,
+  ClipboardCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -65,6 +67,7 @@ interface MessageItemProps {
   onRetryWithModel?: (message: ChatMessage, modelId: string) => void;
   onSwitchVariant?: (messageId: string, direction: "prev" | "next") => void;
   onFollowUp?: (prompt: string) => void;
+  onApprovePlan?: (message: ChatMessage) => void;
 }
 
 export const MessageItem = memo(function MessageItem({
@@ -77,6 +80,7 @@ export const MessageItem = memo(function MessageItem({
   onRetryWithModel,
   onSwitchVariant,
   onFollowUp,
+  onApprovePlan,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -94,6 +98,12 @@ export const MessageItem = memo(function MessageItem({
     loading: boolean;
   } | null>(null);
   const sideAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      sideAbortRef.current?.abort();
+      sideAbortRef.current = null;
+    };
+  }, []);
   const { supported: ttsOk, speakingId, speak, stop: stopTts } = useSpeechSynthesis();
   const allModels = useAllModels();
   const apiKeys = useSettingsStore((s) => s.apiKeys);
@@ -652,6 +662,26 @@ export const MessageItem = memo(function MessageItem({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {!isUser && message.isPlan && !isStreaming && onApprovePlan && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs">
+                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+                  <ClipboardCheck className="h-4 w-4 shrink-0" />
+                  <span className="font-medium">
+                    Plan Mode (read-only) — review the plan before editing files
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
+                  onClick={() => onApprovePlan(message)}
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>Approve &amp; Execute</span>
+                </Button>
               </div>
             )}
 

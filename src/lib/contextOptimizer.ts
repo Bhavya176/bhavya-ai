@@ -17,6 +17,70 @@ export interface ContextOptimizationOptions {
   keepRecentCount?: number;
   /** Deterministic prompt compression pipeline mode. Default "off". */
   compressionMode?: CompressionMode;
+  /** Optional persistent rolling summary covering older conversation turns. */
+  rollingSummary?: string;
+}
+
+/** Estimates tokens across message text, reasoning, file extracts, and images (~768 tok/image). */
+export function estimateMessageTokens(m: ChatMessage): number {
+  let tokens = estimateTokens(m.content || "");
+  if (m.reasoning) tokens += estimateTokens(m.reasoning);
+  if (m.files) {
+    for (const f of m.files) {
+      if (f.extractedText) tokens += estimateTokens(f.extractedText);
+      else if (f.dataUrl) tokens += Math.min(2000, Math.ceil(f.dataUrl.length / 8));
+    }
+  }
+  if (m.images?.length) tokens += m.images.length * 768;
+  return tokens;
+}
+
+/**
+ * Strips heavy attachments (base64 images & large file bodies) from older historical turns
+ * so multi-turn chats don't re-upload multi-megabyte attachments on every prompt.
+ */
+function pruneHistoricalAttachments(messages: ChatMessage[]): ChatMessage[] {
+  const activeCutoff = Math.max(0, messages.length - 2);
+  return messages.map((m, idx) => {
+    const isOlderTurn = idx < activeCutoff;
+    let next: ChatMessage = m;
+
+    if (m.files && m.files.length > 0) {
+      let filesChanged = false;
+      const cleanedFiles = m.files.map((f) => {
+        // Never ship raw multi-MB base64 dataUrl when text/RAG was already extracted.
+        const strippedDataUrl = f.extractedText && f.dataUrl ? "" : f.dataUrl;
+        let nextText = f.extractedText;
+        if (isOlderTurn && nextText && nextText.length > 600) {
+          nextText = `[Earlier file "${f.name || "attachment"}" (${Math.round(nextText.length / 4)} tok) discussed earlier]`;
+        } else if (!isOlderTurn && nextText && nextText.length > 16_000) {
+          nextText =
+            nextText.slice(0, 16_000) +
+            `\n...(file extract capped at 16,000 chars to protect TPM quota)`;
+        }
+        if (strippedDataUrl !== f.dataUrl || nextText !== f.extractedText) {
+          filesChanged = true;
+          return { ...f, dataUrl: strippedDataUrl, extractedText: nextText };
+        }
+        return f;
+      });
+      if (filesChanged) {
+        next = { ...next, files: cleanedFiles };
+      }
+    }
+
+    if (isOlderTurn && m.images && m.images.length > 0) {
+      const names = m.images.map((i) => i.name || "image").join(", ");
+      const note = `[Earlier image attachment(s): ${names}]`;
+      next = {
+        ...next,
+        images: undefined,
+        content: next.content ? `${next.content}\n${note}` : note,
+      };
+    }
+
+    return next;
+  });
 }
 
 function tokenizeHistory(text: string): string[] {
@@ -106,24 +170,23 @@ export function optimizeChatContext(
   }
 
   const compressionMode = options.compressionMode ?? "off";
-  const workingMessages =
+  const compressed =
     compressionMode === "off" ? messages : compressChatMessages(messages, compressionMode).messages;
-
-  if (workingMessages.length <= 4) {
-    return workingMessages;
-  }
+  const workingMessages = pruneHistoricalAttachments(compressed);
 
   const maxHistoryTokens = options.maxHistoryTokens ?? 6000;
   const keepRecentCount = Math.max(4, options.keepRecentCount ?? 8);
 
-  // Calculate total tokens
   let totalTokens = 0;
   for (const m of workingMessages) {
-    totalTokens += estimateTokens(m.content || "");
-    if (m.reasoning) totalTokens += estimateTokens(m.reasoning);
+    totalTokens += estimateMessageTokens(m);
   }
 
-  // If already under token budget and turn count is reasonable, keep everything
+  if (workingMessages.length <= 4 && totalTokens <= maxHistoryTokens) {
+    return workingMessages;
+  }
+
+  // If already under token budget and turn count is reasonable, keep everything (with pruned old attachments)
   if (totalTokens <= maxHistoryTokens && workingMessages.length <= keepRecentCount + 2) {
     return workingMessages;
   }
@@ -131,11 +194,33 @@ export function optimizeChatContext(
   const firstUserIdx = workingMessages.findIndex((m) => m.role === "user");
   const firstMsg = firstUserIdx >= 0 ? workingMessages[firstUserIdx] : null;
 
-  // Extract the most recent turns
-  const recentMessages = workingMessages.slice(-keepRecentCount);
+  // Extract the most recent turns (shrink kept window if individual recent messages are huge)
+  const effectiveRecentCount = Math.min(
+    keepRecentCount,
+    Math.max(2, workingMessages.length - (firstUserIdx >= 0 ? firstUserIdx + 1 : 0)),
+  );
+  if (workingMessages.length <= 4) {
+    // Small turn count but huge payload: keep messages while capping non-latest bloated turns
+    const lastIdx = workingMessages.length - 1;
+    const maxNonLatestChars = Math.max(
+      2000,
+      Math.floor((maxHistoryTokens * 4) / workingMessages.length),
+    );
+    return workingMessages.map((m, idx) => {
+      if (idx === lastIdx || m.content.length <= maxNonLatestChars) return m;
+      return {
+        ...m,
+        content:
+          m.content.slice(0, maxNonLatestChars) +
+          "\n...(earlier large turn trimmed to fit context budget)",
+      };
+    });
+  }
+
+  const recentMessages = workingMessages.slice(-effectiveRecentCount);
   const intermediateMessages = workingMessages.slice(
     firstUserIdx >= 0 ? firstUserIdx + 1 : 0,
-    workingMessages.length - keepRecentCount,
+    workingMessages.length - effectiveRecentCount,
   );
 
   if (intermediateMessages.length === 0) {
@@ -146,24 +231,43 @@ export function optimizeChatContext(
     [...recentMessages].reverse().find((m) => m.role === "user")?.content ?? "";
   const condensedSummaries = selectRelevantMiddleTurns(intermediateMessages, latestUserQuery, 8);
 
-  const summaryContent =
+  const summaryParts: string[] = [];
+  if (options.rollingSummary && options.rollingSummary.trim()) {
+    summaryParts.push(`[Conversation Summary]\n${options.rollingSummary.trim()}`);
+  }
+  summaryParts.push(
     `[Summary of ${intermediateMessages.length} earlier turns (BM25 smart memory recall):\n` +
-    condensedSummaries.map((s) => `• ${s}`).join("\n") +
-    "\n... (prior conversation context compressed for brevity)]";
+      condensedSummaries.map((s) => `• ${s}`).join("\n") +
+      "\n... (prior conversation context compressed for brevity)]",
+  );
 
   const intermediateSummaryMsg: ChatMessage = {
     id: "_context_summary_",
     role: "system",
-    content: summaryContent,
+    content: summaryParts.join("\n\n"),
     createdAt: Date.now(),
   };
+
+  // If kept recent turns alone vastly exceed maxHistoryTokens, trim non-latest recent turns cleanly
+  const recentTokenSum = recentMessages.reduce((acc, m) => acc + estimateMessageTokens(m), 0);
+  const boundedRecent =
+    recentTokenSum > maxHistoryTokens
+      ? recentMessages.map((m, idx) => {
+          if (idx === recentMessages.length - 1 || m.content.length <= 2400) return m;
+          return {
+            ...m,
+            content:
+              m.content.slice(0, 2400) + "\n...(turn trimmed to stay within free-tier TPM budget)",
+          };
+        })
+      : recentMessages;
 
   const optimized: ChatMessage[] = [];
   if (firstMsg) {
     optimized.push(firstMsg);
   }
   optimized.push(intermediateSummaryMsg);
-  optimized.push(...recentMessages);
+  optimized.push(...boundedRecent);
 
   return optimized;
 }

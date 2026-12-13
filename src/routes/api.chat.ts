@@ -24,13 +24,17 @@ import {
 import { buildReasoningUpstreamPatch, type ReasoningEffort } from "@/lib/reasoningControl";
 import { defaultMaxTokensFor } from "@/lib/outputBudget";
 import { resolveHostIsPublic, validateCustomBaseUrl } from "@/lib/ssrfGuard";
+import { parseRetryAfterSeconds } from "@/lib/providerQuota";
 import {
-  jsonResponse,
+  discoverServerApiKeyPool,
   errorResponse,
   isAnonDevBypassEnabled,
+  jsonResponse,
   rateLimitResponse,
+  readTextWithLimit,
   redactUpstreamDetail,
   requireApiAuth,
+  sanitizeUserApiKey,
   secondsUntilUtcMidnight,
 } from "@/lib/http";
 import {
@@ -159,7 +163,7 @@ const chatBodySchema = z
     reasoningEffort: z.enum(["default", "off", "low", "medium", "high"]).optional(),
     responseFormatJson: z.boolean().optional(),
     customBaseUrl: z.string().max(500).optional(),
-    systemPrompt: z.string().max(8_000).optional(),
+    systemPrompt: z.string().max(16_000).optional(),
     searchContext: z.string().max(40_000).optional(),
     tools: z
       .array(
@@ -176,18 +180,22 @@ const chatBodySchema = z
       .optional(),
   })
   .superRefine((body, ctx) => {
-    // Enforce the whole-request attachment budget: the per-message caps alone
-    // would allow 100 messages × 40 MB.
-    let total = 0;
+    // Enforce the whole-request payload budget across attachments and extracted/message text.
+    let attachmentBytes = 0;
+    let textBytes = (body.systemPrompt?.length ?? 0) + (body.searchContext?.length ?? 0);
     for (const m of body.messages) {
-      for (const img of m.images ?? []) total += img.dataUrl.length;
-      for (const f of m.files ?? []) total += f.dataUrl.length;
-      if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+      textBytes += m.content?.length ?? 0;
+      for (const img of m.images ?? []) attachmentBytes += img.dataUrl.length;
+      for (const f of m.files ?? []) {
+        attachmentBytes += f.dataUrl.length;
+        textBytes += f.extractedText?.length ?? 0;
+      }
+      if (attachmentBytes > MAX_TOTAL_ATTACHMENT_BYTES || textBytes > 12_000_000) {
         ctx.addIssue({
           code: "custom",
-          message: `Attachments exceed the ${Math.round(
+          message: `Request payload exceeds the ${Math.round(
             MAX_TOTAL_ATTACHMENT_BYTES / 1_000_000,
-          )} MB total limit for a single message`,
+          )} MB total attachment/text limit`,
         });
         return;
       }
@@ -378,7 +386,19 @@ export const Route = createFileRoute("/api/chat")({
         }
         let body: ChatBody;
         try {
-          const parsed = chatBodySchema.safeParse(await request.json());
+          const limited = await readTextWithLimit(request, MAX_REQUEST_BYTES);
+          if (!limited.ok) {
+            return jsonResponse(
+              {
+                error: `Request body too large. Attachments are capped at ${Math.round(
+                  MAX_IMAGE_BYTES / 1_000_000,
+                )} MB per image and ${Math.round(MAX_FILE_BYTES / 1_000_000)} MB per file.`,
+              },
+              413,
+            );
+          }
+          const rawJson = JSON.parse(limited.text);
+          const parsed = chatBodySchema.safeParse(rawJson);
           if (!parsed.success) {
             return jsonResponse(
               { error: "Invalid chat request", details: parsed.error.issues[0]?.message },
@@ -405,12 +425,13 @@ export const Route = createFileRoute("/api/chat")({
         } = body;
 
         const cfg = PROVIDER_CONFIG[provider];
-        const rawUserKey = cfg.userKeyAllowed
-          ? request.headers.get("x-user-api-key")?.trim() || ""
-          : "";
-        // Sanitize user-provided key: reject if unreasonably long or containing illegal characters/newlines
-        const userKey =
-          rawUserKey.length <= 500 && /^[\w\-.:+=/]+$/.test(rawUserKey) ? rawUserKey : "";
+        const keyCheck = cfg.userKeyAllowed
+          ? sanitizeUserApiKey(request.headers.get("x-user-api-key"))
+          : { ok: true as const, key: "" };
+        if (!keyCheck.ok) {
+          return jsonResponse({ error: "Invalid API key header format" }, 400);
+        }
+        const userKey = keyCheck.key;
 
         let resolvedCustomTargetUrl = "";
         if (provider === "custom") {
@@ -451,7 +472,7 @@ export const Route = createFileRoute("/api/chat")({
         // a public Lovable preview URL). See isAnonDevBypassEnabled.
         const isDev = isAnonDevBypassEnabled(request);
         // Custom endpoints make the server call a caller-chosen host, so they always need a signed-in user.
-        if (provider === "custom" && !isDev) {
+        if (provider === "custom") {
           const auth = await requireApiAuth(request, {
             always: true,
             message: "Sign in to use a Custom OpenAI Endpoint.",
@@ -500,7 +521,8 @@ export const Route = createFileRoute("/api/chat")({
           }
         }
 
-        const apiKey = userKey || process.env[cfg.envVar] || devEnvKey || "";
+        const serverKeyPool = userKey ? [] : discoverServerApiKeyPool(cfg.envVar, devEnvKey);
+        const apiKey = userKey || serverKeyPool[0] || "";
 
         if (!apiKey) {
           return jsonResponse(
@@ -673,29 +695,6 @@ export const Route = createFileRoute("/api/chat")({
 
         const startTime = Date.now();
         const isAgentModel = isGeminiAgentModel(provider, modelId);
-        const baseHeaders: Record<string, string> = isAgentModel
-          ? {
-              "x-goog-api-key": apiKey,
-              "Content-Type": "application/json",
-              Accept: "text/event-stream",
-            }
-          : {
-              Authorization: `Bearer ${apiKey}`,
-              ...(provider === "gemini" ? { "x-goog-api-key": apiKey } : {}),
-              "Content-Type": "application/json",
-              ...(provider === "openrouter"
-                ? {
-                    "HTTP-Referer": OPENROUTER_HTTP_REFERER,
-                    "X-Title": OPENROUTER_TITLE,
-                  }
-                : {}),
-            };
-        const obsHeaders = injectObservabilityHeaders(baseHeaders, {
-          provider,
-          modelId,
-          userId,
-          usingServerKey: !userKey,
-        });
         const targetUrl =
           provider === "custom"
             ? resolvedCustomTargetUrl
@@ -714,23 +713,64 @@ export const Route = createFileRoute("/api/chat")({
             })
           : upstreamBody;
 
-        const doFetch = (body: Record<string, unknown>) =>
-          fetch(targetUrl, {
+        const doFetch = (body: Record<string, unknown>, keyOverride = apiKey) => {
+          const baseHeaders: Record<string, string> = isAgentModel
+            ? {
+                "x-goog-api-key": keyOverride,
+                "Content-Type": "application/json",
+                Accept: "text/event-stream",
+              }
+            : {
+                Authorization: `Bearer ${keyOverride}`,
+                ...(provider === "gemini" ? { "x-goog-api-key": keyOverride } : {}),
+                "Content-Type": "application/json",
+                ...(provider === "openrouter"
+                  ? {
+                      "HTTP-Referer": OPENROUTER_HTTP_REFERER,
+                      "X-Title": OPENROUTER_TITLE,
+                    }
+                  : {}),
+              };
+          const obsHeaders = injectObservabilityHeaders(baseHeaders, {
+            provider,
+            modelId,
+            userId,
+            usingServerKey: !userKey,
+          });
+          return fetch(targetUrl, {
             method: "POST",
+            // A caller-chosen endpoint must not bounce the request (and the
+            // user's key) to another host, e.g. an internal address.
+            redirect: provider === "custom" ? "manual" : "follow",
             headers: {
               ...obsHeaders,
               ...(provider === "nvidia" ? { Accept: "text/event-stream" } : {}),
             },
             body: JSON.stringify(body),
             signal: request.signal,
-            // A caller-chosen endpoint must not bounce the request (and the
-            // user's key) to another host, e.g. an internal address.
-            redirect: provider === "custom" ? "manual" : "follow",
           });
+        };
 
         let upstream: Response;
+        let activeKey = apiKey;
         try {
-          upstream = await doFetch(initialUpstreamPayload);
+          upstream = await doFetch(initialUpstreamPayload, activeKey);
+
+          if (provider === "custom" && upstream.status >= 300 && upstream.status < 400) {
+            return jsonResponse(
+              { error: "Blocked HTTP redirect from custom OpenAI endpoint." },
+              400,
+            );
+          }
+
+          // Rotate across server key pool once if upstream returns 429 for primary server key.
+          if (!userKey && !upstream.ok && upstream.status === 429 && serverKeyPool.length > 1) {
+            for (let k = 1; k < Math.min(serverKeyPool.length, 4); k++) {
+              activeKey = serverKeyPool[k];
+              upstream = await doFetch(initialUpstreamPayload, activeKey);
+              if (upstream.ok || upstream.status !== 429) break;
+            }
+          }
 
           // If OpenRouter returns 404 with a suggested replacement slug (e.g. model moved from free to paid):
           if (
@@ -757,7 +797,7 @@ export const Route = createFileRoute("/api/chat")({
                   `[chat] OpenRouter 404, retrying with suggested slug: ${suggestedSlug}`,
                 );
                 const retryBody = { ...upstreamBody, model: suggestedSlug };
-                upstream = await doFetch(retryBody);
+                upstream = await doFetch(retryBody, activeKey);
               }
             }
           }
@@ -777,7 +817,7 @@ export const Route = createFileRoute("/api/chat")({
               const retryBody = { ...upstreamBody };
               retryBody.max_completion_tokens = retryBody.max_tokens;
               delete retryBody.max_tokens;
-              upstream = await doFetch(retryBody);
+              upstream = await doFetch(retryBody, activeKey);
             }
           }
 
@@ -795,7 +835,7 @@ export const Route = createFileRoute("/api/chat")({
             if (/response_format|json_object/i.test(peek)) {
               const retryBody = { ...upstreamBody };
               delete retryBody.response_format;
-              upstream = await doFetch(retryBody);
+              upstream = await doFetch(retryBody, activeKey);
             }
           }
         } catch (err: unknown) {
@@ -865,9 +905,13 @@ export const Route = createFileRoute("/api/chat")({
             );
           }
           if (upstream.status === 429) {
-            // Forward the provider's own cooldown so the client can schedule
-            // its fallback instead of guessing a fixed delay.
-            const retryAfter = Number(upstream.headers.get("retry-after"));
+            // Forward the provider's own cooldown (from header or error body)
+            // so the client can schedule its fallback instead of guessing 60s.
+            const rawHeader = Number(upstream.headers.get("retry-after"));
+            const retryAfter =
+              Number.isFinite(rawHeader) && rawHeader > 0
+                ? rawHeader
+                : parseRetryAfterSeconds(errText);
             let detail = "";
             try {
               const parsed = JSON.parse(errText);
@@ -881,7 +925,7 @@ export const Route = createFileRoute("/api/chat")({
             return errorResponse(
               `${cfg.label} rate limit reached${detail ? `: ${detail}` : ". Please wait a moment."}`,
               429,
-              Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+              retryAfter,
             );
           }
           if (upstream.status === 402) {

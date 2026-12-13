@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { Ghost } from "lucide-react";
+import { buildDeterministicChatSummary, shouldRefreshRollingSummary } from "@/lib/chatSummary";
+import { estimateMessageTokens } from "@/lib/contextOptimizer";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -11,6 +13,13 @@ import { ChatHero } from "./ChatHero";
 import { AmbientBackground } from "./AmbientBackground";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
+import {
+  extractExplicitSkillSlug,
+  formatSkillsSystemBlock,
+  matchRelevantSkills,
+  mergeSkillsCatalog,
+  useSkillsStore,
+} from "@/lib/skillsStore";
 
 // Lazy-loaded dialogs & heavy panels
 /** Providers whose free tiers are limited per request rather than per token. */
@@ -60,7 +69,7 @@ import {
   isOutageOrRateLimitError,
 } from "@/lib/modelHealthAndFallback";
 import { evaluateQuotaShield } from "@/lib/quotaShield";
-import { useProviderQuotaStore } from "@/lib/providerQuota";
+import { computeQuotaSnapshot, useProviderQuotaStore } from "@/lib/providerQuota";
 import { findCachedResponse, isPromptCacheable, useResponseCacheStore } from "@/lib/responseCache";
 import { runSpeculativeRace, type RaceStreamSink } from "@/lib/turboRace";
 import { getMode, type ModeId } from "@/lib/modes";
@@ -96,6 +105,7 @@ export function ChatApp() {
   const appendToReasoning = useChatStore((s) => s.appendToReasoning);
   const truncateAfter = useChatStore((s) => s.truncateAfter);
   const setModel = useChatStore((s) => s.setModel);
+  const setRollingSummary = useChatStore((s) => s.setRollingSummary);
   const saveVariant = useChatStore((s) => s.saveVariant);
   const switchVariant = useChatStore((s) => s.switchVariant);
   const forkConversationFromMessage = useChatStore((s) => s.forkConversationFromMessage);
@@ -142,6 +152,7 @@ export function ChatApp() {
   }, []);
   const [mode, setMode] = useState<ModeId>("default");
   const [auto, setAuto] = useState(false);
+  const [planMode, setPlanMode] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -287,9 +298,14 @@ export function ChatApp() {
     activeMode?: ModeId,
     replaceMessageId?: string,
     bypassCache = false,
+    runtimeOpts?: {
+      planMode?: boolean;
+      skillsContext?: string;
+    },
   ) => {
     const conv = useChatStore.getState().conversations.find((c) => c.id === conversationId);
     if (!conv) return;
+    const isPlanTurn = Boolean(runtimeOpts?.planMode);
 
     // If an agent is active for this conversation, use its model/mode/temp/system prompt
     const agent = agents.find((a) => a.id === conv.agentId) ?? null;
@@ -305,6 +321,7 @@ export function ChatApp() {
       modelLabel: m.label,
       createdAt: Date.now(),
       citations,
+      isPlan: isPlanTurn || undefined,
     };
     if (replaceMessageId) {
       // Keep the same message identity when regenerating. This preserves the
@@ -349,20 +366,38 @@ export function ChatApp() {
 
     const ws = useLocalWorkspaceStore.getState();
     const isWorkspaceActive = ws.isConnected && !!ws.folderName;
+    const workspaceToolsOnly = isWorkspaceActive && !enableTools;
     if (isWorkspaceActive) {
-      const sampleFiles = ws.files.slice(0, 20).join(", ");
+      const overviewBlock =
+        ws.projectOverview ||
+        `Project '${ws.folderName}' (${ws.files.length} files): ${ws.files.slice(0, 25).join(", ")}${ws.files.length > 25 ? "..." : ""}`;
       parts.push(
-        `[LOCAL WORKSPACE CONNECTED: '${ws.folderName}', ${ws.files.length} files]\n` +
-          `Sample: ${sampleFiles}${ws.files.length > 20 ? ", …" : ""}\n` +
-          `Work efficiently: find code with search_local_files or list_project_files (dir/pattern); on big files read_local_file with outline=true, then only the needed start_line/end_line. ` +
-          `Edit with patch_local_file (small exact target, no "N | " prefixes); write_local_file only for new files.` +
+        `[LOCAL WORKSPACE CONNECTED]\n` +
+          `${overviewBlock}\n` +
+          `Token-saving coding workflow (CRITICAL — follow strictly to avoid rate limits):\n` +
+          `1. Use 'search_local_files' or 'find_local_files' FIRST to locate exact lines/symbols instead of reading full files.\n` +
+          `2. Use 'read_local_file' with 'outline=true' first on big files, then narrow 'start_line'/'end_line' around matches.\n` +
+          `3. Prefer 'patch_local_file' for surgical edits (omit 'N | ' line-number prefixes in target/replacement).` +
           (ws.bridgeStatus === "connected"
-            ? ` Verify with run_local_command (the narrowest test/typecheck) and fix failures.`
-            : "") +
-          ` Finish with a short summary of changed files.` +
-          (ws.projectMemory
-            ? `\n\nProject instructions from ${ws.projectMemory.name}:\n${ws.projectMemory.content}`
+            ? `\n4. Verify with 'run_local_command' (narrowest test/typecheck) and fix failures.`
             : ""),
+      );
+      if (ws.projectInstructions) {
+        parts.push(ws.projectInstructions);
+      } else if (ws.projectMemory) {
+        parts.push(
+          `Project instructions from ${ws.projectMemory.name}:\n${ws.projectMemory.content}`,
+        );
+      }
+    }
+    if (runtimeOpts?.skillsContext) {
+      parts.push(runtimeOpts.skillsContext);
+    }
+    if (isPlanTurn) {
+      parts.push(
+        `[PLAN MODE — STRICTLY READ-ONLY]\n` +
+          `Explore and analyze using read-only tools ONLY. File writes, patches, and shell commands are disabled.\n` +
+          `Deliver a concise step-by-step plan covering target files, exact changes, risks, and verification commands, then invite the user to click 'Approve & Execute'.`,
       );
     }
 
@@ -410,10 +445,12 @@ export function ChatApp() {
         targetModel.provider === "custom" && customEndpoint.modelId.trim()
           ? customEndpoint.modelId.trim()
           : targetModel.modelId;
+      const latestConv = useChatStore.getState().conversations.find((c) => c.id === conversationId);
       return streamChat({
         provider: targetModel.provider,
         modelId: effectiveModelId,
         messages: history,
+        rollingSummary: latestConv?.rollingSummary?.text,
         systemPrompt: systemPromptOverride ?? finalSystem,
         temperature: finalTemp,
         maxTokens: conv.maxTokens ?? defaultMaxTokens,
@@ -424,6 +461,8 @@ export function ChatApp() {
         apiKey: apiKeys[targetModel.provider],
         searchContext,
         enableTools: enableTools || isWorkspaceActive,
+        workspaceToolsOnly,
+        planMode: isPlanTurn,
         extraTools: mcpBundle.toolDefs.length > 0 ? mcpBundle.toolDefs : undefined,
         onExecuteExtraTool:
           mcpBundle.toolDefs.length > 0
@@ -444,13 +483,24 @@ export function ChatApp() {
       const hasMediaOrFiles = history.some(
         (x) => (x.images?.length ?? 0) > 0 || (x.files?.length ?? 0) > 0,
       );
+      const historyEstimatedTokens = history.reduce(
+        (sum, msg) => sum + estimateMessageTokens(msg),
+        Math.ceil((finalSystem?.length ?? 0) / 4),
+      );
+      if (shouldRefreshRollingSummary(history, conv.rollingSummary, 6)) {
+        const freshSummary = buildDeterministicChatSummary(history, { keepRecentCount: 6 });
+        if (freshSummary) setRollingSummary(conversationId, freshSummary);
+      }
+
       const cacheEligible = isPromptCacheable({
         prompt: lastUserMsg?.content ?? "",
         historyLength: history.length,
         hasImages: hasMediaOrFiles,
         hasFiles: hasMediaOrFiles,
         webSearch: Boolean(searchContext),
-        enableTools: Boolean(enableTools || isWorkspaceActive || mcpBundle.toolDefs.length > 0),
+        enableTools: Boolean(
+          enableTools || isWorkspaceActive || isPlanTurn || mcpBundle.toolDefs.length > 0,
+        ),
         responseFormatJson: Boolean(conv.responseFormatJson),
         bypassCache: bypassCache || Boolean(replaceMessageId),
       });
@@ -470,11 +520,11 @@ export function ChatApp() {
       }
 
       let activeModel = m;
+      const quotaState = useProviderQuotaStore.getState();
+      const keyPoolCounts = Object.fromEntries(
+        Object.entries(apiKeyPools).map(([p, list]) => [p, list?.length ?? 0]),
+      );
       if (quotaShieldEnabled) {
-        const quotaState = useProviderQuotaStore.getState();
-        const keyPoolCounts = Object.fromEntries(
-          Object.entries(apiKeyPools).map(([p, list]) => [p, list?.length ?? 0]),
-        );
         const shield = evaluateQuotaShield({
           selectedModel: activeModel,
           allModels: allModelsList,
@@ -484,8 +534,10 @@ export function ChatApp() {
           keyPoolCounts,
           health: modelHealth,
           cooldowns: quotaState.cooldowns,
+          modelCooldowns: quotaState.modelCooldowns,
           usageEvents: quotaState.usageEvents,
           customChains: customFallbackChains,
+          isWorkspaceOrTools: Boolean(enableTools || isWorkspaceActive),
         });
         if (shield.shielded) {
           activeModel = shield.model;
@@ -502,6 +554,17 @@ export function ChatApp() {
 
       let racedFromLabel: string | undefined;
       let result: StreamChatResult;
+      const activePoolSize = Math.max(
+        1,
+        keyPoolCounts[activeModel.provider] ?? (apiKeys[activeModel.provider] ? 1 : 0),
+      );
+      const activeSnap = computeQuotaSnapshot(
+        activeModel,
+        quotaState.usageEvents[activeModel.id],
+        activePoolSize,
+      );
+      // Throttle Turbo Race automatically for heavy prompts, attachments, or tight quotas
+      // to avoid doubling RPM/TPM burn.
       const canTurboRace =
         turboRaceMode &&
         !replaceMessageId &&
@@ -513,6 +576,9 @@ export function ChatApp() {
         !REQUEST_QUOTA_PROVIDERS.has(activeModel.provider) &&
         !enableTools &&
         !isWorkspaceActive &&
+        !hasMediaOrFiles &&
+        historyEstimatedTokens < 2500 &&
+        activeSnap.remainingRatio >= 0.5 &&
         mcpBundle.toolDefs.length === 0;
 
       if (canTurboRace) {
@@ -531,6 +597,11 @@ export function ChatApp() {
               .map((x) => x.id),
           ),
           customFallbackChains,
+          {
+            estimatedInputTokens: historyEstimatedTokens,
+            cooldowns: quotaState.cooldowns,
+            modelCooldowns: quotaState.modelCooldowns,
+          },
         );
         const raceOutcome = await runSpeculativeRace<StreamChatResult>({
           primaryModel: activeModel,
@@ -565,10 +636,10 @@ export function ChatApp() {
       if (!result.ok) {
         if (ctrl.signal.aborted) return;
 
-        const triedModels = new Set<string>([m.id]);
-        const MAX_FALLBACK_HOPS = 2;
+        const triedModels = new Set<string>([m.id, activeModel.id]);
+        const MAX_FALLBACK_HOPS = 4;
 
-        // Smart Automatic Fallback (with Mid-Chat Context Handoff) on rate-limit, outage, TTFB timeout, or partial stream drop
+        // Smart Automatic Fallback (with Mid-Chat & Mid-Tool Context Handoff) on rate-limit, outage, or TTFB timeout
         for (let hop = 0; hop < MAX_FALLBACK_HOPS && !result.ok; hop++) {
           if (ctrl.signal.aborted) return;
           const cur = useChatStore
@@ -594,6 +665,7 @@ export function ChatApp() {
             const limitedProvider = activeModel.provider;
             for (const x of allModelsList) if (x.provider === limitedProvider) excluded.add(x.id);
           }
+          const latestQuota = useProviderQuotaStore.getState();
           const fallbackModel = getFallbackModel(
             activeModel.id,
             allModelsList,
@@ -601,6 +673,14 @@ export function ChatApp() {
             modelHealth,
             excluded,
             customFallbackChains,
+            {
+              estimatedInputTokens:
+                enableTools || isWorkspaceActive
+                  ? Math.round(historyEstimatedTokens * 2)
+                  : historyEstimatedTokens,
+              cooldowns: latestQuota.cooldowns,
+              modelCooldowns: latestQuota.modelCooldowns,
+            },
           );
           if (!fallbackModel || triedModels.has(fallbackModel.id)) break;
           triedModels.add(fallbackModel.id);
@@ -609,11 +689,11 @@ export function ChatApp() {
           toast.warning(
             isMidStreamPartial
               ? `${activeModel.label} dropped mid-stream. Handing off context to ${fallbackModel.label}...`
-              : `Model ${activeModel.label} was unavailable. Auto-switching to ${fallbackModel.label}...`,
+              : `Model ${activeModel.label} hit limit/outage. Auto-switching to ${fallbackModel.label}...`,
             { duration: 4000 },
           );
 
-          const handoffSystem = buildContextHandoffPrompt({
+          const handoffBase = buildContextHandoffPrompt({
             baseSystemPrompt: finalSystem,
             fromModelLabel: activeModel.label,
             toModelLabel: fallbackModel.label,
@@ -621,6 +701,9 @@ export function ChatApp() {
             partialContent: isMidStreamPartial ? partialText : undefined,
             historyTurnCount: history.length,
           });
+          const handoffSystem = result.checkpointSummary
+            ? `${handoffBase}\n\n${result.checkpointSummary}`
+            : handoffBase;
 
           setModel(conversationId, fallbackModel.id);
           if (isMidStreamPartial) {
@@ -712,7 +795,9 @@ export function ChatApp() {
           hasImages: hasMediaOrFiles,
           hasFiles: hasMediaOrFiles,
           webSearch: Boolean(searchContext),
-          enableTools: Boolean(enableTools || isWorkspaceActive || mcpBundle.toolDefs.length > 0),
+          enableTools: Boolean(
+            enableTools || isWorkspaceActive || isPlanTurn || mcpBundle.toolDefs.length > 0,
+          ),
           responseFormatJson: Boolean(conv.responseFormatJson),
         })
       ) {
@@ -776,19 +861,39 @@ export function ChatApp() {
             assistantAnswer: finalMsg.content,
             verifierModel: verifier,
             apiKeys,
+            signal: ctrl.signal,
           }).then((verdict) => {
-            updateMessage(conversationId, assistantId, { verification: verdict });
+            if (!ctrl.signal.aborted) {
+              updateMessage(conversationId, assistantId, { verification: verdict });
+            }
           });
         }
       }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null;
+        setStreamingId(null);
       }
-      setStreamingId(null);
       indexedDbStorage.flush();
     }
   };
+
+  const buildSkillRuntimeContext = useCallback((promptText: string) => {
+    const wsState = useLocalWorkspaceStore.getState();
+    const skillsCatalog = mergeSkillsCatalog(
+      useSkillsStore.getState().skills,
+      wsState.workspaceSkills,
+    );
+    const explicitSkill = extractExplicitSkillSlug(promptText, skillsCatalog);
+    const effectivePrompt = explicitSkill.skill ? explicitSkill.cleanedText : promptText;
+    const matchedSkills = matchRelevantSkills(effectivePrompt, skillsCatalog, {
+      explicitSlug: explicitSkill.skill?.slug ?? null,
+      maxSkills: 2,
+    });
+    const skillsContext = formatSkillsSystemBlock(matchedSkills);
+    const preferredRole = matchedSkills.find((s) => s.preferredRole)?.preferredRole;
+    return { wsState, explicitSkill, effectivePrompt, skillsContext, preferredRole };
+  }, []);
 
   const allModelsList = useAllModels();
 
@@ -800,6 +905,7 @@ export function ChatApp() {
       webSearch?: boolean;
       tools?: boolean;
       auto?: boolean;
+      planMode?: boolean;
       mode?: ModeId;
     } = {},
   ) => {
@@ -819,10 +925,46 @@ export function ChatApp() {
       return;
     }
 
+    // /compact slash-intercept: build a rolling summary of earlier turns on demand.
+    if (/^\/compact\s*$/i.test(content.trim())) {
+      const summary = buildDeterministicChatSummary(active.messages, { keepRecentCount: 6 });
+      if (!summary) {
+        toast.info("Chat is still short enough — nothing to compact yet.");
+      } else {
+        setRollingSummary(active.id, summary);
+        toast.success(`Compacted ${summary.coveredCount} earlier messages into smart summary`);
+      }
+      return;
+    }
+
+    // /plan slash-intercept: toggle read-only Plan Mode or run a single message in Plan Mode.
+    const planSlashMatch = content.trim().match(/^\/plan(?:\s+([\s\S]*))?$/i);
+    const rawAfterPlan = planSlashMatch ? (planSlashMatch[1] ?? "").trim() : content;
+    if (planSlashMatch && !rawAfterPlan && !(opts.images?.length || opts.files?.length)) {
+      const nextPlan = !planMode;
+      setPlanMode(nextPlan);
+      toast.info(nextPlan ? "Plan Mode enabled (read-only)" : "Plan Mode disabled");
+      return;
+    }
+    if (planSlashMatch && !planMode) {
+      setPlanMode(true);
+    }
+    const effectivePlanMode = Boolean(planSlashMatch || (opts.planMode ?? planMode));
+
+    // Progressive-disclosure Skill selection (explicit `/<skill-slug>` or keyword-triggered, max 2).
+    const { wsState, explicitSkill, effectivePrompt, skillsContext, preferredRole } =
+      buildSkillRuntimeContext(rawAfterPlan);
+    if (explicitSkill.skill) {
+      toast.message(`Skill → ${explicitSkill.skill.name}`, {
+        description: explicitSkill.skill.description,
+        duration: 2200,
+      });
+    }
+
     const userMsg: ChatMessage = {
       id: newMessageId(),
       role: "user",
-      content,
+      content: effectivePrompt,
       images: opts.images,
       files: opts.files,
       createdAt: Date.now(),
@@ -845,23 +987,17 @@ export function ChatApp() {
     if (chatCount >= 10) celebrateOnce("10-chats");
     if (chatCount >= 100) celebrateOnce("100-chats", { intense: true });
 
-    let searchContext: string | undefined;
-    let citations: ChatMessage["citations"] | undefined;
-    if (opts.webSearch && content.trim()) {
-      const r = await webSearch(content, 5);
-      if (r.ok && r.hits.length > 0) {
-        searchContext = formatSearchContext(r.hits);
-        citations = hitsToCitations(r.hits);
-      } else if (!r.ok) {
-        toast.error(r.error);
-      }
-    }
-
-    // Auto-route: pick optimal model via Gemini Decision 1 + heuristic fallback.
+    // Auto-route FIRST so Gemini Decision 1 `needsFreshInfo` can trigger automatic web grounding.
     let routedModelId: string | undefined;
+    let autoNeedsSearch = false;
     if (opts.auto) {
+      const quotaState = useProviderQuotaStore.getState();
+      const estimatedTokens = newHistory.reduce(
+        (sum, msg) => sum + estimateMessageTokens(msg),
+        Math.ceil(skillsContext.length / 4),
+      );
       const routed = await smartAutoRoute({
-        prompt: content,
+        prompt: effectivePrompt,
         images: opts.images,
         models: allModelsList,
         strategy: routingStrategy,
@@ -869,11 +1005,34 @@ export function ChatApp() {
         health: modelHealth,
         leaderboard: getLeaderboard(),
         respectQuota: true,
+        cooldowns: quotaState.cooldowns,
+        modelCooldowns: quotaState.modelCooldowns,
+        estimatedTokens,
+        planMode: effectivePlanMode,
+        isWorkspaceActive: wsState.isConnected,
+        preferredRole,
         directByok: useSettingsStore.getState().directByokMode,
       });
       routedModelId = routed.modelId;
+      autoNeedsSearch = Boolean(routed.needsFreshInfo);
       const routedModel = resolveModel(routedModelId);
       toast.message(`Auto → ${routedModel.label}`, { description: routed.reason, duration: 2500 });
+    }
+
+    let searchContext: string | undefined;
+    let citations: ChatMessage["citations"] | undefined;
+    const shouldSearch = (opts.webSearch || autoNeedsSearch) && effectivePrompt.trim().length > 0;
+    if (shouldSearch) {
+      const r = await webSearch(effectivePrompt, 5);
+      if (r.ok && r.hits.length > 0) {
+        searchContext = formatSearchContext(r.hits);
+        citations = hitsToCitations(r.hits);
+        if (autoNeedsSearch && !opts.webSearch) {
+          toast.info(`Auto-grounded with ${r.hits.length} live web results`, { duration: 2200 });
+        }
+      } else if (!r.ok && opts.webSearch) {
+        toast.error(r.error);
+      }
     }
 
     await runCompletion(
@@ -884,6 +1043,12 @@ export function ChatApp() {
       opts.tools,
       routedModelId,
       opts.mode,
+      undefined,
+      false,
+      {
+        planMode: effectivePlanMode,
+        skillsContext: skillsContext || undefined,
+      },
     );
 
     // Milestone — first generated image
@@ -928,6 +1093,7 @@ export function ChatApp() {
     if (prevUserMsg?.content) {
       useResponseCacheStore.getState().invalidatePrompt(prevUserMsg.content);
     }
+    const { skillsContext } = buildSkillRuntimeContext(prevUserMsg?.content ?? "");
     truncateAfter(curActive.id, oldAssistant.id);
     const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
     await runCompletionRef.current(
@@ -935,13 +1101,17 @@ export function ChatApp() {
       fresh?.messages.slice(0, -1) ?? newHistory,
       undefined,
       oldAssistant.citations,
+      useLocalWorkspaceStore.getState().isConnected || undefined,
       undefined,
-      undefined,
-      undefined,
+      mode,
       oldAssistant.id,
       true,
+      {
+        planMode: Boolean(oldAssistant.isPlan),
+        skillsContext: skillsContext || undefined,
+      },
     );
-  }, [saveVariant, truncateAfter]);
+  }, [buildSkillRuntimeContext, mode, saveVariant, truncateAfter]);
 
   /** Retry a given assistant message using a different model. Removes the
    *  chosen assistant reply (and anything after) and re-runs from that turn. */
@@ -963,6 +1133,8 @@ export function ChatApp() {
         citations: assistant.citations,
         createdAt: assistant.createdAt,
       };
+      const prevUserMsg = [...before].reverse().find((m) => m.role === "user");
+      const { skillsContext } = buildSkillRuntimeContext(prevUserMsg?.content ?? "");
       saveVariant(curActive.id, assistant.id, variant);
       truncateAfter(curActive.id, assistant.id);
       const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
@@ -971,13 +1143,18 @@ export function ChatApp() {
         fresh?.messages.slice(0, -1) ?? before,
         undefined,
         assistant.citations,
-        undefined,
+        useLocalWorkspaceStore.getState().isConnected || undefined,
         newModelId,
-        undefined,
+        mode,
         assistant.id,
+        false,
+        {
+          planMode: Boolean(assistant.isPlan),
+          skillsContext: skillsContext || undefined,
+        },
       );
     },
-    [saveVariant, truncateAfter],
+    [buildSkillRuntimeContext, mode, saveVariant, truncateAfter],
   );
 
   const handleSwitchVariant = useCallback(
@@ -1013,9 +1190,24 @@ export function ChatApp() {
       };
       addMessage(curActive.id, edited);
       const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
-      await runCompletionRef.current(curActive.id, fresh?.messages ?? [...before, edited]);
+      const { skillsContext } = buildSkillRuntimeContext(newContent);
+      await runCompletionRef.current(
+        curActive.id,
+        fresh?.messages ?? [...before, edited],
+        undefined,
+        undefined,
+        useLocalWorkspaceStore.getState().isConnected || undefined,
+        undefined,
+        mode,
+        undefined,
+        false,
+        {
+          planMode,
+          skillsContext: skillsContext || undefined,
+        },
+      );
     },
-    [addMessage, truncateAfter],
+    [addMessage, buildSkillRuntimeContext, mode, planMode, truncateAfter],
   );
 
   const handleBranch = useCallback(
@@ -1092,6 +1284,16 @@ export function ChatApp() {
           onOpenShare={() => setShareOpen(true)}
           onOpenSettings={() => setConvSettingsOpen(true)}
           onOpenSearch={() => setSearchDialogOpen(true)}
+          onCompactChat={() => {
+            if (!active) return;
+            const summary = buildDeterministicChatSummary(active.messages, { keepRecentCount: 6 });
+            if (!summary) {
+              toast.info("Chat is still concise — compaction activates after 7+ messages.");
+              return;
+            }
+            setRollingSummary(active.id, summary);
+            toast.success(`Compacted ${summary.coveredCount} earlier messages into smart summary`);
+          }}
           onModeChange={setMode}
         />
 
@@ -1213,6 +1415,23 @@ export function ChatApp() {
                               ? (prompt) => void handleSend(prompt)
                               : undefined
                           }
+                          onApprovePlan={
+                            m.role === "assistant" && m.isPlan && active
+                              ? (planMsg) => {
+                                  updateMessage(active.id, planMsg.id, { isPlan: false });
+                                  setPlanMode(false);
+                                  void handleSend(
+                                    "Plan approved. Implement the approved steps cleanly and verify your changes.",
+                                    {
+                                      planMode: false,
+                                      tools:
+                                        useLocalWorkspaceStore.getState().isConnected || undefined,
+                                      auto,
+                                    },
+                                  );
+                                }
+                              : undefined
+                          }
                         />
                       ))}
                       <div ref={messagesEndRef} className="h-px w-full pointer-events-none" />
@@ -1239,6 +1458,8 @@ export function ChatApp() {
                 onModeChange={setMode}
                 auto={auto}
                 onAutoChange={setAuto}
+                planMode={planMode}
+                onPlanModeChange={setPlanMode}
                 onVoiceMode={() => {
                   if (!active) {
                     const id = createConversation(modelId);

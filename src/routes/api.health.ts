@@ -7,7 +7,8 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { MODELS } from "@/lib/models";
-import { jsonResponse, requireApiAuth } from "@/lib/http";
+import { discoverServerApiKeyPool, jsonResponse, requireApiAuth } from "@/lib/http";
+import { PROVIDER_ENV_VARS } from "@/lib/providerEndpoints";
 
 interface HealthEntry {
   ok: boolean;
@@ -25,20 +26,21 @@ let cache: HealthCache | null = null;
 
 async function getHealth(force = false): Promise<HealthCache> {
   const now = Date.now();
-  if (!force && cache && now - cache.checkedAt < CACHE_TTL_MS) {
+  const canForce = force && (!cache || now - cache.checkedAt >= 15_000);
+  if (!canForce && cache && now - cache.checkedAt < CACHE_TTL_MS) {
     return cache;
   }
 
   const models: Record<string, HealthEntry> = {};
 
-  // Check provider key configurations
-  const openRouterKey = Boolean(process.env.OPENROUTER_API_KEY);
-  const groqKey = Boolean(process.env.GROQ_API_KEY);
-  const geminiKey = Boolean(process.env.GEMINI_API_KEY);
-  const nvidiaKey = Boolean(process.env.NVIDIA_API_KEY);
-  const orcaRouterKey = Boolean(process.env.ORCAROUTER_API_KEY);
-  const mistralKey = Boolean(process.env.MISTRAL_API_KEY);
-  const customKey = Boolean(process.env.CUSTOM_API_KEY);
+  // Check primary and pooled (_1.._8) provider key configurations
+  const openRouterKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.openrouter).length > 0;
+  const groqKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.groq).length > 0;
+  const geminiKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.gemini).length > 0;
+  const nvidiaKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.nvidia).length > 0;
+  const orcaRouterKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.orcarouter).length > 0;
+  const mistralKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.mistral).length > 0;
+  const customKey = discoverServerApiKeyPool(PROVIDER_ENV_VARS.custom).length > 0;
 
   for (const m of MODELS) {
     let ok = true;

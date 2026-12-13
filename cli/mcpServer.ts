@@ -219,9 +219,17 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
         );
       }
 
-      const data = (await rotated.response.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
+      let data: { choices?: Array<{ message?: { content?: string } }> };
+      try {
+        data = (await rotated.response.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+      } catch {
+        return toolTextResult(
+          `Provider '${route.provider}' returned malformed non-JSON body.`,
+          true,
+        );
+      }
       const text = data.choices?.[0]?.message?.content?.trim();
       if (!text) {
         return toolTextResult("Model returned an empty response.", true);
@@ -325,11 +333,15 @@ export async function handleMcpServerRequest(
       if (!toolName) {
         return makeError(id, -32602, "Invalid params: missing tool name");
       }
-      const callResult = await handleToolCall(toolName, toolArgs, ctx);
-      if (!callResult) {
-        return makeError(id, -32602, `Unknown tool: ${toolName}`);
+      try {
+        const callResult = await handleToolCall(toolName, toolArgs, ctx);
+        if (!callResult) {
+          return makeError(id, -32602, `Unknown tool: ${toolName}`);
+        }
+        return makeResult(id, callResult);
+      } catch (err) {
+        return makeError(id, -32603, (err as Error).message || "Internal tool execution error");
       }
-      return makeResult(id, callResult);
     }
 
     default:
@@ -529,7 +541,20 @@ export async function startHttpMcpServer(
   const authLimiter = new AuthFailureLimiter();
   const keyPools = opts.keyPools ?? loadGatewayKeyPools(cwd);
   const tools = getMcpServerTools(opts.readOnly);
-  const sessions = new Set<string>();
+  const sessions = new Map<string, number>();
+  const SESSION_TTL_MS = 2 * 60 * 60 * 1000;
+  const MAX_SESSIONS = 500;
+  const pruneSessions = () => {
+    const now = Date.now();
+    for (const [sid, ts] of sessions) {
+      if (now - ts > SESSION_TTL_MS) sessions.delete(sid);
+    }
+    while (sessions.size > MAX_SESSIONS) {
+      const oldest = sessions.keys().next().value;
+      if (!oldest) break;
+      sessions.delete(oldest);
+    }
+  };
 
   const ctx: McpServerContext = {
     cwd,
@@ -542,137 +567,165 @@ export async function startHttpMcpServer(
   };
 
   const server = http.createServer(async (req, res) => {
-    const method = req.method || "GET";
-    const reqUrl = new URL(req.url || "/", "http://localhost");
+    try {
+      const method = req.method || "GET";
+      let reqUrl: URL;
+      try {
+        reqUrl = new URL(req.url || "/", `http://${host}`);
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify({ error: "Invalid request URL." }));
+        return;
+      }
 
-    // DNS-rebinding defence: only loopback Host headers are served.
-    if (!isLoopbackHostHeader(req.headers.host)) {
-      res.writeHead(421, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Misdirected request: invalid Host header." }));
-      return;
-    }
+      // DNS-rebinding defence: only loopback Host headers are served.
+      if (!isLoopbackHostHeader(req.headers.host)) {
+        res.writeHead(421, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Misdirected request: invalid Host header." }));
+        return;
+      }
 
-    // Browser origin policy: only localhost pages and the hosted Bhavya AI app.
-    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!isAllowedLocalBrowserOrigin(origin)) {
-      res.writeHead(403, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: "Forbidden origin." }));
-      return;
-    }
+      // Browser origin policy: only localhost pages and the hosted Bhavya AI app.
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      if (!isAllowedLocalBrowserOrigin(origin)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Forbidden origin." }));
+        return;
+      }
 
-    if (method === "OPTIONS") {
-      res.writeHead(204, corsHeadersFor(req));
-      res.end();
-      return;
-    }
+      if (method === "OPTIONS") {
+        res.writeHead(204, corsHeadersFor(req));
+        res.end();
+        return;
+      }
 
-    if (method === "GET" && (reqUrl.pathname === "/healthz" || reqUrl.pathname === "/health")) {
+      if (method === "GET" && (reqUrl.pathname === "/healthz" || reqUrl.pathname === "/health")) {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          ...corsHeadersFor(req),
+        });
+        // Deliberately no workspace path (it leaks the local username / project layout).
+        res.end(
+          JSON.stringify({
+            ok: true,
+            readOnly: Boolean(opts.readOnly),
+            toolCount: tools.length,
+          }),
+        );
+        return;
+      }
+
+      if (reqUrl.pathname !== "/mcp") {
+        res.writeHead(404, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify({ error: "Not found. POST JSON-RPC 2.0 requests to /mcp." }));
+        return;
+      }
+
+      const clientId = req.socket.remoteAddress || "unknown";
+      const lockedFor = authLimiter.retryAfterSeconds(clientId);
+      if (lockedFor > 0) {
+        res.writeHead(429, {
+          "Content-Type": "application/json",
+          "Retry-After": String(lockedFor),
+          ...corsHeadersFor(req),
+        });
+        res.end(JSON.stringify({ error: "Too many failed authentication attempts." }));
+        return;
+      }
+
+      if (!timingSafeBearerMatch(req.headers.authorization, token)) {
+        authLimiter.recordFailure(clientId);
+        res.writeHead(401, {
+          "Content-Type": "application/json",
+          "WWW-Authenticate": "Bearer",
+          ...corsHeadersFor(req),
+        });
+        res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required." }));
+        return;
+      }
+      authLimiter.recordSuccess(clientId);
+
+      pruneSessions();
+      const incomingSid =
+        typeof req.headers["mcp-session-id"] === "string"
+          ? req.headers["mcp-session-id"].trim()
+          : undefined;
+
+      if (method === "DELETE") {
+        if (incomingSid) sessions.delete(incomingSid);
+        res.writeHead(200, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (method !== "POST") {
+        res.writeHead(405, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify({ error: "Method not allowed. Use POST /mcp." }));
+        return;
+      }
+
+      let payload: unknown;
+      try {
+        payload = await readRawJson(req);
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify(makeError(null, -32700, (err as Error).message)));
+        return;
+      }
+
+      const isBatch = Array.isArray(payload);
+      const items: unknown[] = isBatch ? (payload as unknown[]) : [payload];
+
+      let activeSid = incomingSid;
+      const isInitCall = items.some(
+        (item: unknown) =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          !Array.isArray(item) &&
+          (item as JsonRpcRequestLike).method === "initialize",
+      );
+      if (isInitCall) {
+        if (!activeSid || !sessions.has(activeSid)) {
+          activeSid = crypto.randomUUID();
+        }
+        sessions.set(activeSid, Date.now());
+      } else if (activeSid) {
+        if (!sessions.has(activeSid)) {
+          res.writeHead(404, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+          res.end(JSON.stringify({ error: "Unknown or expired MCP session." }));
+          return;
+        }
+        sessions.set(activeSid, Date.now());
+      }
+
+      const responses: JsonRpcResponse[] = [];
+      for (const item of items) {
+        const rpcRes = await handleMcpServerRequest(item, ctx);
+        if (rpcRes) responses.push(rpcRes);
+      }
+
+      const cors = corsHeadersFor(req, activeSid);
+      if (responses.length === 0) {
+        res.writeHead(202, cors);
+        res.end();
+        return;
+      }
+
       res.writeHead(200, {
         "Content-Type": "application/json",
-        ...corsHeadersFor(req),
+        ...cors,
       });
-      // Deliberately no workspace path (it leaks the local username / project layout).
-      res.end(
-        JSON.stringify({
-          ok: true,
-          readOnly: Boolean(opts.readOnly),
-          toolCount: tools.length,
-        }),
-      );
-      return;
-    }
-
-    if (reqUrl.pathname !== "/mcp") {
-      res.writeHead(404, { "Content-Type": "application/json", ...corsHeadersFor(req) });
-      res.end(JSON.stringify({ error: "Not found. POST JSON-RPC 2.0 requests to /mcp." }));
-      return;
-    }
-
-    const clientId = req.socket.remoteAddress || "unknown";
-    const lockedFor = authLimiter.retryAfterSeconds(clientId);
-    if (lockedFor > 0) {
-      res.writeHead(429, {
-        "Content-Type": "application/json",
-        "Retry-After": String(lockedFor),
-        ...corsHeadersFor(req),
-      });
-      res.end(JSON.stringify({ error: "Too many failed authentication attempts." }));
-      return;
-    }
-
-    if (!timingSafeBearerMatch(req.headers.authorization, token)) {
-      authLimiter.recordFailure(clientId);
-      res.writeHead(401, {
-        "Content-Type": "application/json",
-        "WWW-Authenticate": "Bearer",
-        ...corsHeadersFor(req),
-      });
-      res.end(JSON.stringify({ error: "Unauthorized: valid Bearer token required." }));
-      return;
-    }
-    authLimiter.recordSuccess(clientId);
-
-    const incomingSid =
-      typeof req.headers["mcp-session-id"] === "string"
-        ? req.headers["mcp-session-id"].trim()
-        : undefined;
-
-    if (method === "DELETE") {
-      if (incomingSid) sessions.delete(incomingSid);
-      res.writeHead(200, { "Content-Type": "application/json", ...corsHeadersFor(req) });
-      res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-
-    if (method !== "POST") {
-      res.writeHead(405, { "Content-Type": "application/json", ...corsHeadersFor(req) });
-      res.end(JSON.stringify({ error: "Method not allowed. Use POST /mcp." }));
-      return;
-    }
-
-    let payload: unknown;
-    try {
-      payload = await readRawJson(req);
+      res.end(JSON.stringify(isBatch ? responses : responses[0]));
     } catch (err) {
-      res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
-      res.end(JSON.stringify(makeError(null, -32700, (err as Error).message)));
-      return;
+      if (!res.headersSent) {
+        res.writeHead(500, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(
+          JSON.stringify(makeError(null, -32603, (err as Error).message || "Internal error")),
+        );
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
-
-    const isBatch = Array.isArray(payload);
-    const items: unknown[] = isBatch ? (payload as unknown[]) : [payload];
-
-    let activeSid = incomingSid;
-    const isInitCall = items.some(
-      (item) =>
-        item &&
-        typeof item === "object" &&
-        !Array.isArray(item) &&
-        (item as JsonRpcRequestLike).method === "initialize",
-    );
-    if (isInitCall && (!activeSid || !sessions.has(activeSid))) {
-      activeSid = crypto.randomUUID();
-      sessions.add(activeSid);
-    }
-
-    const responses: JsonRpcResponse[] = [];
-    for (const item of items) {
-      const rpcRes = await handleMcpServerRequest(item, ctx);
-      if (rpcRes) responses.push(rpcRes);
-    }
-
-    const cors = corsHeadersFor(req, activeSid);
-    if (responses.length === 0) {
-      res.writeHead(202, cors);
-      res.end();
-      return;
-    }
-
-    res.writeHead(200, {
-      "Content-Type": "application/json",
-      ...cors,
-    });
-    res.end(JSON.stringify(isBatch ? responses : responses[0]));
   });
 
   await new Promise<void>((resolve, reject) => {

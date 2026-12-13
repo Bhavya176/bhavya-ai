@@ -77,6 +77,85 @@ export function isAnonDevBypassEnabled(request: Request): boolean {
   );
 }
 
+/** Parse upstream `Retry-After` header into bounded positive seconds when present. */
+export function parseUpstreamRetryAfter(response: Response): number | undefined {
+  const raw = response.headers.get("retry-after")?.trim();
+  if (!raw) return undefined;
+  const asNum = Number(raw);
+  if (Number.isFinite(asNum) && asNum > 0) {
+    return Math.max(1, Math.min(300, Math.ceil(asNum)));
+  }
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    const diffSec = Math.ceil((parsedDate - Date.now()) / 1000);
+    if (diffSec > 0) return Math.max(1, Math.min(300, diffSec));
+  }
+  return undefined;
+}
+
+/** Validate an optional user-supplied `x-user-api-key` header safely without silent fallback. */
+export function sanitizeUserApiKey(
+  rawHeader: string | null | undefined,
+): { ok: true; key: string } | { ok: false } {
+  const trimmed = (rawHeader ?? "").trim();
+  if (!trimmed) return { ok: true, key: "" };
+  if (trimmed.length > 500 || !/^[\w\-.:+=/]+$/.test(trimmed)) {
+    return { ok: false };
+  }
+  return { ok: true, key: trimmed };
+}
+
+/** Discovers comma-separated and indexed (`_1.._8`) server API keys per provider. */
+export function discoverServerApiKeyPool(envVar: string, devEnvKey = ""): string[] {
+  const seen = new Set<string>();
+  const addRaw = (raw: string | undefined) => {
+    if (!raw) return;
+    for (const part of raw.split(",")) {
+      const clean = part.trim();
+      if (clean && !seen.has(clean)) seen.add(clean);
+    }
+  };
+  addRaw(process.env[envVar]);
+  for (let i = 1; i <= 8; i++) {
+    addRaw(process.env[`${envVar}_${i}`]);
+  }
+  addRaw(devEnvKey);
+  return Array.from(seen);
+}
+
+/** Read UTF-8 text from a Request or Response stream up to `maxBytes`. */
+export async function readTextWithLimit(
+  source: { body: ReadableStream<Uint8Array> | null; text?: () => Promise<string> },
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false; reason: "too-large" }> {
+  if (!source.body) {
+    const text = source.text ? await source.text() : "";
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return { ok: false, reason: "too-large" };
+    }
+    return { ok: true, text };
+  }
+  const reader = source.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        reader.cancel().catch(() => {});
+        return { ok: false, reason: "too-large" };
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return { ok: true, text: text + decoder.decode() };
+  } finally {
+    reader.releaseLock();
+  }
+}
 /**
  * Shared authentication policy for API routes.
  *

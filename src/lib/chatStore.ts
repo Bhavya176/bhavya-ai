@@ -1,6 +1,12 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { ChatMessage, Conversation, Folder, MessageVersion } from "./types";
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationSummary,
+  Folder,
+  MessageVersion,
+} from "./types";
 import type { ReasoningEffort } from "./reasoningControl";
 import { DEFAULT_MODEL_ID } from "./models";
 import { indexedDbStorage } from "./indexedDbStorage";
@@ -27,6 +33,7 @@ interface ChatState {
   setMaxTokens: (conversationId: string, maxTokens: number) => void;
   setReasoningEffort: (conversationId: string, reasoningEffort: ReasoningEffort) => void;
   setResponseFormatJson: (conversationId: string, responseFormatJson: boolean) => void;
+  setRollingSummary: (conversationId: string, summary: ConversationSummary | undefined) => void;
   setFolder: (conversationId: string, folderId: string | null) => void;
   setAgent: (conversationId: string, agentId: string | null) => void;
   // Branching: save the current content as a variant, restore a variant, or fork into a new chat
@@ -251,6 +258,13 @@ export const useChatStore = create<ChatState>()(
         set((s) => ({
           conversations: s.conversations.map((c) =>
             c.id === conversationId ? { ...c, responseFormatJson } : c,
+          ),
+        })),
+
+      setRollingSummary: (conversationId, rollingSummary) =>
+        set((s) => ({
+          conversations: s.conversations.map((c) =>
+            c.id === conversationId ? { ...c, rollingSummary } : c,
           ),
         })),
 

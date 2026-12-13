@@ -9,10 +9,12 @@ import { GEMINI_LIVE_MODELS } from "@/lib/geminiLive";
 import {
   enforceDailyQuota,
   envLimit,
+  errorResponse,
   jsonResponse as json,
+  parseUpstreamRetryAfter,
   rateLimitResponse,
-  readUserApiKey,
   requireApiAuth,
+  sanitizeUserApiKey,
 } from "@/lib/http";
 
 /** Live models the server-owned key may mint tokens for. BYOK users may pick any. */
@@ -31,7 +33,13 @@ async function requestEphemeralToken(
   cleanModelId: string,
   version: "v1beta" | "v1alpha",
   signal: AbortSignal,
-): Promise<{ ok: boolean; status: number; name?: string; error?: string }> {
+): Promise<{
+  ok: boolean;
+  status: number;
+  name?: string;
+  error?: string;
+  retryAfterSec?: number;
+}> {
   const now = Date.now();
   const expireTime = new Date(now + 30 * 60_000).toISOString();
   const newSessionExpireTime = new Date(now + 2 * 60_000).toISOString();
@@ -66,6 +74,7 @@ async function requestEphemeralToken(
     return {
       ok: false,
       status: resp.status,
+      retryAfterSec: parseUpstreamRetryAfter(resp),
       error: data?.error?.message || `Failed to mint ${version} Live token (${resp.status})`,
     };
   }
@@ -76,7 +85,11 @@ export const Route = createFileRoute("/api/gemini-live-token")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = readUserApiKey(request);
+        const keyCheck = sanitizeUserApiKey(request.headers.get("x-user-api-key"));
+        if (!keyCheck.ok) {
+          return json({ error: "Invalid API key header format" }, 400);
+        }
+        const userKey = keyCheck.key;
         const auth = await requireApiAuth(request, {
           message: "Sign in or add your Google Gemini API key in Settings for Live Voice.",
         });
@@ -153,9 +166,19 @@ export const Route = createFileRoute("/api/gemini-live-token")({
             if (alpha.ok && alpha.name) {
               return json({ ok: true, token: alpha.name, apiVersion: "v1alpha" });
             }
+            if (alpha.status === 429) {
+              return errorResponse(
+                alpha.error || primary.error || "Rate limited",
+                429,
+                alpha.retryAfterSec,
+              );
+            }
             return json({ error: alpha.error || primary.error }, alpha.status);
           }
 
+          if (primary.status === 429) {
+            return errorResponse(primary.error || "Rate limited", 429, primary.retryAfterSec);
+          }
           return json({ error: primary.error }, primary.status);
         } catch (err) {
           if ((err as Error).name === "AbortError") return new Response(null, { status: 499 });

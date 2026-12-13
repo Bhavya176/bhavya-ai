@@ -4,6 +4,7 @@ import {
   formatCompactTokens,
   getModelQuotaSnapshot,
   getRemainingCooldownSec,
+  isModelOnCooldown,
   parseRetryAfterSeconds,
   parseTpmLimit,
   useProviderQuotaStore,
@@ -28,6 +29,17 @@ describe("providerQuota (4D RPM/RPD/TPM/TPD Ledger & Cooldown HUD)", () => {
 
     store.clearCooldown("groq");
     expect(useProviderQuotaStore.getState().cooldowns.groq).toBeUndefined();
+  });
+
+  it("scopes transient Gemini 429 cooldowns per-model without blocking sibling Gemini models", () => {
+    const store = useProviderQuotaStore.getState();
+    const flash38 = getModel("gemini/gemini-3.8-flash");
+    const gemma4 = getModel("gemini/gemma-4-31b");
+
+    store.recordCooldown("gemini", 45, "429 RPM exceeded", flash38.id);
+    const state = useProviderQuotaStore.getState();
+    expect(isModelOnCooldown(flash38, state.cooldowns, state.modelCooldowns)).toBe(true);
+    expect(isModelOnCooldown(gemma4, state.cooldowns, state.modelCooldowns)).toBe(false);
   });
 
   it("tracks 4D RPM/TPM sliding-minute & UTC-day RPD/TPD counters scaled by key pool size", () => {

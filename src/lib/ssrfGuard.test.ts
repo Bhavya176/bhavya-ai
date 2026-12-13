@@ -26,7 +26,20 @@ describe("isBlockedHost", () => {
     expect(isBlockedHost("example.com", "6379")).toBe(true);
   });
 
-  it("allows standard public hosts on HTTPS", () => {
+  it("blocks octal loopback, trailing DNS dots, expanded IPv6 private ranges, and allows fd/ff domains", () => {
+    expect(isBlockedHost("0177.0.0.1")).toBe(true);
+    expect(isBlockedHost("localhost.")).toBe(true);
+    expect(isBlockedHost("metadata.google.internal.")).toBe(true);
+    expect(isBlockedHost("[fe90::1]")).toBe(true);
+    expect(isBlockedHost("[fd12::1]")).toBe(true);
+    expect(isBlockedHost("[fc01::1]")).toBe(true);
+    expect(isBlockedHost("[ff02::1]")).toBe(true);
+    expect(isBlockedHost("[64:ff9b::127.0.0.1]")).toBe(true);
+    expect(isBlockedHost("[0:0:0:0:0:ffff:127.0.0.1]")).toBe(true);
+
+    // Public domains starting with `fd` or `ff` must NEVER be misclassified as IPv6!
+    expect(isBlockedHost("ffmpeg.org")).toBe(false);
+    expect(isBlockedHost("fdroid.org")).toBe(false);
     expect(isBlockedHost("example.com", "443")).toBe(false);
     expect(isBlockedHost("93.184.216.34", "443")).toBe(false);
   });

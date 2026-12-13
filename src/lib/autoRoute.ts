@@ -3,10 +3,17 @@
 import type { ModelDef, Provider } from "./models";
 import type { RoutingStrategy } from "./settingsStore";
 import type { LeaderboardState } from "./leaderboardStore";
-import { computeQuotaSnapshot, useProviderQuotaStore } from "./providerQuota";
+import {
+  computeQuotaSnapshot,
+  isModelOnCooldown,
+  parseTpmLimit,
+  useProviderQuotaStore,
+  type ProviderCooldownEntry,
+} from "./providerQuota";
 import type { ModelHealth } from "./useModelHealth";
 import type { MessageImage } from "./types";
 import { classifyPromptWithGeminiDecision, type PromptIntentCategory } from "./geminiDecision";
+import type { SkillRole } from "./skillsStore";
 
 export const ROUTING_STRATEGY_LABELS: Record<RoutingStrategy, string> = {
   balanced: "Balanced",
@@ -24,8 +31,20 @@ interface RouteInput {
   apiKeys?: Partial<Record<Provider, string>>;
   health?: ModelHealth | null;
   leaderboard?: LeaderboardState | null;
+  /** Prefer models with higher remaining quota / lower saturation */
   respectQuota?: boolean;
   intentOverride?: PromptIntentCategory;
+  /** Provider/model cooldown maps from providerQuota so rate-limited models are skipped cleanly. */
+  cooldowns?: Partial<Record<Provider, ProviderCooldownEntry>>;
+  modelCooldowns?: Record<string, ProviderCooldownEntry>;
+  /** Estimated prompt + history tokens so low-TPM models aren't picked for oversized contexts. */
+  estimatedTokens?: number;
+  /** Read-only architecture & verification mode (/plan). */
+  planMode?: boolean;
+  /** True when local project workspace tools are connected. */
+  isWorkspaceActive?: boolean;
+  /** Preferred role from the matched active skill. */
+  preferredRole?: SkillRole;
 }
 
 interface RouteResult {
@@ -51,6 +70,9 @@ function isAccessibleModel(
   model: ModelDef,
   apiKeys?: Partial<Record<Provider, string>>,
   health?: ModelHealth | null,
+  cooldowns?: Partial<Record<Provider, ProviderCooldownEntry>>,
+  modelCooldowns?: Record<string, ProviderCooldownEntry>,
+  estimatedTokens?: number,
 ): boolean {
   if (apiKeys && !apiKeys[model.provider]) {
     const serverFree =
@@ -66,6 +88,15 @@ function isAccessibleModel(
   const healthEntry = health?.models?.[model.id] ?? health?.models?.[model.modelId];
   if (healthEntry && healthEntry.ok === false && healthEntry.status !== 401) {
     return false;
+  }
+  if ((cooldowns || modelCooldowns) && isModelOnCooldown(model, cooldowns, modelCooldowns)) {
+    return false;
+  }
+  if (estimatedTokens && estimatedTokens > 0) {
+    const tpmLimit = parseTpmLimit(model.tpm);
+    if (tpmLimit !== undefined && estimatedTokens > Math.floor(tpmLimit * 0.85)) {
+      return false;
+    }
   }
   return true;
 }
@@ -172,22 +203,48 @@ export function autoRoute({
   leaderboard,
   respectQuota = false,
   intentOverride,
+  cooldowns,
+  modelCooldowns,
+  estimatedTokens,
+  planMode = false,
+  isWorkspaceActive = false,
+  preferredRole,
 }: RouteInput): RouteResult {
   const p = prompt.trim().toLowerCase();
   const tokens = p.split(/\s+/).filter(Boolean).length;
 
   const nonImageOutputModels = models.filter((m) => !m.isImage && !m.isAgent);
   const eligibleModels = nonImageOutputModels.filter(
-    (m) => isAccessibleModel(m, apiKeys, health) && (!respectQuota || !isQuotaExhausted(m)),
+    (m) =>
+      isAccessibleModel(m, apiKeys, health, cooldowns, modelCooldowns, estimatedTokens) &&
+      (!respectQuota || !isQuotaExhausted(m)),
   );
-  const workingModels = eligibleModels.length > 0 ? eligibleModels : models;
+  // If strict TPM filtering rejected everything (e.g. massive context), relax TPM constraint before dropping accessibility.
+  const cooldownOnlyModels =
+    eligibleModels.length > 0
+      ? eligibleModels
+      : nonImageOutputModels.filter((m) =>
+          isAccessibleModel(m, apiKeys, health, cooldowns, modelCooldowns),
+        );
+  const workingModels =
+    cooldownOnlyModels.length > 0
+      ? cooldownOnlyModels
+      : nonImageOutputModels.length > 0
+        ? nonImageOutputModels
+        : models;
 
   // 0) Explicit agent intent (e.g. from Gemini Decision 1) → Antigravity Sandbox Agent if eligible
-  if (intentOverride === "autonomous_agent" && (!images || images.length === 0)) {
+  // Skip cloud sandbox when user connected a local workspace or explicitly enabled read-only Plan Mode.
+  if (
+    intentOverride === "autonomous_agent" &&
+    (!images || images.length === 0) &&
+    !isWorkspaceActive &&
+    !planMode
+  ) {
     const agentModel = models.find(
       (m) =>
         m.id === "gemini/antigravity" &&
-        isAccessibleModel(m, apiKeys, health) &&
+        isAccessibleModel(m, apiKeys, health, cooldowns, modelCooldowns, estimatedTokens) &&
         (!respectQuota || !isQuotaExhausted(m)),
     );
     if (agentModel) {
@@ -216,7 +273,7 @@ export function autoRoute({
   if (images && images.length > 0) {
     if (strategy !== "balanced") {
       const visionPool = workingModels.filter((m) =>
-        /gemini|vision|vl|gemma-4|openrouter\/free/i.test(m.id),
+        /gemini|vision|vl|gemma-4|muse-ember|openrouter\/free/i.test(m.id),
       );
       const picked = pickByStrategy(visionPool, strategy, {
         codingIntent: false,
@@ -231,13 +288,14 @@ export function autoRoute({
         };
       }
     }
-    const m = pick(models, [
+    const m = pick(workingModels, [
       "gemini/gemini-3.8-flash",
       "gemini/gemini-3.6-flash",
       "gemini/gemini-2.5-flash",
       "gemini/gemini-3.5-flash-lite",
       "nvidia/llama-3.2-11b-vision",
       "openrouter/gemma-4-31b",
+      "openrouter/muse-ember-1.1",
       "openrouter/free",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal vision" };
@@ -245,10 +303,15 @@ export function autoRoute({
 
   const codingIntent =
     intentOverride === "coding" ||
+    isWorkspaceActive ||
+    preferredRole === "code" ||
     /```|\bcode\b|\bfunction\b|\bclass\b|\bcompile\b|\bdebug\b|\brefactor\b|\bstack trace\b|\btypescript\b|\bpython\b|\bjava(script)?\b|\brust\b|\bgolang\b|\bregex\b|\bsql\b|\balgorithm\b/.test(
       p,
     );
   const reasoningIntent =
+    planMode ||
+    preferredRole === "plan" ||
+    preferredRole === "review" ||
     intentOverride === "deep_reasoning" ||
     intentOverride === "autonomous_agent" ||
     /\b(prove|derive|analy[sz]e|reason(ing)?|step[- ]by[- ]step|explain why|research|compare|trade[- ]off)\b/.test(
@@ -268,26 +331,67 @@ export function autoRoute({
     }
   }
 
-  // 3) Coding-heavy → coder / strong reasoner
-  if (codingIntent) {
-    const m = pick(models, [
-      "openrouter/qwen-2.5-coder-32b",
-      "orcarouter/deepseek-v4.1-flash",
-      "orcarouter/tencent-hy3",
-      "openrouter/particle-1",
-      "openrouter/flint",
-      "openrouter/tinsel-alpha",
-      "openrouter/deepseek-v3",
-      "gemini/gemini-4-hydrogen",
+  // 2.5) Plan Mode or Planning/Review Skill → deep architecture & verification model
+  if (planMode || preferredRole === "plan" || preferredRole === "review") {
+    const m = pick(workingModels, [
+      "orcarouter/tencent-hy4-preview",
+      "openrouter/deepseek-r1",
+      "openrouter/muse-ember-1.1",
+      "gemini/gemma-4-31b",
       "gemini/gemini-3.8-flash",
-      "groq/qwen-3.8-27b",
+      "orcarouter/deepseek-v4.1-flash",
+      "openrouter/free",
     ]);
-    if (m) return { modelId: m.id, reason: "code task → coder / reasoner" };
+    if (m) {
+      return {
+        modelId: m.id,
+        reason: planMode
+          ? "plan mode → architecture & read-only analysis model"
+          : `${preferredRole} skill → deep analysis & review model`,
+      };
+    }
+  }
+
+  // 3) Coding-heavy → coder / strong reasoner (prefer higher-TPM tool-capable models when workspace active)
+  if (codingIntent) {
+    const m = pick(
+      workingModels,
+      isWorkspaceActive
+        ? [
+            "openrouter/qwen-2.5-coder-32b",
+            "openrouter/muse-ember-1.1",
+            "orcarouter/deepseek-v4.1-flash",
+            "gemini/gemini-3.5-flash-lite",
+            "gemini/gemma-4-31b",
+            "openrouter/flint",
+            "gemini/gemini-3.8-flash",
+            "openrouter/free",
+          ]
+        : [
+            "openrouter/qwen-2.5-coder-32b",
+            "orcarouter/deepseek-v4.1-flash",
+            "orcarouter/tencent-hy3",
+            "openrouter/muse-ember-1.1",
+            "openrouter/flint",
+            "openrouter/deepseek-v3",
+            "gemini/gemini-4-hydrogen",
+            "gemini/gemini-3.8-flash",
+            "groq/qwen-3.8-27b",
+          ],
+    );
+    if (m) {
+      return {
+        modelId: m.id,
+        reason: isWorkspaceActive
+          ? "workspace coding → tool-capable coder model"
+          : "code task → coder / reasoner",
+      };
+    }
   }
 
   // 4) Complex reasoning / long analysis → Pro-tier
   if (reasoningIntent) {
-    const m = pick(models, [
+    const m = pick(workingModels, [
       "orcarouter/tencent-hy4-preview",
       "openrouter/deepseek-r1",
       "gemini/gemini-4-hydrogen",
@@ -299,8 +403,8 @@ export function autoRoute({
   }
 
   // 5) Short question → fastest/cheapest (prioritize high-RPD models)
-  if (tokens <= 25) {
-    const m = pick(models, [
+  if (tokens <= 25 && !isWorkspaceActive) {
+    const m = pick(workingModels, [
       "orcarouter/glm-5.3-flash",
       "gemini/gemini-3.8-flash",
       "gemini/gemini-3.5-flash-lite",
@@ -316,13 +420,14 @@ export function autoRoute({
   }
 
   // 6) Default
-  const m = pick(models, [
+  const m = pick(workingModels, [
     "gemini/gemini-3.8-flash",
     "openrouter/free",
     "openrouter/deepseek-v3",
     "groq/qwen-3.8-27b",
+    "gemini/gemini-3.5-flash-lite",
   ]);
-  return { modelId: (m ?? models[0]).id, reason: "balanced default model" };
+  return { modelId: (m ?? workingModels[0] ?? models[0]).id, reason: "balanced default model" };
 }
 
 /**

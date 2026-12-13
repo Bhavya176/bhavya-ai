@@ -7,18 +7,24 @@ import { getClientIp } from "@/lib/serverRateLimit";
 import {
   enforceDailyQuota,
   envLimit,
+  errorResponse,
   jsonResponse as json,
+  parseUpstreamRetryAfter,
   rateLimitResponse,
-  readUserApiKey,
   redactUpstreamDetail,
   requireApiAuth,
+  sanitizeUserApiKey,
 } from "@/lib/http";
 
 export const Route = createFileRoute("/api/generate-image")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = readUserApiKey(request);
+        const keyCheck = sanitizeUserApiKey(request.headers.get("x-user-api-key"));
+        if (!keyCheck.ok) {
+          return json({ error: "Invalid API key header format" }, 400);
+        }
+        const userKey = keyCheck.key;
         // Always gated: image generation spends a server key when none is supplied.
         const auth = await requireApiAuth(request, {
           always: true,
@@ -106,7 +112,11 @@ export const Route = createFileRoute("/api/generate-image")({
         if (!upstream.ok) {
           const text = redactUpstreamDetail(await upstream.text().catch(() => ""), 300);
           if (upstream.status === 429)
-            return json({ error: "Gemini rate-limited. Try again shortly." }, 429);
+            return errorResponse(
+              "Gemini rate-limited. Try again shortly.",
+              429,
+              parseUpstreamRetryAfter(upstream),
+            );
           if (upstream.status === 401 || upstream.status === 403)
             return json({ error: "Gemini rejected the API key." }, 401);
           console.error(`[generate-image] upstream ${upstream.status}: ${text}`);

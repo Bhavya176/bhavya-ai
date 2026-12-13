@@ -215,6 +215,12 @@ export const READ_ONLY_TOOLS = new Set([
   "retrieve_output",
 ]);
 
+export const MUTATING_CLI_TOOL_NAMES = new Set(["edit_file", "write_file", "run_command"]);
+
+export const READ_ONLY_CLI_TOOLS: ToolDefinition[] = CLI_TOOLS.filter(
+  (t) => !MUTATING_CLI_TOOL_NAMES.has(t.function.name),
+);
+
 const OUTLINE_LINE =
   /^\s*(export\s+|default\s+|public\s+|private\s+|protected\s+|static\s+|async\s+|pub\s+)*((function|class|interface|type|enum|def|fn|func|struct|impl|trait|module)\b|const\s+\w+\s*=\s*(async\s*)?\(|(describe|it|test)\()/;
 

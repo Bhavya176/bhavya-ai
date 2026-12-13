@@ -14,6 +14,7 @@ import {
   searchWorkspace,
   stripLineNumberPrefixes,
 } from "./workspaceTools";
+import { findMatchingPaths } from "./workspaceIndex";
 import type { MessageImage } from "./types";
 
 export interface ToolDefinition {
@@ -187,13 +188,72 @@ export const TOOL_DEFS: ToolDefinition[] = [
   {
     type: "function",
     function: {
-      name: "list_project_files",
+      name: "project_overview",
       description:
-        "List files in the connected local project folder. Narrow with dir (folder prefix) or pattern (substring) on big projects.",
+        "Get a compact architecture overview of the connected local project (stack, scripts, folder counts, entrypoints, key symbols). Call this first before listing or reading files.",
       parameters: {
         type: "object",
         properties: {
-          dir: { type: "string", description: "Optional folder, e.g. 'src/components'." },
+          refresh: {
+            type: "boolean",
+            description: "Set true only if many files changed outside AI edits.",
+          },
+          dir: { type: "string", description: "Optional folder prefix filter." },
+          pattern: { type: "string", description: "Optional file filter substring." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "find_local_files",
+      description:
+        "Find file paths in the connected local project by substring or glob pattern (e.g. '*chat*', 'route.ts') and optional directory prefix.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: {
+            type: "string",
+            description: "Filename substring or glob like '*auth*' or '*.tsx'.",
+          },
+          dir: {
+            type: "string",
+            description: "Optional directory prefix, e.g. 'src/components'.",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_local_files",
+      description:
+        "Search text (or regex) across the connected local project and return compact file:line matches. Prefer this over reading full files.",
+      parameters: {
+        type: "object",
+        properties: {
+          pattern: { type: "string", description: "Text or regex pattern to find." },
+          query: { type: "string", description: "Alias for pattern." },
+          dir: { type: "string", description: "Optional folder prefix to limit the search." },
+          pathPrefix: { type: "string", description: "Alias for dir." },
+          regex: { type: "boolean", description: "Treat pattern as regular expression." },
+          isRegex: { type: "boolean", description: "Alias for regex." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_project_files",
+      description:
+        "List files in the connected local project folder. Narrow with dir (folder prefix) or pattern (substring) on large repos.",
+      parameters: {
+        type: "object",
+        properties: {
+          dir: { type: "string", description: "Optional folder prefix, e.g. 'src/components'." },
           pattern: { type: "string", description: "Optional substring filter, e.g. 'auth'." },
         },
       },
@@ -204,7 +264,7 @@ export const TOOL_DEFS: ToolDefinition[] = [
     function: {
       name: "read_local_file",
       description:
-        "Read a file from the connected local project with line numbers (default first 250 lines). On big files use outline=true first, then read only the needed start_line/end_line range. Read before patching.",
+        "Read a file from the connected local project with line numbers (default first 250 lines). Use outline=true first on large files, or pass start_line/end_line.",
       parameters: {
         type: "object",
         properties: {
@@ -214,29 +274,14 @@ export const TOOL_DEFS: ToolDefinition[] = [
           },
           start_line: { type: "number", description: "Optional 1-based first line." },
           end_line: { type: "number", description: "Optional 1-based last line." },
+          startLine: { type: "integer", description: "Alias for start_line.", minimum: 1 },
+          endLine: { type: "integer", description: "Alias for end_line.", minimum: 1 },
           outline: {
             type: "boolean",
             description: "Return only declaration lines (functions, classes, exports).",
           },
         },
         required: ["path"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "search_local_files",
-      description:
-        "Search text (or a regex) across the connected local project's source files. Returns path:line matches. Use it to find code instead of reading many files.",
-      parameters: {
-        type: "object",
-        properties: {
-          pattern: { type: "string", description: "Text or regex to find." },
-          dir: { type: "string", description: "Optional folder prefix to limit the search." },
-          regex: { type: "boolean", description: "Treat pattern as a regular expression." },
-        },
-        required: ["pattern"],
       },
     },
   },
@@ -308,6 +353,47 @@ export const TOOL_DEFS: ToolDefinition[] = [
     },
   },
 ];
+
+export const WORKSPACE_TOOL_NAMES = new Set([
+  "project_overview",
+  "find_local_files",
+  "search_local_files",
+  "list_project_files",
+  "read_local_file",
+  "patch_local_file",
+  "write_local_file",
+  "run_local_command",
+]);
+
+export const MUTATING_WORKSPACE_TOOL_NAMES = new Set([
+  "patch_local_file",
+  "write_local_file",
+  "run_local_command",
+]);
+
+export const WORKSPACE_TOOL_DEFS: ToolDefinition[] = TOOL_DEFS.filter((t) =>
+  WORKSPACE_TOOL_NAMES.has(t.function.name),
+);
+
+/** Picks minimal tool schema set so coding-only sessions don't burn tokens on unused or disabled schemas. */
+export function selectToolsForTurn(opts: {
+  enableTools?: boolean;
+  workspaceToolsOnly?: boolean;
+  planMode?: boolean;
+  workspaceConnected?: boolean;
+  bridgeConnected?: boolean;
+  extraTools?: ToolDefinition[];
+}): ToolDefinition[] {
+  const rawBase = opts.workspaceToolsOnly ? WORKSPACE_TOOL_DEFS : opts.enableTools ? TOOL_DEFS : [];
+  const filterTool = (t: ToolDefinition): boolean => {
+    const n = t.function.name;
+    if (opts.planMode && MUTATING_WORKSPACE_TOOL_NAMES.has(n)) return false;
+    if (opts.bridgeConnected === false && n === "run_local_command") return false;
+    if (opts.workspaceConnected === false && WORKSPACE_TOOL_NAMES.has(n)) return false;
+    return true;
+  };
+  return [...rawBase.filter(filterTool), ...(opts.extraTools ?? []).filter(filterTool)];
+}
 
 /** Result returned by a tool execution — always serialized to a string for the model. */
 export interface ToolExecutionResult {
@@ -386,9 +472,18 @@ export async function executeTool(
   name: string,
   rawArgs: string,
   signal?: AbortSignal,
+  opts?: { planMode?: boolean },
 ): Promise<ToolExecutionResult> {
   if (signal?.aborted) {
     return { ok: false, output: "Tool execution cancelled." };
+  }
+
+  if (opts?.planMode && MUTATING_WORKSPACE_TOOL_NAMES.has(name)) {
+    return {
+      ok: false,
+      output: `Plan Mode is read-only. Tool '${name}' cannot edit files or run commands until the user approves the plan.`,
+      display: "Blocked in Plan Mode (read-only)",
+    };
   }
 
   let args: Record<string, unknown> = {};
@@ -646,6 +741,84 @@ export async function executeTool(
 
   // --- LOCAL WORKSPACE (File System Access API) TOOLS ---
 
+  if (name === "project_overview") {
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to click 'Local Project' to select their folder first.",
+      };
+    }
+    const refresh = Boolean(args.refresh);
+    const overview =
+      !refresh && store.projectOverview ? store.projectOverview : await store.refreshProjectIndex();
+    return {
+      ok: true,
+      output: overview || `Project '${store.folderName}' (${store.files.length} files)`,
+      display: `🧭 ${store.folderName} overview (${store.files.length} files)`,
+    };
+  }
+
+  if (name === "find_local_files") {
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output: "Error: No local project folder is connected.",
+      };
+    }
+    const pattern = typeof args.pattern === "string" ? args.pattern : "";
+    const dir = typeof args.dir === "string" ? args.dir : "";
+    const matches = findMatchingPaths(store.files, pattern, dir, 60);
+    return {
+      ok: true,
+      output:
+        matches.length > 0
+          ? JSON.stringify(
+              { count: matches.length, totalFiles: store.files.length, matches },
+              null,
+              2,
+            )
+          : `No files matched pattern='${pattern}' dir='${dir}'. Total files: ${store.files.length}.`,
+      display: `🔎 ${matches.length} file(s) matched`,
+    };
+  }
+
+  if (name === "search_local_files") {
+    const pattern = String(args.pattern ?? args.query ?? "").trim();
+    if (!pattern) return { ok: false, output: "Missing 'pattern' or 'query'." };
+    const store = useLocalWorkspaceStore.getState();
+    if (!store.isConnected || !store.handle) {
+      return {
+        ok: false,
+        output:
+          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
+      };
+    }
+    const dir =
+      typeof args.dir === "string"
+        ? args.dir
+        : typeof args.pathPrefix === "string"
+          ? args.pathPrefix
+          : undefined;
+    const isRegex = args.regex === true || args.isRegex === true;
+    const res = await searchWorkspace(store.files, store.readFileRaw, {
+      pattern,
+      dir,
+      regex: isRegex,
+    });
+    if (res.error) return { ok: false, output: `Invalid pattern: ${res.error}` };
+    const lines = res.matches.map((m) => `${m.path}:${m.line}: ${m.text}`);
+    return {
+      ok: true,
+      output: lines.length
+        ? `${lines.join("\n")}${res.truncated ? "\n[More matches exist; narrow with dir or a more specific pattern.]" : ""}`
+        : `No matches for "${pattern}" in ${res.filesScanned} files.`,
+      display: `🔎 "${pattern.slice(0, 40)}" · ${res.matches.length}${res.truncated ? "+" : ""} matches`,
+    };
+  }
+
   if (name === "list_project_files") {
     const store = useLocalWorkspaceStore.getState();
     if (!store.isConnected || !store.handle) {
@@ -655,12 +828,14 @@ export async function executeTool(
           "Error: No local project folder is currently connected. Please ask the user to click the 'Local Project' button in the toolbar to select their folder first.",
       };
     }
-    await store.rescanFiles();
+    if (store.files.length === 0) {
+      await store.rescanFiles();
+    }
     const files = useLocalWorkspaceStore.getState().files;
     return {
       ok: true,
       output: formatFileList(store.folderName || "project", files, args),
-      display: `📁 ${store.folderName} · ${files.length} files scanned`,
+      display: `📁 ${store.folderName} · ${files.length} files`,
     };
   }
 
@@ -677,7 +852,11 @@ export async function executeTool(
     }
     try {
       const content = await store.readFile(filePath);
-      const view = formatFileForModel(filePath, content, args);
+      const view = formatFileForModel(filePath, content, {
+        start_line: args.start_line ?? args.startLine,
+        end_line: args.end_line ?? args.endLine,
+        outline: args.outline,
+      });
       return {
         ok: true,
         output: view.output,
@@ -686,33 +865,6 @@ export async function executeTool(
     } catch (e) {
       return { ok: false, output: `Failed to read ${filePath}: ${(e as Error).message}` };
     }
-  }
-
-  if (name === "search_local_files") {
-    const pattern = String(args.pattern || "").trim();
-    if (!pattern) return { ok: false, output: "Missing 'pattern'." };
-    const store = useLocalWorkspaceStore.getState();
-    if (!store.isConnected || !store.handle) {
-      return {
-        ok: false,
-        output:
-          "Error: No local project folder is currently connected. Ask user to connect their project folder first.",
-      };
-    }
-    const res = await searchWorkspace(store.files, store.readFileRaw, {
-      pattern,
-      dir: typeof args.dir === "string" ? args.dir : undefined,
-      regex: args.regex === true,
-    });
-    if (res.error) return { ok: false, output: `Invalid pattern: ${res.error}` };
-    const lines = res.matches.map((m) => `${m.path}:${m.line}: ${m.text}`);
-    return {
-      ok: true,
-      output: lines.length
-        ? `${lines.join("\n")}${res.truncated ? "\n[More matches exist; narrow with dir or a more specific pattern.]" : ""}`
-        : `No matches for "${pattern}" in ${res.filesScanned} files.`,
-      display: `🔎 "${pattern.slice(0, 40)}" · ${res.matches.length}${res.truncated ? "+" : ""} matches`,
-    };
   }
 
   if (name === "patch_local_file") {

@@ -1,9 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDecisionRoutePayload,
+  classifyPromptWithGeminiDecision,
   GEMINI_DECISION_MODEL_ID,
   parseDecisionRouteResponse,
 } from "./geminiDecision";
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    auth: {
+      getSession: vi.fn(async () => ({
+        data: { session: { access_token: "test-jwt-token" } },
+      })),
+    },
+  },
+}));
 
 describe("geminiDecision", () => {
   it("builds a valid gemini-decision-1 payload clipped to budget", () => {
@@ -42,4 +53,35 @@ describe("geminiDecision", () => {
     expect(parseDecisionRouteResponse(null)).toBeNull();
     expect(parseDecisionRouteResponse({ answers: { intent: { selected: "unknown" } } })).toBeNull();
   });
+
+  it("attaches the Supabase Bearer token when calling /api/gemini-decision", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            answers: {
+              intent: { type: "choice", selected: "coding", confidence: 0.9 },
+              needs_fresh_info: { type: "noul", probability: 0.05 },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await classifyPromptWithGeminiDecision({
+      prompt: "Debug my TypeScript async hook",
+    });
+
+    expect(res?.intent).toBe("coding");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/gemini-decision");
+    expect((init.headers as Record<string, string>)["Authorization"]).toBe("Bearer test-jwt-token");
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });

@@ -189,6 +189,8 @@ export interface PoolRotationOptions {
   /** Validated OrcaRouter base URL (CliConfig.baseUrl); unsafe values fall back to the default. */
   orcarouterBaseUrl?: string;
   timeoutMs?: number;
+  title?: string;
+  signal?: AbortSignal;
 }
 
 export async function fetchWithPoolRotation(
@@ -219,8 +221,14 @@ export async function fetchWithPoolRotation(
       orcarouterBaseUrl: resolveOrcaRouterBaseUrl(
         rotationOpts.orcarouterBaseUrl ?? process.env.ORCAROUTER_BASE_URL,
       ).baseUrl,
+      title: rotationOpts.title,
     });
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort(rotationOpts.signal?.reason);
+    if (rotationOpts.signal) {
+      if (rotationOpts.signal.aborted) controller.abort(rotationOpts.signal.reason);
+      else rotationOpts.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
     const timer = setTimeout(
       () => controller.abort(new Error(`Upstream ${provider} did not respond in time.`)),
       rotationOpts.timeoutMs ?? UPSTREAM_TIMEOUT_MS,
@@ -233,12 +241,17 @@ export async function fetchWithPoolRotation(
         signal: controller.signal,
       });
       clearTimeout(timer);
+      rotationOpts.signal?.removeEventListener("abort", onExternalAbort);
       lastUpstream = upstreamResp;
 
-      if (upstreamResp.status === 429 && i < orderedKeys.length - 1) {
-        entry.cooldownUntil = Date.now() + 60_000;
-        onRotate?.(i + 2, orderedKeys.length);
-        continue;
+      if (upstreamResp.status === 429) {
+        const headerSec = Number(upstreamResp.headers?.get("retry-after"));
+        const cooldownSec = Number.isFinite(headerSec) && headerSec > 0 ? headerSec : 60;
+        entry.cooldownUntil = Date.now() + cooldownSec * 1000;
+        if (i < orderedKeys.length - 1) {
+          onRotate?.(i + 2, orderedKeys.length);
+          continue;
+        }
       }
       return { response: upstreamResp };
     } catch (err) {

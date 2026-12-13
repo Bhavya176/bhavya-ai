@@ -1,5 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorResponse, jsonResponse, rateLimitResponse, requireApiAuth } from "./http";
+import {
+  discoverServerApiKeyPool,
+  errorResponse,
+  jsonResponse,
+  parseUpstreamRetryAfter,
+  rateLimitResponse,
+  readTextWithLimit,
+  requireApiAuth,
+  sanitizeUserApiKey,
+} from "./http";
 
 vi.mock("./serverAuth", () => ({
   getAuthenticatedUserId: vi.fn(),
@@ -154,5 +163,40 @@ describe("redactUpstreamDetail", () => {
       "bad Bearer abc.def-123 key=AIzaSyXXXXXXXXXX token=zzz gsk_ABCDEFGH12345",
     );
     expect(out).not.toMatch(/abc\.def|AIzaSy|zzz|gsk_ABCDEFGH/);
+  });
+});
+
+describe("sanitizeUserApiKey & readTextWithLimit & Retry-After", () => {
+  it("validates x-user-api-key format without silent fallback", () => {
+    expect(sanitizeUserApiKey(undefined)).toEqual({ ok: true, key: "" });
+    expect(sanitizeUserApiKey("  sk-or-v1-abc_123.xyz  ")).toEqual({
+      ok: true,
+      key: "sk-or-v1-abc_123.xyz",
+    });
+    expect(sanitizeUserApiKey("bad key\nwith spaces")).toEqual({ ok: false });
+    expect(sanitizeUserApiKey("x".repeat(501))).toEqual({ ok: false });
+  });
+
+  it("caps streamed body size even without content-length", async () => {
+    const req = new Request("https://example.com/api/chat", {
+      method: "POST",
+      body: "abcdef",
+    });
+    expect(await readTextWithLimit(req, 10)).toEqual({ ok: true, text: "abcdef" });
+
+    const bigReq = new Request("https://example.com/api/chat", {
+      method: "POST",
+      body: "a".repeat(20),
+    });
+    expect(await readTextWithLimit(bigReq, 10)).toEqual({ ok: false, reason: "too-large" });
+  });
+
+  it("parses numeric upstream Retry-After and discovers indexed pool env vars", () => {
+    const res = new Response("", { status: 429, headers: { "Retry-After": "42" } });
+    expect(parseUpstreamRetryAfter(res)).toBe(42);
+
+    vi.stubEnv("GROQ_API_KEY", "k0,k1");
+    vi.stubEnv("GROQ_API_KEY_2", "k2");
+    expect(discoverServerApiKeyPool("GROQ_API_KEY")).toEqual(["k0", "k1", "k2"]);
   });
 });

@@ -3,7 +3,7 @@
 // - "AI Council (3x + Chair)": 3 models debate independently, then a Chair pass
 //   synthesizes a unified consensus answer with conflict detection & Save-to-Chat.
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowUp,
@@ -100,6 +100,12 @@ export function CompareInline({
   const [lastPrompt, setLastPrompt] = useState("");
   const [phase, setPhase] = useState<"idle" | "streaming" | "synthesizing" | "done">("idle");
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const busy = phase === "streaming" || phase === "synthesizing";
   const verdict = useMemo(

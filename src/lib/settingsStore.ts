@@ -36,6 +36,8 @@ export interface AppSettings {
   apiKeys: Partial<Record<Provider, string>>;
   apiKeyPools: Partial<Record<Provider, PooledApiKey[]>>;
   syncApiKeys: boolean;
+  /** True only when user explicitly toggled Cloud API key sync OFF. */
+  syncApiKeysOptedOut?: boolean;
   e2eeVaultEnabled: boolean;
   defaultSystemPrompt: string;
   defaultTemperature: number;
@@ -118,7 +120,8 @@ export const useSettingsStore = create<SettingsState>()(
     (set, get) => ({
       apiKeys: {},
       apiKeyPools: {},
-      syncApiKeys: false,
+      syncApiKeys: true,
+      syncApiKeysOptedOut: false,
       e2eeVaultEnabled: false,
       defaultSystemPrompt: "",
       defaultTemperature: 0.7,
@@ -249,7 +252,7 @@ export const useSettingsStore = create<SettingsState>()(
         };
       },
 
-      setSyncApiKeys: (syncApiKeys) => set({ syncApiKeys }),
+      setSyncApiKeys: (syncApiKeys) => set({ syncApiKeys, syncApiKeysOptedOut: !syncApiKeys }),
       setE2eeVaultEnabled: (e2eeVaultEnabled) => set({ e2eeVaultEnabled }),
       setDefaultSystemPrompt: (defaultSystemPrompt) => set({ defaultSystemPrompt }),
       setDefaultTemperature: (defaultTemperature) => set({ defaultTemperature }),
@@ -321,6 +324,17 @@ export const useSettingsStore = create<SettingsState>()(
       // rehype-raw, sandboxed previews, CSP headers). Cloud sync of keys is
       // E2EE-only — see encodeApiKeyForCloud in keyVault.ts.
       name: "bhavya-ai-settings-v1",
+      version: 2,
+      migrate: (persistedState: unknown, version: number) => {
+        const st =
+          persistedState && typeof persistedState === "object"
+            ? (persistedState as Partial<AppSettings>)
+            : {};
+        if (version < 2 && !st.syncApiKeysOptedOut) {
+          return { ...st, syncApiKeys: true };
+        }
+        return st;
+      },
       storage: createJSONStorage(() =>
         typeof localStorage !== "undefined" ? localStorage : noopStorage,
       ),

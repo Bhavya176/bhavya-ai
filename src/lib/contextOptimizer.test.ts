@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateTokens, optimizeChatContext } from "./contextOptimizer";
+import { estimateMessageTokens, estimateTokens, optimizeChatContext } from "./contextOptimizer";
 import type { ChatMessage } from "./types";
 
 describe("contextOptimizer", () => {
@@ -9,6 +9,53 @@ describe("contextOptimizer", () => {
       { id: "2", role: "assistant", content: "Hello!", createdAt: 2 },
     ];
     expect(optimizeChatContext(msgs)).toEqual(msgs);
+  });
+
+  it("strips historical images & large old file payloads and counts attachment tokens", () => {
+    const msgs: ChatMessage[] = [
+      {
+        id: "m0",
+        role: "user",
+        content: "Analyze screenshot and code",
+        images: [{ dataUrl: "data:image/png;base64,AAA", mimeType: "image/png", name: "err.png" }],
+        files: [
+          {
+            dataUrl: "data:application/pdf;base64,BBBB",
+            mimeType: "application/pdf",
+            name: "spec.pdf",
+            extractedText: "x".repeat(2000),
+          },
+        ],
+        createdAt: 1,
+      },
+      { id: "m1", role: "assistant", content: "Looks clear.", createdAt: 2 },
+      { id: "m2", role: "user", content: "Now explain part 2", createdAt: 3 },
+    ];
+
+    expect(estimateMessageTokens(msgs[0])).toBeGreaterThan(1000);
+    const out = optimizeChatContext(msgs, { maxHistoryTokens: 6000 });
+    expect(out[0].images).toBeUndefined();
+    expect(out[0].content).toContain("Earlier image attachment(s): err.png");
+    expect(out[0].files?.[0].dataUrl).toBe("");
+    expect(out[0].files?.[0].extractedText).toContain('Earlier file "spec.pdf"');
+  });
+
+  it("includes persistent rollingSummary alongside BM25 middle recall", () => {
+    const msgs: ChatMessage[] = Array.from({ length: 16 }, (_, i) => ({
+      id: `m-${i}`,
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Turn ${i}: ` + "detailed context content ".repeat(150),
+      createdAt: i + 1,
+    }));
+
+    const out = optimizeChatContext(msgs, {
+      maxHistoryTokens: 1000,
+      keepRecentCount: 6,
+      rollingSummary: "Goal: fix auth 429s. Files modified: api.chat.ts.",
+    });
+    expect(out.length).toBe(8);
+    expect(out[1].content).toContain("[Conversation Summary]");
+    expect(out[1].content).toContain("Files modified: api.chat.ts");
   });
 
   it("preserves root prompt, summarizes middle turns, and keeps recent turns intact when over budget", () => {

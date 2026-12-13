@@ -4,6 +4,7 @@ import type { ModelHealth } from "./useModelHealth";
 import {
   computeQuotaSnapshot,
   estimatePromptFootprint,
+  isModelOnCooldown,
   parseTpmLimit,
   type ProviderCooldownEntry,
   type QuotaUsageEvent,
@@ -29,6 +30,7 @@ function isModelUsable(
   apiKeys: Partial<Record<Provider, string>>,
   health: ModelHealth | null | undefined,
   cooldowns: Partial<Record<Provider, ProviderCooldownEntry>> | undefined,
+  modelCooldowns: Record<string, ProviderCooldownEntry> | undefined,
   usageEvents: Record<string, QuotaUsageEvent[]>,
   keyPoolCounts: Partial<Record<Provider, number>>,
   estimatedInputTokens: number,
@@ -51,8 +53,7 @@ function isModelUsable(
     if (!freeOpenRouter && !freeOrca) return false;
   }
 
-  const cd = cooldowns?.[candidate.provider];
-  if (cd && cd.until > now) return false;
+  if (isModelOnCooldown(candidate, cooldowns, modelCooldowns, now)) return false;
 
   const h = health?.models?.[candidate.id] ?? health?.models?.[candidate.modelId];
   if (h && h.ok === false && h.status !== 401) return false;
@@ -67,8 +68,8 @@ function isModelUsable(
 }
 
 /**
- * Evaluates pre-flight 4D quotas, active provider cooldowns, and estimated payload TPM
- * before sending so large files or exhausted models transparently switch cleanly
+ * Evaluates pre-flight 4D quotas, active provider/model cooldowns, and estimated payload TPM
+ * before sending so large files or multi-round coding prompts switch transparently
  * instead of failing mid-request with 429/413.
  */
 export function evaluateQuotaShield(opts: {
@@ -80,8 +81,10 @@ export function evaluateQuotaShield(opts: {
   keyPoolCounts?: Partial<Record<Provider, number>>;
   health?: ModelHealth | null;
   cooldowns?: Partial<Record<Provider, ProviderCooldownEntry>>;
+  modelCooldowns?: Record<string, ProviderCooldownEntry>;
   usageEvents?: Record<string, QuotaUsageEvent[]>;
   customChains?: Record<string, string[]>;
+  isWorkspaceOrTools?: boolean;
   now?: number;
 }): QuotaShieldResult {
   const {
@@ -93,8 +96,10 @@ export function evaluateQuotaShield(opts: {
     keyPoolCounts = {},
     health,
     cooldowns,
+    modelCooldowns,
     usageEvents = {},
     customChains = {},
+    isWorkspaceOrTools = false,
     now = Date.now(),
   } = opts;
 
@@ -108,21 +113,25 @@ export function evaluateQuotaShield(opts: {
     attachedTextChars: systemPrompt.length,
     model: selectedModel,
   });
+  // Tool-calling & coding turns replay context across multiple rounds, multiplying TPM.
+  const effectiveTokensNeeded = isWorkspaceOrTools
+    ? Math.max(footprint.estimatedInputTokens, Math.round(footprint.estimatedInputTokens * 2.5))
+    : footprint.estimatedInputTokens;
   const poolSize = Math.max(
     1,
     keyPoolCounts[selectedModel.provider] ?? (apiKeys[selectedModel.provider] ? 1 : 0),
   );
 
-  const cd = cooldowns?.[selectedModel.provider];
+  const onCooldown = isModelOnCooldown(selectedModel, cooldowns, modelCooldowns, now);
   const snap = computeQuotaSnapshot(selectedModel, usageEvents[selectedModel.id], poolSize, now);
   const effectiveTpm = resolveTpmLimit(selectedModel, poolSize);
 
   let reason: QuotaShieldReason | undefined;
-  if (cd && cd.until > now) {
+  if (onCooldown) {
     reason = "cooldown";
   } else if (snap.exhausted) {
     reason = "quota_exhausted";
-  } else if (effectiveTpm && footprint.estimatedInputTokens > effectiveTpm * 0.85) {
+  } else if (effectiveTpm && effectiveTokensNeeded > effectiveTpm * 0.85) {
     reason = "tpm_exceeded";
   }
 
@@ -136,6 +145,7 @@ export function evaluateQuotaShield(opts: {
     ...(customChains[selectedModel.id] ?? []),
     "gemini/gemma-4-31b",
     "gemini/gemini-3.5-flash-lite",
+    "openrouter/muse-ember-1.1",
     "openrouter/free",
     "orcarouter/free",
     "mistral/mistral-small-latest",
@@ -164,9 +174,10 @@ export function evaluateQuotaShield(opts: {
       apiKeys,
       health,
       cooldowns,
+      modelCooldowns,
       usageEvents,
       keyPoolCounts,
-      footprint.estimatedInputTokens,
+      effectiveTokensNeeded,
       now,
     ),
   );
@@ -177,7 +188,7 @@ export function evaluateQuotaShield(opts: {
 
   const summary =
     reason === "tpm_exceeded"
-      ? `Payload (~${footprint.estimatedInputTokens.toLocaleString()} tok) nears ${selectedModel.label}'s TPM cap → switched to ${replacement.label}`
+      ? `Payload (~${effectiveTokensNeeded.toLocaleString()} est. tok) nears ${selectedModel.label}'s TPM cap → switched to ${replacement.label}`
       : reason === "cooldown"
         ? `${selectedModel.label} is on rate-limit cooldown → switched to ${replacement.label}`
         : `${selectedModel.label} daily/minute quota is full → switched to ${replacement.label}`;

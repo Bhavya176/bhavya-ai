@@ -6,6 +6,8 @@
  * to classify prompt intent cleanly before Auto-Routing selects the best model.
  */
 
+import { supabase } from "@/integrations/supabase/client";
+
 export const GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
 export const GEMINI_DECISION_MODEL_ID = "gemini-decision-1";
 
@@ -138,6 +140,13 @@ export async function classifyPromptWithGeminiDecision(opts: {
 
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (opts.apiKey) headers["x-user-api-key"] = opts.apiKey;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+    } catch {
+      /* ignore if session storage is unavailable (e.g. Node unit tests) */
+    }
 
     const resp = await fetch("/api/gemini-decision", {
       method: "POST",

@@ -6,7 +6,13 @@
 // Used by the `github_repo` tool so the model can "chat with a GitHub repo".
 
 import { createFileRoute } from "@tanstack/react-router";
-import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import {
+  errorResponse,
+  jsonResponse,
+  parseUpstreamRetryAfter,
+  rateLimitResponse,
+  requireApiAuth,
+} from "@/lib/http";
 
 const GH = "https://api.github.com";
 
@@ -215,9 +221,10 @@ export const Route = createFileRoute("/api/github-repo")({
             );
           }
           if (metaRes.status === 403 || metaRes.status === 429) {
-            return jsonResponse(
-              { error: "GitHub rate limit reached. Please try again in a few minutes." },
+            return errorResponse(
+              "GitHub rate limit reached. Please try again in a few minutes.",
               429,
+              parseUpstreamRetryAfter(metaRes) ?? 60,
             );
           }
           if (!metaRes.ok) {
@@ -259,7 +266,7 @@ export const Route = createFileRoute("/api/github-repo")({
 
           // Tree (recursive, may be truncated by GitHub)
           const treeRes = await ghGet(
-            `repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+            `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
           );
           let files: string[] = [];
           let treeTruncated = false;
@@ -323,8 +330,8 @@ export const Route = createFileRoute("/api/github-repo")({
             readme: readme?.content ?? null,
             manifests,
           });
-        } catch (e) {
-          console.error("[github-repo] error:", e);
+        } catch (err) {
+          console.error("[github-repo] lookup error:", err);
           return jsonResponse({ error: "Repository lookup failed" }, 500);
         }
       },

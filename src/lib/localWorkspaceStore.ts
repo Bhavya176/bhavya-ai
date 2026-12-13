@@ -1,4 +1,12 @@
 import { create } from "zustand";
+import {
+  REPO_INSTRUCTION_FILES,
+  WORKSPACE_SKILL_DIRS,
+  mergeSkillsCatalog,
+  parseSkillMarkdown,
+  truncateRepoInstructions,
+  type SkillDef,
+} from "./skillsStore";
 import { computeCompactDiff } from "./workspaceDiff";
 import { normalizeWorkspacePath, validateWorkspacePath } from "./workspacePathPolicy";
 export {
@@ -6,6 +14,15 @@ export {
   validateWorkspacePath,
   findSensitiveWorkspaceSegment,
 } from "./workspacePathPolicy";
+import {
+  buildProjectOverview,
+  extractFileSymbols,
+  isSearchableTextPath,
+  MAX_SEARCH_MATCHES,
+  prioritizeSourcePaths,
+  searchTextLines,
+  type TextSearchMatch,
+} from "./workspaceIndex";
 
 declare global {
   interface Window {
@@ -130,6 +147,82 @@ async function resolveFileHandle(
   return { fileHandle, parentDir: currentDir, fileName };
 }
 
+async function readOptionalTextFile(
+  rootHandle: FileSystemDirectoryHandle,
+  filePath: string,
+  maxBytes = 64_000,
+): Promise<string | null> {
+  try {
+    const { fileHandle } = await resolveFileHandle(rootHandle, filePath, false);
+    const f = await fileHandle.getFile();
+    if (f.size === 0 || f.size > maxBytes) return null;
+    return await f.text();
+  } catch {
+    return null;
+  }
+}
+
+async function resolveOptionalDirectory(
+  rootHandle: FileSystemDirectoryHandle,
+  dirPath: string,
+): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    let current = rootHandle;
+    for (const part of dirPath.split("/").filter(Boolean)) {
+      current = await current.getDirectoryHandle(part, { create: false });
+    }
+    return current;
+  } catch {
+    return null;
+  }
+}
+
+async function discoverWorkspaceSkills(rootHandle: FileSystemDirectoryHandle): Promise<SkillDef[]> {
+  const discovered: SkillDef[] = [];
+
+  for (const dirPath of WORKSPACE_SKILL_DIRS) {
+    const dirHandle = await resolveOptionalDirectory(rootHandle, dirPath);
+    if (!dirHandle) continue;
+
+    try {
+      const entries = (
+        dirHandle as unknown as {
+          values: () => AsyncIterableIterator<FileSystemHandle>;
+        }
+      ).values();
+      for await (const entry of entries) {
+        if (entry.kind !== "directory" || IGNORED_NAMES.has(entry.name)) continue;
+        const skillPath = `${dirPath}/${entry.name}/SKILL.md`;
+        const raw = await readOptionalTextFile(rootHandle, skillPath, 32_000);
+        if (!raw) continue;
+        const parsed = parseSkillMarkdown(raw, {
+          path: skillPath,
+          fallbackSlug: entry.name,
+          source: "workspace",
+        });
+        if (parsed) discovered.push(parsed);
+        if (discovered.length >= 25) break;
+      }
+    } catch {
+      /* ignore unreadable skill directory */
+    }
+  }
+
+  return mergeSkillsCatalog(discovered);
+}
+
+async function loadRepoInstructions(rootHandle: FileSystemDirectoryHandle): Promise<string | null> {
+  for (const fileName of REPO_INSTRUCTION_FILES) {
+    const raw = await readOptionalTextFile(rootHandle, fileName, 64_000);
+    if (!raw) continue;
+    const trimmed = truncateRepoInstructions(raw, 2000);
+    if (trimmed) {
+      return `[Repo Instructions (${fileName})]\n${trimmed}`;
+    }
+  }
+  return null;
+}
+
 export interface LocalWorkspaceState {
   handle: FileSystemDirectoryHandle | null;
   folderName: string | null;
@@ -138,6 +231,11 @@ export interface LocalWorkspaceState {
   files: string[];
   /** BHAVYA.md / AGENTS.md / CLAUDE.md from the folder root, added to the system prompt. */
   projectMemory: { name: string; content: string } | null;
+  projectOverview: string | null;
+  lastPackageJsonText: string | null;
+  projectInstructions: string | null;
+  workspaceSkills: SkillDef[];
+  symbolsByFile: Record<string, string[]>;
   activeFilePreview: { path: string; content: string } | null;
   editHistory: WorkspaceEditCheckpoint[];
   lastAction: {
@@ -160,6 +258,13 @@ export interface LocalWorkspaceState {
   connectFolder: () => Promise<boolean>;
   disconnectFolder: () => void;
   rescanFiles: () => Promise<void>;
+  refreshProjectIndex: () => Promise<string | null>;
+  searchFiles: (opts: {
+    query: string;
+    isRegex?: boolean;
+    pathPrefix?: string;
+    maxResults?: number;
+  }) => Promise<{ matches: TextSearchMatch[]; searchedFiles: number; truncated: boolean }>;
   readFile: (filePath: string) => Promise<string>;
   /** Reads without updating UI state (used by search, which reads many files). */
   readFileRaw: (filePath: string) => Promise<string>;
@@ -220,6 +325,11 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
   isScanning: false,
   files: [],
   projectMemory: null,
+  projectOverview: null,
+  lastPackageJsonText: null,
+  projectInstructions: null,
+  workspaceSkills: [],
+  symbolsByFile: {},
   activeFilePreview: null,
   editHistory: [],
   lastAction: null,
@@ -272,6 +382,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
         isScanning: false,
         projectMemory: await loadProjectMemory(handle, fileList),
       });
+      void get().refreshProjectIndex();
 
       return true;
     } catch (err: unknown) {
@@ -290,6 +401,11 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       isScanning: false,
       files: [],
       projectMemory: null,
+      projectOverview: null,
+      lastPackageJsonText: null,
+      projectInstructions: null,
+      workspaceSkills: [],
+      symbolsByFile: {},
       activeFilePreview: null,
       editHistory: [],
       lastAction: null,
@@ -307,6 +423,7 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
         isScanning: false,
         projectMemory: await loadProjectMemory(handle, fileList),
       });
+      await get().refreshProjectIndex();
     } catch {
       set({ isScanning: false });
     }
@@ -319,6 +436,121 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     }
     const { fileHandle } = await resolveFileHandle(handle, filePath, false);
     return (await fileHandle.getFile()).text();
+  },
+
+  refreshProjectIndex: async () => {
+    const { handle, isConnected, files, folderName } = get();
+    if (!handle || !isConnected || !folderName) return null;
+
+    let packageJsonText: string | null = null;
+    if (files.includes("package.json")) {
+      try {
+        const { fileHandle } = await resolveFileHandle(handle, "package.json", false);
+        const f = await fileHandle.getFile();
+        if (f.size <= 128_000) {
+          packageJsonText = await f.text();
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const candidates = prioritizeSourcePaths(files, 32).filter((p) => p !== "package.json");
+    const symbolsByFile: Record<string, string[]> = {};
+    for (const filePath of candidates) {
+      try {
+        const { fileHandle } = await resolveFileHandle(handle, filePath, false);
+        const f = await fileHandle.getFile();
+        if (f.size > 180_000) continue;
+        const text = await f.text();
+        const syms = extractFileSymbols(text, 8);
+        if (syms.length > 0) symbolsByFile[filePath] = syms;
+      } catch {
+        /* skip unreadable file */
+      }
+    }
+
+    const overview = buildProjectOverview({
+      folderName,
+      files,
+      packageJsonText,
+      symbolsByFile,
+    });
+    const [projectMemory, projectInstructions, workspaceSkills] = await Promise.all([
+      loadProjectMemory(handle, files),
+      loadRepoInstructions(handle),
+      discoverWorkspaceSkills(handle),
+    ]);
+    set({
+      projectMemory,
+      projectOverview: overview,
+      lastPackageJsonText: packageJsonText,
+      projectInstructions,
+      workspaceSkills,
+      symbolsByFile,
+    });
+    return overview;
+  },
+
+  searchFiles: async ({ query, isRegex = false, pathPrefix, maxResults = MAX_SEARCH_MATCHES }) => {
+    const { handle, isConnected, files } = get();
+    if (!handle || !isConnected) {
+      throw new Error("No local project folder is connected.");
+    }
+    const cleanQuery = query.trim();
+    if (!cleanQuery) {
+      throw new Error("Search query cannot be empty.");
+    }
+
+    let matcher: (line: string) => boolean;
+    if (isRegex) {
+      const re = new RegExp(cleanQuery, "i");
+      matcher = (line) => re.test(line);
+    } else {
+      const needle = cleanQuery.toLowerCase();
+      matcher = (line) => line.toLowerCase().includes(needle);
+    }
+
+    const cleanPrefix = pathPrefix ? pathPrefix.replace(/^[./\\]+|\/+$/g, "").toLowerCase() : "";
+    const filtered = files.filter((f) => {
+      if (!isSearchableTextPath(f)) return false;
+      if (!cleanPrefix) return true;
+      const lower = f.toLowerCase();
+      return (
+        lower.startsWith(cleanPrefix + "/") || lower === cleanPrefix || lower.includes(cleanPrefix)
+      );
+    });
+
+    const cappedLimit = Math.max(1, Math.min(MAX_SEARCH_MATCHES, maxResults));
+    const maxFilesToScan = 250;
+    const matches: TextSearchMatch[] = [];
+    let searchedFiles = 0;
+
+    for (const filePath of filtered.slice(0, maxFilesToScan)) {
+      if (matches.length >= cappedLimit) break;
+      try {
+        const { fileHandle } = await resolveFileHandle(handle, filePath, false);
+        const file = await fileHandle.getFile();
+        if (file.size > 512_000) continue;
+        searchedFiles++;
+        const text = await file.text();
+        const hits = searchTextLines(
+          filePath,
+          text,
+          matcher,
+          Math.min(6, cappedLimit - matches.length),
+        );
+        if (hits.length > 0) matches.push(...hits);
+      } catch {
+        /* skip unreadable files */
+      }
+    }
+
+    return {
+      matches,
+      searchedFiles,
+      truncated: matches.length >= cappedLimit || filtered.length > maxFilesToScan,
+    };
   },
 
   readFile: async (filePath: string) => {
@@ -366,9 +598,14 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     await writable.close();
 
     const currentFiles = get().files;
-    if (!currentFiles.includes(cleanPath)) {
-      set({ files: [...currentFiles, cleanPath].sort() });
-    }
+    const updatedFiles = currentFiles.includes(cleanPath)
+      ? currentFiles
+      : [...currentFiles, cleanPath].sort();
+    const syms = extractFileSymbols(content, 8);
+    const nextSymbols = { ...get().symbolsByFile };
+    if (syms.length > 0) nextSymbols[cleanPath] = syms;
+    else delete nextSymbols[cleanPath];
+    const folderName = get().folderName;
 
     const diff = computeCompactDiff(beforeContent, content);
     const checkpointId = makeCheckpointId();
@@ -383,6 +620,19 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     };
 
     set((s) => ({
+      files: updatedFiles,
+      symbolsByFile: nextSymbols,
+      ...(folderName
+        ? {
+            projectOverview: buildProjectOverview({
+              folderName,
+              files: updatedFiles,
+              packageJsonText: cleanPath === "package.json" ? content : s.lastPackageJsonText,
+              symbolsByFile: nextSymbols,
+            }),
+          }
+        : {}),
+      ...(cleanPath === "package.json" ? { lastPackageJsonText: content } : {}),
       editHistory: [checkpoint, ...s.editHistory].slice(0, MAX_EDIT_CHECKPOINTS),
       lastAction: {
         type: "write",
@@ -407,9 +657,15 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     const file = await fileHandle.getFile();
     const originalContent = await file.text();
 
-    if (!originalContent.includes(target)) {
+    const firstIdx = originalContent.indexOf(target);
+    if (firstIdx === -1) {
       throw new Error(
         `Target string was not found in ${filePath}. Check exact indentation, whitespace, and capitalization.`,
+      );
+    }
+    if (originalContent.indexOf(target, firstIdx + 1) !== -1) {
+      throw new Error(
+        `Target string matched multiple locations in ${filePath}. Include more surrounding context so only one location matches.`,
       );
     }
 
@@ -434,7 +690,13 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
       timestamp: Date.now(),
     };
 
+    const syms = extractFileSymbols(newContent, 8);
+    const nextSymbols = { ...get().symbolsByFile };
+    if (syms.length > 0) nextSymbols[cleanPath] = syms;
+    else delete nextSymbols[cleanPath];
+
     set((s) => ({
+      symbolsByFile: nextSymbols,
       editHistory: [checkpoint, ...s.editHistory].slice(0, MAX_EDIT_CHECKPOINTS),
       lastAction: {
         type: "patch",
@@ -618,7 +880,9 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
             pendingBridgeCommands.delete(id);
           }
           if (settled) {
-            set({ bridgeStatus: "disconnected" });
+            if (get().bridgeStatus !== "error") {
+              set({ bridgeStatus: "disconnected" });
+            }
           } else {
             finish(false, "Bridge connection closed.");
           }

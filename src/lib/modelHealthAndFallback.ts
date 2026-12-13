@@ -1,5 +1,6 @@
 import type { ModelDef, Provider } from "./models";
 import type { ModelHealth } from "./useModelHealth";
+import { isModelOnCooldown, parseTpmLimit, type ProviderCooldownEntry } from "./providerQuota";
 
 /**
  * Intelligent Fallback Chains for each provider/model family.
@@ -8,13 +9,13 @@ import type { ModelHealth } from "./useModelHealth";
 const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   // OpenRouter Free models
   "openrouter/free": [
+    "openrouter/muse-ember-1.1",
     "openrouter/gemma-4-31b",
-    "openrouter/particle-1",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/flint",
     "openrouter/nemotron-3.5-lightning",
   ],
-  "openrouter/particle-1": [
+  "openrouter/muse-ember-1.1": [
     "openrouter/flint",
     "openrouter/gemma-4-31b",
     "openrouter/nemotron-3.5-super-vl",
@@ -22,7 +23,7 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
   "openrouter/gemma-4-31b": [
     "openrouter/gemma-4-26b",
-    "openrouter/particle-1",
+    "openrouter/muse-ember-1.1",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/free",
   ],
@@ -33,14 +34,14 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
   "openrouter/nemotron-3-ultra": [
     "openrouter/nemotron-3.5-super-vl",
-    "openrouter/particle-1",
+    "openrouter/muse-ember-1.1",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
   "openrouter/nemotron-3.5-super-vl": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-31b",
-    "openrouter/particle-1",
+    "openrouter/muse-ember-1.1",
     "openrouter/free",
   ],
   "openrouter/nemotron-3.5-lightning": [
@@ -54,13 +55,12 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "openrouter/flint": ["openrouter/particle-1", "openrouter/tinsel-alpha", "openrouter/free"],
+  "openrouter/flint": ["openrouter/muse-ember-1.1", "openrouter/gemma-4-31b", "openrouter/free"],
   "openrouter/lfm-3-1.7b": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-26b",
     "openrouter/free",
   ],
-  "openrouter/tinsel-alpha": ["openrouter/flint", "openrouter/particle-1", "openrouter/free"],
 
   // Groq models
   "groq/qwen-3.8-27b": ["groq/gpt-oss-120b", "groq/gpt-oss-20b", "openrouter/free"],
@@ -243,6 +243,7 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
 }
 
 function isServerEligibleModel(model: ModelDef): boolean {
+  if (model.provider === "custom") return false;
   if (model.provider === "openrouter") {
     return (
       model.badge === "100% Free" ||
@@ -262,8 +263,16 @@ function isServerEligibleModel(model: ModelDef): boolean {
   return true;
 }
 
+export interface FallbackSelectionOptions {
+  estimatedInputTokens?: number;
+  cooldowns?: Partial<Record<Provider, ProviderCooldownEntry>>;
+  modelCooldowns?: Record<string, ProviderCooldownEntry>;
+  now?: number;
+}
+
 /**
- * Evaluates candidate models to pick the best operational fallback model.
+ * Evaluates candidate models to pick the best operational fallback model,
+ * avoiding cooled-down models/providers and models whose TPM ceiling is too small.
  */
 export function getFallbackModel(
   failedModelId: string,
@@ -272,6 +281,7 @@ export function getFallbackModel(
   health?: ModelHealth | null,
   excludedModelIds?: Set<string>,
   customChains?: Record<string, string[]>,
+  options?: FallbackSelectionOptions,
 ): ModelDef | null {
   const modelMap = new Map(allModels.map((m) => [m.id, m]));
   const failedDef = modelMap.get(failedModelId);
@@ -292,14 +302,20 @@ export function getFallbackModel(
     ...explicitCandidates,
     ...sameProviderCandidates,
     "openrouter/free",
+    "openrouter/muse-ember-1.1",
+    "openrouter/gemma-4-31b",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/nemotron-3.5-super-vl",
   ];
 
+  const now = options?.now ?? Date.now();
+  const estTokens = options?.estimatedInputTokens ?? 0;
+  let relaxedMatch: ModelDef | null = null;
+
   for (const cid of candidateIds) {
     if (cid === failedModelId || excludedModelIds?.has(cid)) continue;
     const candidate = modelMap.get(cid);
-    if (!candidate) continue;
+    if (!candidate || candidate.isImage || candidate.isAgent) continue;
 
     const hasUserKey = Boolean(apiKeys[candidate.provider]);
     const healthEntry =
@@ -319,12 +335,35 @@ export function getFallbackModel(
       if (healthEntry && healthEntry.ok === false) {
         continue;
       }
+      // When server health map is loaded, avoid unkeyed non-free providers unless health confirmed OK.
+      if (
+        health?.models &&
+        candidate.provider !== "openrouter" &&
+        candidate.provider !== "orcarouter" &&
+        !healthEntry?.ok
+      ) {
+        continue;
+      }
+    }
+
+    if (!relaxedMatch) relaxedMatch = candidate;
+
+    if (isModelOnCooldown(candidate, options?.cooldowns, options?.modelCooldowns, now)) {
+      continue;
+    }
+
+    if (estTokens > 0) {
+      const baseTpm =
+        parseTpmLimit(candidate.tpm) ?? (candidate.provider === "groq" ? 8000 : undefined);
+      if (baseTpm && estTokens > baseTpm * 0.9) {
+        continue;
+      }
     }
 
     return candidate;
   }
 
-  return null;
+  return relaxedMatch;
 }
 
 export type HealthStatusType = "healthy" | "degraded" | "down" | "unknown";

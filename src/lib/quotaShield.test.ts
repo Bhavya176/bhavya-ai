@@ -52,4 +52,18 @@ describe("evaluateQuotaShield", () => {
     expect(res.reason).toBe("quota_exhausted");
     expect(res.model.id).toBe("gemini/gemma-4-31b");
   });
+
+  it("applies workspace/tool multiplier and respects per-model cooldowns", () => {
+    const gemma16k = MODELS.find((m) => m.id === "gemini/gemma-4-31b")!; // 16K TPM
+    const res = evaluateQuotaShield({
+      selectedModel: gemma16k,
+      allModels: MODELS,
+      history: [{ id: "1", role: "user", content: "c".repeat(26_000), createdAt: 1 }], // ~6.5K * 2.5 = 16.25K > 85% of 16K
+      apiKeys: { gemini: "AIza-1", openrouter: "sk-or-1" },
+      isWorkspaceOrTools: true,
+    });
+    expect(res.shielded).toBe(true);
+    expect(res.reason).toBe("tpm_exceeded");
+    expect(res.model.id).not.toBe(gemma16k.id);
+  });
 });

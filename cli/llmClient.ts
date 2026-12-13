@@ -27,6 +27,10 @@ export interface ChatRequest {
   /** Abort when no bytes arrive for this long. */
   idleTimeoutMs?: number;
   signal?: AbortSignal;
+  /** Optional custom fetch implementation (tests, pool rotation). */
+  fetchFn?: typeof fetch;
+  /** Skip per-attempt 429 backoff wait so caller can rotate pooled keys immediately. */
+  skip429Wait?: boolean;
 }
 
 const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504, 529]);
@@ -135,7 +139,8 @@ async function requestOnce(req: ChatRequest, model: string, stream: boolean): Pr
       body.stream = true;
       body.stream_options = { include_usage: true };
     }
-    const resp = await fetch(req.url, {
+    const doFetch = req.fetchFn ?? fetch;
+    const resp = await doFetch(req.url, {
       method: "POST",
       headers: req.headers,
       body: JSON.stringify(body),
@@ -247,6 +252,7 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
           }
         }
         if (status === 429) {
+          if (req.skip429Wait) throw err;
           // The other models share this key's limit: wait once if the provider says it is
           // short, otherwise stop instead of burning more requests.
           const delay =

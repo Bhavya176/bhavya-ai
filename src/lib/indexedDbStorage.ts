@@ -92,8 +92,8 @@ async function flushPendingWrites(): Promise<void> {
       for (const [key, val] of toWrite) {
         localStorage.setItem(key, val);
       }
-    } catch {
-      /* ignore quota errors */
+    } catch (lsErr) {
+      console.warn("[indexedDbStorage] localStorage fallback write failed:", lsErr);
     }
   }
 }

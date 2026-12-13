@@ -75,12 +75,12 @@ export const MODELS: ModelDef[] = [
     badge: "100% Free",
   },
   {
-    id: "openrouter/particle-1",
-    label: "Particle-1 (free)",
+    id: "openrouter/muse-ember-1.1",
+    label: "Muse Ember 1.1 (free)",
     provider: "openrouter",
-    modelId: "particle-ai/particle-1:free",
+    modelId: "meta/muse-ember-1.1:free",
     description:
-      "Token-efficient multimodal agentic coding model post-trained on DeepSeek V4.1 Flash (1M context)",
+      "Meta lightweight multimodal model for high-volume coding & agent subtasks (1M context)",
     badge: "Free",
   },
   {
@@ -146,15 +146,6 @@ export const MODELS: ModelDef[] = [
     modelId: "liquid/lfm-3-1.7b:free",
     description:
       "Compact 1.7B reasoning model tuned for tool use & structured outputs (262K context)",
-    badge: "Free",
-  },
-  {
-    id: "openrouter/tinsel-alpha",
-    label: "Tinsel Alpha (free)",
-    provider: "openrouter",
-    modelId: "stealth/tinsel-alpha",
-    description:
-      "Free multimodal stealth model for focused code edits & tool calls (1M context · $0)",
     badge: "Free",
   },
 

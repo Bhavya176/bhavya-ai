@@ -9,6 +9,7 @@ import {
   Ghost,
   Search,
   Laptop,
+  Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,7 @@ export interface ChatHeaderProps {
   onOpenShare: () => void;
   onOpenSettings: () => void;
   onOpenSearch?: () => void;
+  onCompactChat?: () => void;
   onModeChange: (mode: ModeId) => void;
 }
 
@@ -48,6 +50,7 @@ export function ChatHeader({
   onOpenShare,
   onOpenSettings,
   onOpenSearch,
+  onCompactChat,
   onModeChange,
 }: ChatHeaderProps) {
   const createTemporaryConversation = useChatStore((s) => s.createTemporaryConversation);
@@ -56,6 +59,7 @@ export function ChatHeader({
   const setModel = useChatStore((s) => s.setModel);
   const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
   const workspaceFolderName = useLocalWorkspaceStore((s) => s.folderName);
+  const workspaceFileCount = useLocalWorkspaceStore((s) => s.files.length);
 
   return (
     <header
@@ -128,13 +132,38 @@ export function ChatHeader({
         )}
 
         {isWorkspaceConnected && workspaceFolderName && (
-          <div className="hidden lg:flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 animate-in fade-in">
+          <div
+            className="hidden lg:flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-600 dark:text-violet-400 shrink-0 animate-in fade-in"
+            title={`Connected folder: ${workspaceFolderName} (${workspaceFileCount} indexed files)`}
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
             <Laptop className="h-3.5 w-3.5" />
             <span className="max-w-[120px] truncate">{workspaceFolderName}</span>
+            <span className="text-[10px] opacity-75">· {workspaceFileCount}</span>
           </div>
         )}
       </div>
+
+      {onCompactChat && active && active.messages.length >= 6 && (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground hidden sm:inline-flex"
+          onClick={onCompactChat}
+          title={
+            active.rollingSummary
+              ? `Compact summary covers ${active.rollingSummary.coveredCount} msgs — click to refresh (/compact)`
+              : "Summarize & compact older turns (/compact) to save tokens"
+          }
+        >
+          <Minimize2 className="h-3.5 w-3.5 text-emerald-500" />
+          <span className="hidden md:inline">
+            {active.rollingSummary
+              ? `Compacted (${active.rollingSummary.coveredCount})`
+              : "Compact"}
+          </span>
+        </Button>
+      )}
 
       <Button
         size="sm"

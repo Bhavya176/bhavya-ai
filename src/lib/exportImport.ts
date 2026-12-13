@@ -192,12 +192,42 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
     typeof value === "number" && Number.isFinite(value) ? Math.floor(value * 1000) : null;
   const rawRecord = asRecord(raw);
 
+  const normalizeImportedMessages = (rawMsgs: unknown[]): ChatMessage[] =>
+    rawMsgs.flatMap((entry) => {
+      const rec = asRecord(entry);
+      if (!rec) return [];
+      const role =
+        rec.role === "user" ||
+        rec.role === "assistant" ||
+        rec.role === "system" ||
+        rec.role === "tool"
+          ? rec.role
+          : null;
+      if (!role || typeof rec.content !== "string") return [];
+      return [
+        {
+          ...(rec as unknown as ChatMessage),
+          id: typeof rec.id === "string" && rec.id ? rec.id : generateUuid(),
+          role,
+          content: rec.content,
+          createdAt:
+            typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt)
+              ? rec.createdAt
+              : now,
+        },
+      ];
+    });
+
   // 1) Single Bhavya AI Conversation
   if (rawRecord && rawRecord.id && Array.isArray(rawRecord.messages)) {
+    const msgs = normalizeImportedMessages(rawRecord.messages);
+    if (msgs.length === 0) return [];
     return [
       {
         ...(rawRecord as unknown as Conversation),
         id: generateUuid(),
+        title: asString(rawRecord.title) || "Imported Chat",
+        messages: msgs,
       },
     ];
   }
@@ -206,13 +236,21 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
   if (Array.isArray(raw) && raw.length > 0 && Array.isArray(asRecord(raw[0])?.messages)) {
     return raw.flatMap((entry) => {
       const conversation = asRecord(entry);
-      return conversation && Array.isArray(conversation.messages)
-        ? [{ ...(conversation as unknown as Conversation), id: generateUuid() }]
-        : [];
+      if (!conversation || !Array.isArray(conversation.messages)) return [];
+      const msgs = normalizeImportedMessages(conversation.messages);
+      if (msgs.length === 0) return [];
+      return [
+        {
+          ...(conversation as unknown as Conversation),
+          id: generateUuid(),
+          title: asString(conversation.title) || "Imported Chat",
+          messages: msgs,
+        },
+      ];
     });
   }
 
-  // 3) ChatGPT Export Format (conversations.json)
+  // 3) ChatGPT Export Format (conversations.json) — preserve tree/chronological order
   if (Array.isArray(raw) && raw.length > 0 && asRecord(raw[0])?.mapping) {
     const results: Conversation[] = [];
     for (let i = 0; i < raw.length; i++) {
@@ -221,9 +259,36 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
       const messages: ChatMessage[] = [];
       const mapping = asRecord(item.mapping) ?? {};
 
-      for (const nodeValue of Object.values(mapping)) {
-        const node = asRecord(nodeValue);
-        const msg = asRecord(node?.message);
+      // Walk active branch from current_node parent pointers when available, falling back to create_time sort.
+      const orderedNodes: Record<string, unknown>[] = [];
+      const currentNodeId = asString(item.current_node);
+      if (currentNodeId && asRecord(mapping[currentNodeId])) {
+        const chain: Record<string, unknown>[] = [];
+        const seenIds = new Set<string>();
+        let cursor: string | undefined = currentNodeId;
+        while (cursor && !seenIds.has(cursor)) {
+          seenIds.add(cursor);
+          const node = asRecord(mapping[cursor]);
+          if (!node) break;
+          chain.push(node);
+          cursor = asString(node.parent) || undefined;
+        }
+        orderedNodes.push(...chain.reverse());
+      } else {
+        orderedNodes.push(
+          ...Object.values(mapping)
+            .map((v) => asRecord(v))
+            .filter((n): n is Record<string, unknown> => Boolean(n))
+            .sort((a, b) => {
+              const ta = asTime(asRecord(a.message)?.create_time) ?? 0;
+              const tb = asTime(asRecord(b.message)?.create_time) ?? 0;
+              return ta - tb;
+            }),
+        );
+      }
+
+      for (const node of orderedNodes) {
+        const msg = asRecord(node.message);
         const contentValue = asRecord(msg?.content);
         const author = asRecord(msg?.author);
         if (!msg || !contentValue || !author) continue;

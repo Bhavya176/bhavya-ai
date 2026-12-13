@@ -32,6 +32,24 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
     icon: "📊",
   },
   {
+    command: "/plan",
+    label: "Plan Mode (Read-Only)",
+    description: "Toggle read-only Plan Mode (inspect & plan without editing files)",
+    icon: "🧭",
+  },
+  {
+    command: "/skills",
+    label: "Skills & Playbooks",
+    description: "Show loaded /<skill> playbooks (.agents/skills, .claude/skills, built-in)",
+    icon: "🎯",
+  },
+  {
+    command: "/compact",
+    label: "Compact Chat Context",
+    description: "Summarize older turns to save tokens & prevent 429 limits",
+    icon: "🗜️",
+  },
+  {
     command: "/status",
     label: "Check Session Status",
     description: "View active model, provider, account, and workspace",

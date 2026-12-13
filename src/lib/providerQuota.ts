@@ -38,9 +38,16 @@ export interface ModelQuotaSnapshot {
 
 interface ProviderQuotaState {
   cooldowns: Partial<Record<Provider, ProviderCooldownEntry>>;
+  /** Per-model cooldowns keyed by `${provider}:${modelId}` or catalog `id`. */
+  modelCooldowns: Record<string, ProviderCooldownEntry>;
   usageEvents: Record<string, QuotaUsageEvent[]>;
-  recordCooldown: (provider: Provider, retrySec?: number, reason?: string) => void;
-  clearCooldown: (provider: Provider) => void;
+  recordCooldown: (
+    provider: Provider,
+    retrySec?: number,
+    reason?: string,
+    modelKey?: string,
+  ) => void;
+  clearCooldown: (provider: Provider, modelKey?: string) => void;
   recordModelUsage: (modelId: string, tokens?: number, now?: number) => void;
   resetQuotaLedger: () => void;
 }
@@ -86,27 +93,57 @@ export const useProviderQuotaStore = create<ProviderQuotaState>()(
   persist(
     (set) => ({
       cooldowns: {},
+      modelCooldowns: {},
       usageEvents: {},
 
-      recordCooldown: (provider, retrySec, reason = "Rate limited (429)") => {
+      recordCooldown: (provider, retrySec, reason = "Rate limited (429)", modelKey) => {
         const sec = Math.max(5, Math.min(300, retrySec ?? parseRetryAfterSeconds(reason)));
-        set((s) => ({
-          cooldowns: {
-            ...s.cooldowns,
-            [provider]: {
-              until: Date.now() + sec * 1000,
-              retrySec: sec,
-              reason,
-            },
-          },
-        }));
+        const until = Date.now() + sec * 1000;
+        const entry: ProviderCooldownEntry = { until, retrySec: sec, reason };
+        const isAccountWide =
+          !modelKey || sec >= 120 || /daily|account|billing|credits|quota exceeded/i.test(reason);
+
+        set((s) => {
+          const nextModelCooldowns = modelKey
+            ? { ...s.modelCooldowns, [modelKey]: entry }
+            : s.modelCooldowns;
+          // Gemini has independent per-model RPM/TPM buckets, so keep transient 429s
+          // scoped to the individual model unless account-wide exhaustion happened.
+          const shouldSetProviderCooldown = provider !== "gemini" || isAccountWide;
+          const providerSec = provider === "gemini" || isAccountWide ? sec : Math.min(sec, 20);
+          return {
+            modelCooldowns: nextModelCooldowns,
+            cooldowns: shouldSetProviderCooldown
+              ? {
+                  ...s.cooldowns,
+                  [provider]: {
+                    until: Date.now() + providerSec * 1000,
+                    retrySec: providerSec,
+                    reason,
+                  },
+                }
+              : s.cooldowns,
+          };
+        });
       },
 
-      clearCooldown: (provider) =>
+      clearCooldown: (provider, modelKey) =>
         set((s) => {
           const next = { ...s.cooldowns };
           delete next[provider];
-          return { cooldowns: next };
+          const nextModels = { ...s.modelCooldowns };
+          if (modelKey) {
+            delete nextModels[modelKey];
+          } else {
+            const prefix = `${provider}:`;
+            const slashPrefix = `${provider}/`;
+            for (const k of Object.keys(nextModels)) {
+              if (k.startsWith(prefix) || k.startsWith(slashPrefix)) {
+                delete nextModels[k];
+              }
+            }
+          }
+          return { cooldowns: next, modelCooldowns: nextModels };
         }),
 
       recordModelUsage: (modelId, tokens = 0, now = Date.now()) => {
@@ -123,7 +160,7 @@ export const useProviderQuotaStore = create<ProviderQuotaState>()(
         });
       },
 
-      resetQuotaLedger: () => set({ cooldowns: {}, usageEvents: {} }),
+      resetQuotaLedger: () => set({ cooldowns: {}, modelCooldowns: {}, usageEvents: {} }),
     }),
     {
       name: "bhavya-ai-quota-ledger-v1",
@@ -208,6 +245,21 @@ export function getRemainingCooldownSec(
   if (!entry) return 0;
   const remainingMs = entry.until - now;
   return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+}
+
+/** Checks whether a specific model (or its provider) is actively rate-limit cooled down. */
+export function isModelOnCooldown(
+  model: Pick<ModelDef, "id" | "provider" | "modelId">,
+  cooldowns?: Partial<Record<Provider, ProviderCooldownEntry>>,
+  modelCooldowns?: Record<string, ProviderCooldownEntry>,
+  now = Date.now(),
+): boolean {
+  const mEntry =
+    modelCooldowns?.[model.id] ?? modelCooldowns?.[`${model.provider}:${model.modelId}`];
+  if (mEntry && mEntry.until > now) return true;
+  const pEntry = cooldowns?.[model.provider];
+  if (pEntry && pEntry.until > now) return true;
+  return false;
 }
 
 export interface PromptFootprint {

@@ -18,6 +18,7 @@ import {
   Bug,
   Stethoscope,
   Laptop,
+  ClipboardList,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,6 +29,7 @@ import { SlashMenu } from "./SlashMenu";
 import { LocalWorkspaceBar } from "./LocalWorkspaceBar";
 import { LocalWorkspaceDialog } from "./LocalWorkspaceDialog";
 import { useLocalWorkspaceStore } from "@/lib/localWorkspaceStore";
+import { mergeSkillsCatalog, useSkillsStore } from "@/lib/skillsStore";
 import { usePromptsStore } from "@/lib/promptsStore";
 import { ROUTING_STRATEGY_LABELS } from "@/lib/autoRoute";
 import { useSettingsStore, type RoutingStrategy } from "@/lib/settingsStore";
@@ -62,6 +64,7 @@ interface ChatInputProps {
       webSearch?: boolean;
       tools?: boolean;
       auto?: boolean;
+      planMode?: boolean;
       mode?: ModeId;
     },
   ) => void;
@@ -72,6 +75,8 @@ interface ChatInputProps {
   onModeChange: (m: ModeId) => void;
   auto: boolean;
   onAutoChange: (v: boolean) => void;
+  planMode: boolean;
+  onPlanModeChange: (v: boolean) => void;
   onVoiceMode?: () => void;
   insertedText?: string;
   onClearInsertedText?: () => void;
@@ -105,6 +110,8 @@ export function ChatInput({
   onModeChange,
   auto,
   onAutoChange,
+  planMode,
+  onPlanModeChange,
   onVoiceMode,
   insertedText,
   onClearInsertedText,
@@ -119,7 +126,9 @@ export function ChatInput({
   const [traceDismissed, setTraceDismissed] = useState(false);
   const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
   const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
+  const workspaceSkills = useLocalWorkspaceStore((s) => s.workspaceSkills);
   const workspaceFolderName = useLocalWorkspaceStore((s) => s.folderName);
+  const storeSkills = useSkillsStore((s) => s.skills);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   // When a prompt is selected from starter cards, insert into chat box and focus
@@ -146,6 +155,32 @@ export function ChatInput({
   const turboRaceMode = useSettingsStore((s) => s.turboRaceMode);
   const setTurboRaceMode = useSettingsStore((s) => s.setTurboRaceMode);
   const prompts = usePromptsStore((s) => s.prompts);
+  const slashPrompts = useMemo(() => {
+    const mergedSkills = mergeSkillsCatalog(storeSkills, workspaceSkills).filter(
+      (s) => s.enabled !== false,
+    );
+    const builtinCommands = [
+      {
+        id: "cmd:plan",
+        slug: "plan",
+        name: "Plan Mode — Read-only analysis before edits",
+        body: "/plan ",
+        createdAt: 0,
+      },
+    ];
+    const skillItems = mergedSkills.map((s) => ({
+      id: s.id,
+      slug: s.slug,
+      name: `Skill: ${s.name} — ${s.description}`,
+      body: `/${s.slug} `,
+      createdAt: 0,
+    }));
+    const seenSlugs = new Set([
+      ...builtinCommands.map((c) => c.slug),
+      ...skillItems.map((s) => s.slug),
+    ]);
+    return [...builtinCommands, ...skillItems, ...prompts.filter((p) => !seenSlugs.has(p.slug))];
+  }, [prompts, storeSkills, workspaceSkills]);
   const resolveModel = useResolveModel();
   const model = resolveModel(modelId);
 
@@ -183,6 +218,7 @@ export function ChatInput({
   const isEditMode = isImageMode && images.length > 0;
 
   const cooldowns = useProviderQuotaStore((s) => s.cooldowns);
+  const modelCooldowns = useProviderQuotaStore((s) => s.modelCooldowns);
   const usageEvents = useProviderQuotaStore((s) => s.usageEvents[model.id]);
   const clearCooldown = useProviderQuotaStore((s) => s.clearCooldown);
   const keyPoolCount = Math.max(
@@ -194,9 +230,9 @@ export function ChatInput({
     [model, usageEvents, keyPoolCount],
   );
   const [quotaTick, setQuotaTick] = useState(() => Date.now());
-  const hasAnyCooldown = Object.values(cooldowns).some(
-    (entry) => getRemainingCooldownSec(entry, quotaTick) > 0,
-  );
+  const hasAnyCooldown =
+    Object.values(cooldowns).some((entry) => getRemainingCooldownSec(entry, quotaTick) > 0) ||
+    Object.values(modelCooldowns).some((entry) => getRemainingCooldownSec(entry, quotaTick) > 0);
   useEffect(() => {
     if (!hasAnyCooldown) return;
     const t = setInterval(() => setQuotaTick(Date.now()), 1000);
@@ -211,6 +247,10 @@ export function ChatInput({
       remainingSec: getRemainingCooldownSec(entry, quotaTick),
     }))
     .filter((item) => item.remainingSec > 0);
+  const currentModelCooldownSec = getRemainingCooldownSec(
+    modelCooldowns[model.id] ?? modelCooldowns[`${model.provider}:${model.modelId}`],
+    quotaTick,
+  );
 
   const attachedChars = useMemo(
     () => files.reduce((sum, f) => sum + (f.extractedText || "").length, 0),
@@ -227,6 +267,9 @@ export function ChatInput({
       }),
     [value, history, images.length, attachedChars, model],
   );
+  const tpmNearCap =
+    typeof modelQuota.tpmLimit === "number" &&
+    footprint.estimatedInputTokens > modelQuota.tpmLimit * 0.8;
 
   const textBeforeVoiceRef = useRef("");
   const {
@@ -283,6 +326,7 @@ export function ChatInput({
       webSearch,
       tools: tools || isWorkspaceConnected,
       auto,
+      planMode,
       mode,
     });
     setValue("");
@@ -379,9 +423,12 @@ export function ChatInput({
     >
       {slashOpen && slashQuery !== null && (
         <SlashMenu
-          prompts={prompts}
+          prompts={slashPrompts}
           query={slashQuery}
           onSelect={(p) => {
+            if (p.id === "cmd:plan") {
+              onPlanModeChange(true);
+            }
             setValue(p.body);
             setSlashOpen(false);
             requestAnimationFrame(() => taRef.current?.focus());
@@ -771,6 +818,57 @@ export function ChatInput({
                 </TooltipContent>
               </Tooltip>
 
+              {/* 2b. Read-only Plan Mode Tooltip */}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className={cn(
+                      "h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium transition-all shrink-0",
+                      planMode
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold hover:bg-amber-500/20 shadow-2xs border border-amber-500/35"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                    onClick={() => onPlanModeChange(!planMode)}
+                  >
+                    <ClipboardList className="h-3.5 w-3.5" />
+                    <span>Plan</span>
+                    {planMode && <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="center"
+                  sideOffset={8}
+                  className="w-72 rounded-xl border border-border/80 bg-popover/95 p-3 text-popover-foreground shadow-xl backdrop-blur-md"
+                >
+                  <div className="space-y-2 text-left">
+                    <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                      <span className="flex items-center gap-1.5 font-semibold text-xs text-amber-600 dark:text-amber-400">
+                        <ClipboardList className="h-3.5 w-3.5" />
+                        Plan Mode (Read-Only)
+                      </span>
+                      <span
+                        className={cn(
+                          "text-[10px] px-2 py-0.5 rounded-full font-medium tracking-wide",
+                          planMode
+                            ? "bg-amber-500/15 text-amber-600 dark:text-amber-400 font-semibold"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {planMode ? "ON" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      Analyzes architecture and drafts a step-by-step plan using read-only tools —
+                      blocks file writes and shell commands until you approve.
+                    </p>
+                  </div>
+                </TooltipContent>
+              </Tooltip>
+
               {/* 3. Auto Model Routing Tooltip */}
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -975,17 +1073,29 @@ export function ChatInput({
         <span
           className={cn(
             "inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[10px]",
-            footprint.contextPercent > 90
+            footprint.contextPercent > 90 || tpmNearCap
               ? "border-destructive/40 text-destructive"
               : footprint.contextPercent > 75
                 ? "border-amber-500/40 text-amber-500"
                 : "text-muted-foreground",
           )}
-          title={`Estimated input context: ${footprint.estimatedInputTokens.toLocaleString()} / ${footprint.contextLimit.toLocaleString()} tokens`}
+          title={`Estimated input context: ${footprint.estimatedInputTokens.toLocaleString()} / ${footprint.contextLimit.toLocaleString()} tokens${modelQuota.tpmLimit ? ` (TPM limit: ${modelQuota.tpmLimit.toLocaleString()})` : ""}`}
         >
           ~{formatCompactTokens(footprint.estimatedInputTokens)} tok (
           {footprint.contextPercent.toFixed(0)}%) · {footprint.costLabel}
+          {tpmNearCap ? " · High TPM" : ""}
         </span>
+        {currentModelCooldownSec > 0 &&
+          !activeCooldowns.some((c) => c.provider === model.provider) && (
+            <button
+              type="button"
+              onClick={() => clearCooldown(model.provider, model.id)}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-500 hover:bg-amber-500/20"
+              title="Model cooldown active after 429 rate limit — click to clear"
+            >
+              ⏳ {model.label} {currentModelCooldownSec}s
+            </button>
+          )}
         {modelQuota.rpdLimit !== undefined && (
           <span
             className={cn(

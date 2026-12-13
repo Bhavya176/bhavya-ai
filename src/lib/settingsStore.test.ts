@@ -58,4 +58,18 @@ describe("settingsStore Multi-Key Pools & 429 Rotation", () => {
     expect(st.e2eeVaultEnabled).toBe(true);
     expect(st.getKeyPool("gemini").map((k) => k.key)).toEqual(["AIza-cloud-1"]);
   });
+
+  it("enables cross-browser API key sync by default and tracks explicit opt-out", () => {
+    const store = useSettingsStore.getState();
+    expect(store.syncApiKeys).toBe(true);
+    expect(store.syncApiKeysOptedOut).toBe(false);
+
+    store.setSyncApiKeys(false);
+    expect(useSettingsStore.getState().syncApiKeys).toBe(false);
+    expect(useSettingsStore.getState().syncApiKeysOptedOut).toBe(true);
+
+    store.setSyncApiKeys(true);
+    expect(useSettingsStore.getState().syncApiKeys).toBe(true);
+    expect(useSettingsStore.getState().syncApiKeysOptedOut).toBe(false);
+  });
 });

@@ -143,9 +143,26 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
       totalCols,
     };
 
-    const formattedMd =
-      `\n\n[Attached Dataset: "${name}" (${totalRows} rows, ${totalCols} columns)]\n` +
-      tableToMarkdown(headers, rows, 80);
+    const previewRows = Math.min(25, rows.length);
+    let ragDocId: string | undefined;
+    let formattedMd: string;
+
+    if (rawText.length > 8_000 || rows.length > 35) {
+      const { chunkDocument, formatRAGContext } = await import("./documentRAG");
+      const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
+      const fullTable = tableToMarkdown(headers, rows, 500);
+      const chunks = chunkDocument(fullTable, name, 1_100, 150);
+      ragDocId = createRagDocId(name, sizeBytes);
+      await saveDocumentChunks(ragDocId, chunks);
+      formattedMd =
+        `\n\n[Attached Dataset: "${name}" (${totalRows} rows, ${totalCols} cols) — indexed for RAG]\n` +
+        tableToMarkdown(headers, rows, previewRows) +
+        (chunks.length > 1 ? `\n\n${formatRAGContext(chunks.slice(0, 2), name)}` : "");
+    } else {
+      formattedMd =
+        `\n\n[Attached Dataset: "${name}" (${totalRows} rows, ${totalCols} columns)]\n` +
+        tableToMarkdown(headers, rows, previewRows);
+    }
 
     return {
       dataUrl: "",
@@ -155,6 +172,7 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
       fileType: "csv",
       tableData,
       extractedText: formattedMd,
+      ragDocId,
     };
   }
 
@@ -170,11 +188,19 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     }
 
     const lines = jsonFormatted.split("\n").length;
-    const truncated =
-      jsonFormatted.length > 50000
-        ? jsonFormatted.slice(0, 50000) + "\n...[truncated]"
-        : jsonFormatted;
-    const extractedText = `\n\n[Attached JSON File: "${name}" (${lines} lines)]\n\`\`\`json\n${truncated}\n\`\`\``;
+    let extractedText: string;
+    let ragDocId: string | undefined;
+
+    if (jsonFormatted.length > 8_000) {
+      const { chunkDocument, formatRAGContext } = await import("./documentRAG");
+      const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
+      const chunks = chunkDocument(jsonFormatted.slice(0, 120_000), name, 1_100, 150);
+      ragDocId = createRagDocId(name, sizeBytes);
+      await saveDocumentChunks(ragDocId, chunks);
+      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines);
+    } else {
+      extractedText = `\n\n[Attached JSON File: "${name}" (${lines} lines)]\n\`\`\`json\n${jsonFormatted}\n\`\`\``;
+    }
 
     return {
       dataUrl: "",
@@ -184,6 +210,7 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
       lineCount: lines,
       fileType: "json",
       extractedText,
+      ragDocId,
     };
   }
 
@@ -195,13 +222,13 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     let extractedText: string;
     let ragDocId: string | undefined;
 
-    if (rawText.length > 25000) {
+    if (rawText.length > 8_000) {
       const { chunkDocument, formatRAGContext } = await import("./documentRAG");
       const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
-      const chunks = chunkDocument(rawText, name, 1200, 200);
+      const chunks = chunkDocument(rawText, name, 1_100, 150);
       ragDocId = createRagDocId(name, sizeBytes);
       await saveDocumentChunks(ragDocId, chunks);
-      extractedText = formatRAGContext(chunks.slice(0, 6), name, lines);
+      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines);
     } else {
       extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${rawText}\n\`\`\``;
     }
@@ -233,12 +260,12 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
 
     let extractedText = pdfText;
     let ragDocId: string | undefined;
-    if (pdfText.length > 20000) {
+    if (pdfText.length > 8_000) {
       // Index full document chunks for per-turn BM25 retrieval against user queries.
-      const chunks = chunkDocument(pdfText, name, 1200, 200);
+      const chunks = chunkDocument(pdfText, name, 1_100, 150);
       ragDocId = createRagDocId(name, sizeBytes);
       await saveDocumentChunks(ragDocId, chunks);
-      extractedText = formatRAGContext(chunks.slice(0, 6), name, pageCount);
+      extractedText = formatRAGContext(chunks.slice(0, 4), name, pageCount);
     } else {
       extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
     }

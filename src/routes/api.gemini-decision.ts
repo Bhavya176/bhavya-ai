@@ -8,10 +8,12 @@ import { getClientIp } from "@/lib/serverRateLimit";
 import {
   enforceDailyQuota,
   envLimit,
+  errorResponse,
   jsonResponse as json,
+  parseUpstreamRetryAfter,
   rateLimitResponse,
-  readUserApiKey,
   requireApiAuth,
+  sanitizeUserApiKey,
 } from "@/lib/http";
 
 const decisionRequestSchema = z.object({
@@ -22,7 +24,11 @@ export const Route = createFileRoute("/api/gemini-decision")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const userKey = readUserApiKey(request);
+        const keyCheck = sanitizeUserApiKey(request.headers.get("x-user-api-key"));
+        if (!keyCheck.ok) {
+          return json({ error: "Invalid API key header format" }, 400);
+        }
+        const userKey = keyCheck.key;
         const auth = await requireApiAuth(request, {
           message: "Sign in or add a Gemini API key to use Gemini Decisions.",
         });
@@ -79,14 +85,12 @@ export const Route = createFileRoute("/api/gemini-decision")({
           });
           const data = await upstream.json().catch(() => ({}));
           if (!upstream.ok) {
-            return json(
-              {
-                error:
-                  (data as { error?: { message?: string } })?.error?.message ||
-                  "Decision API error",
-              },
-              upstream.status,
-            );
+            const msg =
+              (data as { error?: { message?: string } })?.error?.message || "Decision API error";
+            if (upstream.status === 429) {
+              return errorResponse(msg, 429, parseUpstreamRetryAfter(upstream));
+            }
+            return json({ error: msg }, upstream.status);
           }
           return json(data, 200);
         } catch (err) {

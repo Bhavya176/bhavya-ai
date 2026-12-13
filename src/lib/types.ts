@@ -104,6 +104,8 @@ export interface ChatMessage {
   latencyStats?: MessageLatencyStats;
   /** True when answered instantaneously from local semantic cache. */
   cachedHit?: boolean;
+  /** True when generated in read-only Plan Mode and awaiting execution approval. */
+  isPlan?: boolean;
   /** Optional silent secondary-model verification verdict. */
   verification?: MessageVerification;
   /** All saved response versions, including the currently generated response
@@ -111,6 +113,12 @@ export interface ChatMessage {
   variants?: MessageVersion[];
   /** Index of the currently displayed saved version. */
   variantIndex?: number;
+}
+
+export interface ConversationSummary {
+  text: string;
+  coveredCount: number;
+  updatedAt: number;
 }
 
 export interface Conversation {
@@ -124,6 +132,8 @@ export interface Conversation {
   reasoningEffort?: ReasoningEffort;
   /** Enforce structured `{ type: "json_object" }` output when supported by the provider. */
   responseFormatJson?: boolean;
+  /** Rolling compacted summary of older turns (zero-token or AI-refreshed). */
+  rollingSummary?: ConversationSummary;
   /** When set, this conversation is pinned/favorited to the top of the sidebar. */
   pinnedAt?: number;
   /** Folder this conversation belongs to (null = no folder). */

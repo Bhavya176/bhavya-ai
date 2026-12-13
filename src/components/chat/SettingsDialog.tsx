@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Eye,
   EyeOff,
@@ -323,11 +323,12 @@ function CloudKeySyncToggle() {
       <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 p-3">
         <div className="space-y-0.5">
           <Label htmlFor="sync-api-keys" className="text-xs font-semibold">
-            Sync API keys across devices &amp; CLI
+            Sync API keys across browsers &amp; CLI
           </Label>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
-            Optional: sync keys to your signed-in Supabase account for cross-device and{" "}
-            <code className="font-mono">bhavya-code</code> CLI access.
+            Automatically syncs your saved keys to your signed-in Supabase account across browsers
+            and <code className="font-mono">bhavya-code</code> CLI (turn off to keep keys only in
+            this browser).
           </p>
         </div>
         <Switch
@@ -462,6 +463,8 @@ function maskKeyPreview(key: string): string {
 
 function ApiKeyRow({ provider }: { provider: Provider }) {
   const stored = useSettingsStore((s) => s.apiKeys[provider]);
+  const syncApiKeys = useSettingsStore((s) => s.syncApiKeys);
+  const { user } = useAuth();
   const pool = useSettingsStore((s) => s.apiKeyPools[provider]);
   const setApiKey = useSettingsStore((s) => s.setApiKey);
   const clearApiKey = useSettingsStore((s) => s.clearApiKey);
@@ -469,6 +472,13 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
   const removePooledKey = useSettingsStore((s) => s.removePooledKey);
 
   const [value, setValue] = useState(stored ?? "");
+  const prevStoredRef = useRef(stored);
+  useEffect(() => {
+    if (prevStoredRef.current !== stored) {
+      prevStoredRef.current = stored;
+      setValue(stored ?? "");
+    }
+  }, [stored]);
   const [show, setShow] = useState(false);
   const [poolOpen, setPoolOpen] = useState(false);
   const [backupKey, setBackupKey] = useState("");
@@ -491,7 +501,11 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
       return;
     }
     setApiKey(provider, value.trim());
-    toast.success(`${label} primary key saved`);
+    toast.success(
+      user && syncApiKeys
+        ? `${label} key saved & synced to your account`
+        : `${label} primary key saved`,
+    );
   };
 
   const remove = () => {
@@ -524,7 +538,11 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
           {isSet && (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
               <Check className="h-3 w-3" />
-              {effectivePool.length > 1 ? `${effectivePool.length} keys · Auto-rotate` : "Saved"}
+              {effectivePool.length > 1
+                ? `${effectivePool.length} keys · Auto-rotate`
+                : user && syncApiKeys
+                  ? "Saved · Cloud Sync"
+                  : "Saved"}
             </span>
           )}
         </Label>
@@ -558,6 +576,9 @@ function ApiKeyRow({ provider }: { provider: Provider }) {
             type={show ? "text" : "password"}
             value={value}
             onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && dirty && value.trim()) save();
+            }}
             placeholder={isSet ? "•••••••••••••••" : `Paste your ${label} API key`}
             className="pr-9 font-mono text-xs"
             autoComplete="off"
@@ -758,6 +779,13 @@ function CustomEndpointSection() {
   const [baseUrl, setBaseUrl] = useState(customEndpoint.baseUrl);
   const [modelId, setModelId] = useState(customEndpoint.modelId);
   const [key, setKey] = useState(apiKeys.custom ?? "");
+  const prevCustomKeyRef = useRef(apiKeys.custom);
+  useEffect(() => {
+    if (prevCustomKeyRef.current !== apiKeys.custom) {
+      prevCustomKeyRef.current = apiKeys.custom;
+      setKey(apiKeys.custom ?? "");
+    }
+  }, [apiKeys.custom]);
 
   const save = () => {
     setCustomEndpoint({ baseUrl: baseUrl.trim(), modelId: modelId.trim() });
@@ -1154,86 +1182,6 @@ function DefaultsPanel() {
               {REASONING_EFFORT_LABELS[key]}
             </Button>
           ))}
-        </div>
-      </div>
-
-      {/* Speed, Racing & Smart Protection */}
-      <div className="rounded-xl border border-border/60 bg-muted/20 p-3.5 space-y-3 mt-2">
-        <Label className="text-sm font-semibold text-foreground">
-          Speed, Turbo Racing & Smart Shielding
-        </Label>
-
-        <div className="flex items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-foreground">Direct BYOK Fast Path</p>
-            <p className="text-[11px] text-muted-foreground">
-              Connects directly from browser when using your own OpenRouter, Groq, Gemini, or
-              Mistral keys (skips server hop, falls back cleanly on CORS blocks).
-            </p>
-          </div>
-          <Switch checked={directByokMode} onCheckedChange={setDirectByokMode} />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-foreground">
-              Turbo Race Mode (Parallel First-Token Hedging)
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              If your primary model does not start streaming within 2.4s, races a backup model in
-              parallel and cancels the slower stream.
-            </p>
-          </div>
-          <Switch checked={turboRaceMode} onCheckedChange={setTurboRaceMode} />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-foreground">Pre-Flight Quota & TPM Shield</p>
-            <p className="text-[11px] text-muted-foreground">
-              Redirects exhausted RPD models or oversized prompts away from low-TPM models before
-              hitting 429/413 errors.
-            </p>
-          </div>
-          <Switch checked={quotaShieldEnabled} onCheckedChange={setQuotaShieldEnabled} />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <p className="text-xs font-medium text-foreground">Instant 0ms Semantic Cache</p>
-              {cachedEntriesCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearResponseCache();
-                    toast.success("Cleared local semantic answer cache");
-                  }}
-                  className="text-[10px] underline text-muted-foreground hover:text-destructive"
-                >
-                  Clear ({cachedEntriesCount})
-                </button>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Replies in 0ms for repeated standalone technical questions using local Indexed/storage
-              cache (excludes time-sensitive/tool prompts).
-            </p>
-          </div>
-          <Switch checked={semanticCacheEnabled} onCheckedChange={setSemanticCacheEnabled} />
-        </div>
-
-        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-foreground">
-              Silent Fast + Dual-Model Fact Check
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              Streams fast replies immediately, then runs a lightweight background cross-check on a
-              secondary model to flag potential caveats.
-            </p>
-          </div>
-          <Switch checked={autoVerifyEnabled} onCheckedChange={setAutoVerifyEnabled} />
         </div>
       </div>
 

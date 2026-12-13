@@ -3,7 +3,7 @@
 // Called by daily scheduler or triggered on-demand from Settings.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { isAnonDevBypassEnabled, timingSafeEqualString } from "@/lib/http";
+import { isAnonDevBypassEnabled, requireApiAuth, timingSafeEqualString } from "@/lib/http";
 
 interface ORModel {
   id: string;
@@ -47,11 +47,13 @@ async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
 
-  // Allow only with the hook secret, or in local development (explicit opt-in,
-  // loopback host) when no secret is configured.
+  // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
+  // or strictly in local dev with explicit loopback opt-in when no secret is configured.
   const hasValidSecret =
     Boolean(secret) && typeof provided === "string" && timingSafeEqualString(provided, secret!);
-  const isAuthorized = hasValidSecret || (!secret && isAnonDevBypassEnabled(request));
+  const auth = hasValidSecret ? { userId: null } : await requireApiAuth(request);
+  const isAuthorized =
+    hasValidSecret || Boolean(auth.userId) || (!secret && isAnonDevBypassEnabled(request));
 
   if (!isAuthorized) {
     return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
@@ -59,9 +61,10 @@ async function handler({ request }: { request: Request }) {
 
   const since = Date.now() - lastRunAt;
   if (since < COOLDOWN_MS && !hasValidSecret) {
+    const retryAfterSec = Math.max(1, Math.ceil((COOLDOWN_MS - since) / 1000));
     return Response.json(
       { ok: false, error: "rate_limited", retryInMs: COOLDOWN_MS - since },
-      { status: 429 },
+      { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
     );
   }
   lastRunAt = Date.now();
@@ -88,7 +91,9 @@ async function handler({ request }: { request: Request }) {
     // If Supabase Service Role is configured, persist to database
     let dbPersisted = false;
     let disabledCount = 0;
-    const hasServiceKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY && !!process.env.SUPABASE_URL;
+    const hasServiceKey =
+      !!process.env.SUPABASE_SERVICE_ROLE_KEY &&
+      Boolean(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
 
     if (hasServiceKey) {
       try {

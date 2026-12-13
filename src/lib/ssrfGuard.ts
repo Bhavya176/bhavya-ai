@@ -30,16 +30,26 @@ export function isPrivateIPv4(ipParts: number[]): boolean {
   return false;
 }
 
+function parseIPv4Label(part: string): number {
+  if (/^0x[0-9a-fA-F]+$/.test(part)) return Number.parseInt(part, 16);
+  if (/^0[0-7]+$/.test(part)) return Number.parseInt(part, 8);
+  return Number.parseInt(part, 10);
+}
+
 export function parseNumericHostToIPv4(host: string): number[] | null {
-  if (/^(0x[0-9a-fA-F]+|\d+)$/.test(host)) {
-    const num = Number(host);
+  if (/^(0x[0-9a-fA-F]+|0[0-7]+|\d+)$/.test(host)) {
+    const num = /^0x/i.test(host)
+      ? Number.parseInt(host, 16)
+      : /^0[0-7]+$/.test(host)
+        ? Number.parseInt(host, 8)
+        : Number(host);
     if (!isNaN(num) && num >= 0 && num <= 0xffffffff) {
       return [(num >>> 24) & 255, (num >>> 16) & 255, (num >>> 8) & 255, num & 255];
     }
   }
   const parts = host.split(".");
   if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))) {
-    return parts.map((p) => (/^0[0-7]+$/.test(p) ? parseInt(p, 8) : Number(p)));
+    return parts.map(parseIPv4Label);
   }
   return null;
 }

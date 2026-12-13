@@ -1,7 +1,7 @@
 import type { ChatMessage, MessageImage, ToolInvocation } from "./types";
 import { MODELS, type Provider } from "./models";
 import { OPENROUTER_HTTP_REFERER, OPENROUTER_TITLE, PROVIDER_BASE_URLS } from "./providerEndpoints";
-import { TOOL_DEFS, executeTool } from "./tools";
+import { selectToolsForTurn, executeTool } from "./tools";
 import { useLocalWorkspaceStore } from "./localWorkspaceStore";
 import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
 import { affordableMaxTokens, defaultMaxTokensFor, retryDelayFor429 } from "./outputBudget";
@@ -52,6 +52,12 @@ export interface StreamChatParams {
   searchContext?: string;
   /** Enable function calling with the built-in tools. */
   enableTools?: boolean;
+  /** When true, restrict built-in tools to local workspace coding tools (~900 tok saved/round). */
+  workspaceToolsOnly?: boolean;
+  /** When true, strip mutating workspace tools (read-only Plan Mode). */
+  planMode?: boolean;
+  /** Optional persistent rolling summary of older conversation turns. */
+  rollingSummary?: string;
   /** Optional dynamic OpenAI-format tools (e.g. Web MCP server tools). */
   extraTools?: OpenAiToolDef[];
   /** Optional dispatcher for extraTools; returns null to fall back to built-in executeTool. */
@@ -218,6 +224,9 @@ export interface StreamChatResult {
   ok: boolean;
   error?: string;
   status?: number;
+  retryAfterSec?: number;
+  /** Compact summary of tool rounds already completed before a mid-loop 429/outage. */
+  checkpointSummary?: string;
   usage?: StreamUsage;
   metrics?: StreamMetrics;
 }
@@ -486,6 +495,7 @@ async function streamRoundWithSignal(
   ok: boolean;
   error?: string;
   status?: number;
+  retryAfterSec?: number;
   finishReason?: string;
   toolCalls: AccumulatedToolCall[];
   usage?: StreamUsage;
@@ -689,6 +699,7 @@ async function streamRoundWithSignal(
     } catch {
       /* ignore */
     }
+    let cooldownSec: number | undefined;
     if (
       resp?.status === 429 &&
       typeof body.provider === "string" &&
@@ -698,9 +709,22 @@ async function streamRoundWithSignal(
       const retryHeaderSec =
         retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : undefined;
       const retrySec = retryHeaderSec ?? parseRetryAfterSeconds(errMsg);
-      useProviderQuotaStore.getState().recordCooldown(body.provider as Provider, retrySec, errMsg);
+      cooldownSec = retrySec;
+      const catalogMatch = MODELS.find(
+        (m) => m.provider === body.provider && m.modelId === body.modelId,
+      );
+      const modelKey = catalogMatch?.id ?? `${body.provider}:${String(body.modelId ?? "")}`;
+      useProviderQuotaStore
+        .getState()
+        .recordCooldown(body.provider as Provider, retrySec, errMsg, modelKey);
     }
-    return { ok: false, error: errMsg, status: resp?.status, toolCalls: [] };
+    return {
+      ok: false,
+      error: errMsg,
+      status: resp?.status,
+      ...(cooldownSec ? { retryAfterSec: cooldownSec } : {}),
+      toolCalls: [],
+    };
   }
 
   const reader = resp.body.getReader();
@@ -928,8 +952,8 @@ async function streamRoundWithSignal(
         textBuffer = textBuffer.slice(newlineIndex + 1);
         if (line.endsWith("\r")) line = line.slice(0, -1);
         const consumed = handleLine(line);
-        if (!consumed && line.startsWith("data: ")) {
-          // partial JSON — push back and wait for more data
+        if (!consumed && line.startsWith("data: ") && !textBuffer.includes("\n")) {
+          // partial JSON at chunk boundary — push back and wait for more data
           textBuffer = line + "\n" + textBuffer;
           break;
         }
@@ -1001,18 +1025,68 @@ async function streamRoundWithSignal(
   };
 }
 
-const LOCAL_FOLDER_TOOLS = new Set([
-  "list_project_files",
-  "read_local_file",
-  "search_local_files",
-  "patch_local_file",
-  "write_local_file",
-]);
-
 export type InProgressTurn =
   | { role: "assistant"; content: string; tool_calls?: AccumulatedToolCall[] }
   | { role: "tool"; tool_call_id: string; name: string; content: string }
   | { role: "user"; content: string };
+
+/**
+ * Compacts older tool outputs inside an active multi-round coding turn so files read
+ * on Round 0-1 don't multiply TPM costs 4-8x across subsequent rounds.
+ */
+export function compactInProgressTurns(
+  inProgress: InProgressTurn[],
+  keepRecentToolGroups = 2,
+): InProgressTurn[] {
+  if (!inProgress || inProgress.length <= keepRecentToolGroups * 2 + 1) {
+    return inProgress;
+  }
+
+  // Count assistant tool groups from the end so we keep the latest N groups intact.
+  let assistantGroupsFromEnd = 0;
+  let cutoffIdx = 0;
+  for (let i = inProgress.length - 1; i >= 0; i--) {
+    const turn = inProgress[i];
+    if (turn.role === "assistant" && turn.tool_calls && turn.tool_calls.length > 0) {
+      assistantGroupsFromEnd++;
+      if (assistantGroupsFromEnd >= keepRecentToolGroups) {
+        cutoffIdx = i;
+        break;
+      }
+    }
+  }
+
+  if (cutoffIdx <= 0) return inProgress;
+
+  return inProgress.map((m, idx) => {
+    if (idx >= cutoffIdx || m.role !== "tool" || m.content.length <= 320) {
+      return m;
+    }
+    const lines = m.content.split("\n").filter((l) => l.trim().length > 0);
+    const preview = (lines[0] ?? "").trim().slice(0, 140);
+    return {
+      ...m,
+      content: `[Compacted earlier ${m.name} output (${m.content.length} chars, ${lines.length} lines): ${preview}]`,
+    };
+  });
+}
+
+/** Summarizes completed tool calls/results when handing off mid-loop after a 429/outage. */
+export function buildToolLoopCheckpointNote(inProgress: InProgressTurn[]): string | undefined {
+  if (!inProgress || inProgress.length === 0) return undefined;
+  const actions: string[] = [];
+  for (const m of inProgress) {
+    if (m.role !== "tool") continue;
+    const preview = m.content.replace(/\s+/g, " ").trim().slice(0, 140);
+    actions.push(`- ${m.name}: ${preview}${m.content.length > 140 ? "…" : ""}`);
+  }
+  if (actions.length === 0) return undefined;
+  return (
+    `[MID-TASK CHECKPOINT: The previous model completed ${actions.length} tool call(s) before hitting a rate limit. Avoid repeating already completed work — continue from these results:\n` +
+    actions.slice(-8).join("\n") +
+    "]"
+  );
+}
 
 /** Build the OpenAI messages array for a single API round, including any
  *  in-progress tool/continuation messages we've already produced this turn. */
@@ -1025,7 +1099,7 @@ export function buildMessagesForRound(
     content: m.content,
     images: m.images?.map((i) => ({ dataUrl: i.dataUrl })),
     files: m.files?.map((f) => ({
-      dataUrl: f.dataUrl,
+      dataUrl: f.extractedText ? "" : f.dataUrl,
       mimeType: f.mimeType,
       name: f.name,
       extractedText: f.extractedText,
@@ -1065,7 +1139,8 @@ export function buildMessagesForRound(
 
 /**
  * Dynamically re-ranks indexed attachment chunks against the latest user prompt
- * using BM25 so follow-up questions can access any page of large PDFs/files.
+ * using BM25 so follow-up questions can access any page of large PDFs/files
+ * without bloating every older turn.
  */
 export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<ChatMessage[]> {
   const hasIndexedFiles = messages.some((m) => m.files?.some((f) => Boolean(f.ragDocId)));
@@ -1078,17 +1153,25 @@ export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<Ch
       ?.content?.trim() || "";
   if (!latestUserQuery) return messages;
 
+  const activeWindowStart = Math.max(0, messages.length - 4);
   return Promise.all(
-    messages.map(async (m) => {
+    messages.map(async (m, idx) => {
       if (!m.files || !m.files.some((f) => Boolean(f.ragDocId))) return m;
+      // Only re-expand full BM25 chunks for files in the recent active window or explicitly named in query.
+      const lowerQuery = latestUserQuery.toLowerCase();
       const updatedFiles = await Promise.all(
         m.files.map(async (f) => {
           if (!f.ragDocId) return f;
+          const fileNamedInQuery = Boolean(f.name && lowerQuery.includes(f.name.toLowerCase()));
+          if (idx < activeWindowStart && !fileNamedInQuery) {
+            return f;
+          }
           const chunks = await loadDocumentChunks(f.ragDocId);
           if (!chunks || chunks.length === 0) return f;
-          const relevant = retrieveRelevantChunks(chunks, latestUserQuery, 8);
+          const relevant = retrieveRelevantChunks(chunks, latestUserQuery, 5);
           return {
             ...f,
+            dataUrl: "",
             extractedText: formatRAGContext(relevant, f.name || "document", f.lineCount),
           };
         }),
@@ -1111,6 +1194,9 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     apiKey,
     searchContext,
     enableTools,
+    workspaceToolsOnly,
+    planMode,
+    rollingSummary,
     extraTools,
     onExecuteExtraTool,
     signal,
@@ -1172,6 +1258,10 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       (useSettingsStore.getState().autoModelFallback ? DEFAULT_TTFB_TIMEOUT_MS : undefined));
   const compressionMode = useSettingsStore.getState().compressionMode;
   const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
+  const optimizedHistory = optimizeChatContext(ragMessages, {
+    compressionMode,
+    rollingSummary,
+  });
 
   let activeApiKey = apiKey;
   const workspace = useLocalWorkspaceStore.getState();
@@ -1181,16 +1271,14 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
   const loopGuard = new ToolLoopGuard();
-  // Don't pay for tool schemas that cannot work right now.
-  const builtinTools = enableTools
-    ? TOOL_DEFS.filter((t) => {
-        const n = t.function.name;
-        if (n === "run_local_command") return workspace.bridgeStatus === "connected";
-        if (LOCAL_FOLDER_TOOLS.has(n)) return workspaceConnected;
-        return true;
-      })
-    : [];
-  const mergedTools = [...builtinTools, ...(extraTools ?? [])];
+  const mergedTools = selectToolsForTurn({
+    enableTools,
+    workspaceToolsOnly,
+    planMode,
+    workspaceConnected,
+    bridgeConnected: workspace.bridgeStatus === "connected",
+    extraTools,
+  });
   const hasTools = mergedTools.length > 0 && !isAgentModel;
   // Only tools actually sent to the model for this request may ever run.
   const offeredToolNames = new Set<string>(
@@ -1208,6 +1296,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     activeApiKey = useSettingsStore.getState().apiKeys[provider] ?? activeApiKey;
+    const compactedTurns = compactInProgressTurns(inProgress, 2);
     const body: Record<string, unknown> = {
       provider,
       modelId,
@@ -1218,10 +1307,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       responseFormatJson: responseFormatJson || undefined,
       customBaseUrl: customBaseUrl || undefined,
       searchContext: round === 0 ? searchContext : undefined,
-      messages: buildMessagesForRound(
-        optimizeChatContext(ragMessages, { compressionMode }),
-        compactToolHistory(inProgress),
-      ),
+      messages: buildMessagesForRound(optimizedHistory, compactToolHistory(compactedTurns)),
     };
     if (hasTools) body.tools = mergedTools;
 
@@ -1250,7 +1336,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       lastMetrics = result.metrics;
     }
 
-    if (result.ok || result.status === 429) {
+    if (result.ok) {
       const catalogModelId =
         MODELS.find((m) => m.provider === provider && m.modelId === modelId)?.id ??
         `${provider}/${modelId}`;
@@ -1259,7 +1345,18 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       useProviderQuotaStore.getState().recordModelUsage(catalogModelId, tokensThisRound);
     }
 
-    if (!result.ok) return { ok: false, error: result.error, status: result.status };
+    if (!result.ok) {
+      const checkpointSummary = buildToolLoopCheckpointNote(inProgress);
+      return {
+        ok: false,
+        error: result.error,
+        status: result.status,
+        ...("retryAfterSec" in result && result.retryAfterSec
+          ? { retryAfterSec: result.retryAfterSec }
+          : {}),
+        ...(checkpointSummary ? { checkpointSummary } : {}),
+      };
+    }
 
     let tcs = result.toolCalls.filter((t) => t.name);
     if (tcs.length === 0 && hasTools && assistantTextThisRound) {
@@ -1320,7 +1417,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         const extraExec = onExecuteExtraTool
           ? await onExecuteExtraTool(tc.name, tc.argsJson, signal)
           : null;
-        exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal));
+        exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal, { planMode }));
         if (toolProducesUntrustedContent(tc.name)) untrustedContext = true;
       }
       if (signal?.aborted) {

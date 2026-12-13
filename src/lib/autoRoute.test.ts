@@ -113,4 +113,49 @@ describe("autoRoute", () => {
     });
     expect(withoutKey.modelId).not.toBe("gemini/antigravity");
   });
+
+  it("skips models on active cooldown and oversized low-TPM contexts", () => {
+    const cooledDown = autoRoute({
+      prompt: "Debug this TypeScript function with a stack trace",
+      models: MODELS,
+      modelCooldowns: {
+        "openrouter/qwen-2.5-coder-32b": {
+          until: Date.now() + 60_000,
+          retrySec: 60,
+          reason: "HTTP 429",
+        },
+      },
+    });
+    expect(cooledDown.modelId).not.toBe("openrouter/qwen-2.5-coder-32b");
+
+    // 25K token prompt should skip 6K-16K TPM models cleanly
+    const highTokens = autoRoute({
+      prompt: "Debug this TypeScript function cleanly",
+      models: MODELS,
+      estimatedTokens: 25_000,
+    });
+    const picked = MODELS.find((m) => m.id === highTokens.modelId);
+    expect(picked).toBeDefined();
+    expect(highTokens.modelId).not.toBe("groq/gpt-oss-20b");
+  });
+
+  it("routes Plan Mode to architecture/reasoning models and avoids Antigravity during workspace coding", () => {
+    const plan = autoRoute({
+      prompt: "Fix the auth bug",
+      models: MODELS,
+      planMode: true,
+      isWorkspaceActive: true,
+      apiKeys: { gemini: "AIza-test", openrouter: "sk-or-test" },
+      intentOverride: "autonomous_agent",
+    });
+    expect(plan.modelId).not.toBe("gemini/antigravity");
+    expect(plan.reason.toLowerCase()).toContain("plan");
+
+    const wsShort = autoRoute({
+      prompt: "fix login bug",
+      models: MODELS,
+      isWorkspaceActive: true,
+    });
+    expect(wsShort.modelId).not.toBe("orcarouter/glm-5.3-flash");
+  });
 });

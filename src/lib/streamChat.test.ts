@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildDirectOpenAiPayload,
   buildMessagesForRound,
+  buildToolLoopCheckpointNote,
+  compactInProgressTurns,
   createLinkedTimeoutSignal,
   createThinkTagParser,
   mergeToolCallDelta,
   type AccumulatedToolCall,
 } from "./streamChat";
+import { selectToolsForTurn, TOOL_DEFS, WORKSPACE_TOOL_DEFS } from "./tools";
 
 describe("createThinkTagParser", () => {
   it("handles <think> and </think> tags split across SSE delta chunks", () => {
@@ -169,5 +172,80 @@ describe("buildDirectOpenAiPayload", () => {
       "system",
       "user",
     ]);
+  });
+});
+
+describe("tool-loop compaction, attachment stripping, and selective tool schemas", () => {
+  it("compacts old oversized tool outputs while preserving the latest tool rounds", () => {
+    const compacted = compactInProgressTurns(
+      [
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ id: "t1", name: "read_local_file", argsJson: '{"path":"a.ts"}' }],
+        },
+        {
+          role: "tool",
+          tool_call_id: "t1",
+          name: "read_local_file",
+          content: "line\n".repeat(200),
+        },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ id: "t2", name: "search_local_files", argsJson: '{"query":"foo"}' }],
+        },
+        {
+          role: "tool",
+          tool_call_id: "t2",
+          name: "search_local_files",
+          content: "b.ts:10: foo()",
+        },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ id: "t3", name: "read_local_file", argsJson: '{"path":"b.ts"}' }],
+        },
+        {
+          role: "tool",
+          tool_call_id: "t3",
+          name: "read_local_file",
+          content: "recent line\n".repeat(120),
+        },
+      ],
+      2,
+    );
+
+    expect(compacted[1].content).toContain("Compacted earlier read_local_file output");
+    expect(compacted[5].content).toContain("recent line");
+    expect(buildToolLoopCheckpointNote(compacted)).toContain("MID-TASK CHECKPOINT");
+  });
+
+  it("drops redundant file dataUrl when extractedText exists and trims coding-only schemas", () => {
+    const built = buildMessagesForRound(
+      [
+        {
+          id: "u1",
+          role: "user",
+          content: "Check PDF",
+          files: [
+            {
+              dataUrl: "data:application/pdf;base64,HUGE",
+              mimeType: "application/pdf",
+              name: "doc.pdf",
+              extractedText: "Extracted summary",
+            },
+          ],
+          createdAt: 1,
+        },
+      ],
+      [],
+    );
+    const files = built[0].files as Array<{ dataUrl: string }>;
+    expect(files[0].dataUrl).toBe("");
+
+    const codingTools = selectToolsForTurn({ enableTools: true, workspaceToolsOnly: true });
+    expect(codingTools.length).toBe(WORKSPACE_TOOL_DEFS.length);
+    expect(codingTools.length).toBeLessThan(TOOL_DEFS.length);
   });
 });
