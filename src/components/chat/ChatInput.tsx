@@ -36,7 +36,7 @@ import { useSettingsStore, type RoutingStrategy } from "@/lib/settingsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
-import { parseFileAttachment } from "@/lib/fileParser";
+import { parseFileAttachment, UNSUPPORTED_FILE_TYPE } from "@/lib/fileParser";
 import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
 import {
   computeQuotaSnapshot,
@@ -85,6 +85,12 @@ interface ChatInputProps {
 const MAX_RAW_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB raw photo cap before downscaling
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB optimized payload limit
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB for documents
+// Must match the per-message attachment limit the chat server accepts.
+const MAX_ATTACHMENTS = 4;
+// A paste this large becomes an attached text file instead of filling the box.
+const LARGE_PASTE_CHARS = 15_000;
+// The chat server rejects a single message longer than 120,000 characters.
+const MAX_MESSAGE_CHARS = 100_000;
 
 async function fileToImage(file: File): Promise<MessageImage> {
   const result = await optimizeImageFile(file);
@@ -320,6 +326,10 @@ export function ChatInput({
   const submit = () => {
     const v = value.trim();
     if ((!v && images.length === 0 && files.length === 0) || isStreaming || disabled) return;
+    if (v.length > MAX_MESSAGE_CHARS) {
+      toast.error("This message is too long to send. Save it as a text file and attach it.");
+      return;
+    }
     onSend(v, {
       images: images.length ? images : undefined,
       files: files.length ? files : undefined,
@@ -386,14 +396,29 @@ export function ChatInput({
         try {
           const mf = await fileToMessageFile(f);
           nextFiles.push(mf);
-        } catch {
-          toast.error(`Could not read ${f.name}`);
+        } catch (err) {
+          if (err instanceof Error && err.message === UNSUPPORTED_FILE_TYPE) {
+            toast.error(
+              `${f.name} can't be read. Attach a PDF, text, code, CSV or JSON file instead.`,
+            );
+          } else {
+            toast.error(`Could not read ${f.name}`);
+          }
         }
       }
     }
 
-    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, 4));
-    if (nextFiles.length) setFiles((prev) => [...prev, ...nextFiles].slice(0, 5));
+    if (
+      images.length + nextImages.length > MAX_ATTACHMENTS ||
+      files.length + nextFiles.length > MAX_ATTACHMENTS
+    ) {
+      toast.info(
+        `Up to ${MAX_ATTACHMENTS} images and ${MAX_ATTACHMENTS} files per message. Extra ones were skipped.`,
+      );
+    }
+    if (nextImages.length)
+      setImages((prev) => [...prev, ...nextImages].slice(0, MAX_ATTACHMENTS));
+    if (nextFiles.length) setFiles((prev) => [...prev, ...nextFiles].slice(0, MAX_ATTACHMENTS));
   };
 
   const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -413,6 +438,23 @@ export function ChatInput({
       filesToAttach.forEach((f) => dt.items.add(f));
       await handleUploadFiles(dt.files);
       toast.success(`Attached ${filesToAttach.length} item(s) from clipboard`);
+      return;
+    }
+
+    // Very large pasted text: attach it as a file so the box stays fast and the
+    // message stays under the size the chat server accepts.
+    const pastedText = e.clipboardData.getData("text/plain");
+    if (pastedText.length > LARGE_PASTE_CHARS && files.length < MAX_ATTACHMENTS) {
+      e.preventDefault();
+      const pasteCount = files.filter((f) => f.name?.startsWith("Pasted text")).length;
+      const name = pasteCount === 0 ? "Pasted text.txt" : `Pasted text ${pasteCount + 1}.txt`;
+      try {
+        const mf = await parseFileAttachment(new File([pastedText], name, { type: "text/plain" }));
+        setFiles((prev) => [...prev, mf].slice(0, MAX_ATTACHMENTS));
+        toast.success("Large paste attached as a file");
+      } catch {
+        setValue((prev) => prev + pastedText);
+      }
     }
   };
 

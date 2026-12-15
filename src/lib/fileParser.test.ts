@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseCSVText, tableToMarkdown } from "./fileParser";
+import {
+  parseCSVText,
+  parseFileAttachment,
+  tableToMarkdown,
+  UNSUPPORTED_FILE_TYPE,
+} from "./fileParser";
 
 describe("parseCSVText", () => {
   it("parses quoted values, escaped double-quotes, and embedded commas", () => {
@@ -23,5 +28,21 @@ describe("tableToMarkdown", () => {
     const md = tableToMarkdown(["Key", "Val"], rows, 2);
     expect(md).toContain("| a\\|0 | b c |");
     expect(md).toContain("Showing first 2 rows of 5 total rows");
+  });
+});
+
+describe("parseFileAttachment", () => {
+  it("reads text files with an unknown extension instead of dropping their content", async () => {
+    const file = new File(["<?php echo 'hello';\n"], "index.php", { type: "" });
+    const parsed = await parseFileAttachment(file);
+    expect(parsed.extractedText).toContain("echo 'hello'");
+    expect(parsed.dataUrl).toBe("");
+  });
+
+  it("rejects binary files the assistant cannot read", async () => {
+    const file = new File([new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0])], "report.docx", {
+      type: "",
+    });
+    await expect(parseFileAttachment(file)).rejects.toThrow(UNSUPPORTED_FILE_TYPE);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chunkDocument, retrieveRelevantChunks } from "./documentRAG";
+import { chunkDocument, retrieveChunksWithinBudget, retrieveRelevantChunks } from "./documentRAG";
 import { createRagDocId, saveDocumentChunks } from "./documentRAGStore";
 import { enrichMessagesWithRag } from "./streamChat";
 
@@ -54,5 +54,28 @@ describe("Document RAG per-turn retrieval", () => {
     const updatedText = enriched[0].files?.[0]?.extractedText || "";
     expect(updatedText).toContain("42.7 millitesla");
     expect(updatedText).toContain('page="17"');
+  });
+});
+
+describe("retrieveChunksWithinBudget", () => {
+  const make = (n: number, size: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `doc-chunk-${i}`,
+      sourceName: "doc",
+      text: `section${i} ` + "x".repeat(size),
+    }));
+
+  it("sends the whole document when it fits the budget", () => {
+    const chunks = make(10, 1000);
+    expect(retrieveChunksWithinBudget(chunks, "review this file", 14_000)).toHaveLength(10);
+  });
+
+  it("sends only the most relevant parts of a bigger document, in document order", () => {
+    const chunks = make(40, 1000);
+    const picked = retrieveChunksWithinBudget(chunks, "what does section37 say", 14_000);
+    expect(picked.length).toBeLessThan(40);
+    expect(picked.some((c) => c.id === "doc-chunk-37")).toBe(true);
+    const idx = picked.map((c) => Number(c.id.split("-").pop()));
+    expect(idx).toEqual([...idx].sort((a, b) => a - b));
   });
 });

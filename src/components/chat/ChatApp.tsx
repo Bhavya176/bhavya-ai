@@ -869,6 +869,20 @@ export function ChatApp() {
           });
         }
       }
+    } catch (err) {
+      // Never leave the reply stuck on an empty bubble when something throws.
+      if (!ctrl.signal.aborted) {
+        console.error("[chat] completion failed:", err);
+        const cur = useChatStore
+          .getState()
+          .conversations.find((c) => c.id === conversationId)
+          ?.messages.find((mm) => mm.id === assistantId);
+        if (cur && !cur.content && (cur.generatedImages?.length ?? 0) === 0) {
+          updateMessage(conversationId, assistantId, {
+            content: `⚠️ ${err instanceof Error && err.message ? err.message : "Something went wrong"}`,
+          });
+        }
+      }
     } finally {
       if (abortRef.current === ctrl) {
         abortRef.current = null;

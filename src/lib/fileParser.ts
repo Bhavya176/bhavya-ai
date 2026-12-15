@@ -118,6 +118,25 @@ export function tableToMarkdown(headers: string[], rows: string[][], maxRows = 1
   return md;
 }
 
+/** Thrown for files the assistant cannot read (archives, Office files, media). */
+export const UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE";
+
+/** True when the first bytes look like text, for files with an unknown extension (.log, .php, .env). */
+export async function looksLikeText(file: Blob): Promise<boolean> {
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+    if (bytes.length === 0) return false;
+    let odd = 0;
+    for (const b of bytes) {
+      if (b === 0) return false;
+      if (b < 9 || (b > 13 && b < 32 && b !== 27)) odd++;
+    }
+    return odd / bytes.length < 0.05;
+  } catch {
+    return false;
+  }
+}
+
 /** Main file attachment parser. */
 export async function parseFileAttachment(file: File): Promise<MessageFile> {
   const name = file.name;
@@ -215,7 +234,7 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
   }
 
   // 3. Code or plain text handling
-  if (isCode || file.type.startsWith("text/")) {
+  if (isCode || file.type.startsWith("text/") || (!isPdf && (await looksLikeText(file)))) {
     const rawText = await file.text();
     const lines = rawText.split("\n").length;
     const lang = CODE_EXTS[ext] || "text";
@@ -245,7 +264,9 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     };
   }
 
-  // 4. PDF or binary documents
+  // 4. PDFs. Other binary files were never readable by any model, so say so up front
+  // instead of uploading megabytes the assistant silently ignores.
+  if (!isPdf) throw new Error(UNSUPPORTED_FILE_TYPE);
   const dataUrl: string = await new Promise((res, rej) => {
     const fr = new FileReader();
     fr.onload = () => res(fr.result as string);
@@ -253,41 +274,30 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     fr.readAsDataURL(file);
   });
 
-  if (isPdf) {
-    const { extractTextFromPDF, chunkDocument, formatRAGContext } = await import("./documentRAG");
-    const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
-    const { text: pdfText, pageCount } = await extractTextFromPDF(file);
+  const { extractTextFromPDF, chunkDocument, formatRAGContext } = await import("./documentRAG");
+  const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
+  const { text: pdfText, pageCount } = await extractTextFromPDF(file);
 
-    let extractedText = pdfText;
-    let ragDocId: string | undefined;
-    if (pdfText.length > 8_000) {
-      // Index full document chunks for per-turn BM25 retrieval against user queries.
-      const chunks = chunkDocument(pdfText, name, 1_100, 150);
-      ragDocId = createRagDocId(name, sizeBytes);
-      await saveDocumentChunks(ragDocId, chunks);
-      extractedText = formatRAGContext(chunks.slice(0, 4), name, pageCount);
-    } else {
-      extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
-    }
-
-    return {
-      dataUrl,
-      mimeType: "application/pdf",
-      name,
-      sizeBytes,
-      lineCount: pageCount,
-      fileType: "pdf",
-      extractedText,
-      ragDocId,
-    };
+  let extractedText = pdfText;
+  let ragDocId: string | undefined;
+  if (pdfText.length > 8_000) {
+    // Index full document chunks for per-turn BM25 retrieval against user queries.
+    const chunks = chunkDocument(pdfText, name, 1_100, 150);
+    ragDocId = createRagDocId(name, sizeBytes);
+    await saveDocumentChunks(ragDocId, chunks);
+    extractedText = formatRAGContext(chunks.slice(0, 4), name, pageCount);
+  } else {
+    extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
   }
 
   return {
     dataUrl,
-    mimeType: file.type || "application/octet-stream",
+    mimeType: "application/pdf",
     name,
     sizeBytes,
-    fileType: "document",
-    extractedText: undefined,
+    lineCount: pageCount,
+    fileType: "pdf",
+    extractedText,
+    ragDocId,
   };
 }

@@ -6,6 +6,7 @@ import {
   compactInProgressTurns,
   createLinkedTimeoutSignal,
   createThinkTagParser,
+  errorTextFromBody,
   mergeToolCallDelta,
   type AccumulatedToolCall,
 } from "./streamChat";
@@ -247,5 +248,22 @@ describe("tool-loop compaction, attachment stripping, and selective tool schemas
     const codingTools = selectToolsForTurn({ enableTools: true, workspaceToolsOnly: true });
     expect(codingTools.length).toBe(WORKSPACE_TOOL_DEFS.length);
     expect(codingTools.length).toBeLessThan(TOOL_DEFS.length);
+  });
+});
+
+describe("errorTextFromBody", () => {
+  it("always returns text, whatever shape the provider's error body has", () => {
+    expect(errorTextFromBody({ error: "Daily limit reached", details: "try later" })).toBe(
+      "Daily limit reached: try later",
+    );
+    expect(errorTextFromBody({ error: { code: 400, message: "Invalid step type" } })).toBe(
+      "Invalid step type",
+    );
+    expect(errorTextFromBody([{ error: { status: "INVALID_ARGUMENT" } }])).toBe("INVALID_ARGUMENT");
+    expect(errorTextFromBody({ object: "error", message: "Request too large" })).toBe(
+      "Request too large",
+    );
+    expect(typeof errorTextFromBody({ error: { message: { detail: ["bad"] } } })).toBe("string");
+    expect(errorTextFromBody({})).toBeNull();
   });
 });

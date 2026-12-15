@@ -239,6 +239,26 @@ export function retrieveRelevantChunks(
 }
 
 /**
+ * Picks what to send for one attached document: the whole document when it
+ * fits the character budget, otherwise the most relevant chunks, in document order.
+ */
+export function retrieveChunksWithinBudget(
+  chunks: DocumentChunk[],
+  query: string,
+  budgetChars = 14_000,
+): DocumentChunk[] {
+  if (chunks.length === 0) return chunks;
+  const total = chunks.reduce((n, c) => n + c.text.length, 0);
+  if (total <= budgetChars) return chunks;
+  const avg = total / chunks.length;
+  const topK = Math.max(5, Math.floor(budgetChars / Math.max(1, avg)));
+  const order = new Map(chunks.map((c, i) => [c.id, i]));
+  return retrieveRelevantChunks(chunks, query, topK).sort(
+    (a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0),
+  );
+}
+
+/**
  * Format retrieved chunks into a prompt-ready context block with page citations.
  */
 export function formatRAGContext(

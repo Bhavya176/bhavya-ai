@@ -7,6 +7,17 @@ import {
 } from "./modelHealthAndFallback";
 
 describe("isOutageOrRateLimitError", () => {
+  it("switches model when the prompt is too large for the current one (413)", () => {
+    expect(isOutageOrRateLimitError("Request too large for model", 413)).toBe(true);
+    expect(isOutageOrRateLimitError("Request body too large. Attachments are capped", 413)).toBe(
+      false,
+    );
+  });
+
+  it("does not crash on a non-text error from a provider", () => {
+    expect(isOutageOrRateLimitError({ code: 400, message: "Bad request" }, 400)).toBe(false);
+  });
+
   it("detects upstream outage and rate-limit errors", () => {
     expect(isOutageOrRateLimitError("Groq rate limit reached", 429)).toBe(true);
     expect(isOutageOrRateLimitError("Model overloaded", 503)).toBe(true);

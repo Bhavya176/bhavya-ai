@@ -7,7 +7,7 @@ import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
 import { affordableMaxTokens, defaultMaxTokensFor, retryDelayFor429 } from "./outputBudget";
 import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
-import { formatRAGContext, retrieveRelevantChunks } from "./documentRAG";
+import { formatRAGContext, retrieveChunksWithinBudget } from "./documentRAG";
 import { loadDocumentChunks } from "./documentRAGStore";
 import { parseRetryAfterSeconds, useProviderQuotaStore } from "./providerQuota";
 import { useSettingsStore } from "./settingsStore";
@@ -237,6 +237,46 @@ const DIRECT_BYOK_URLS: Partial<Record<Provider, string>> = {
   gemini: PROVIDER_BASE_URLS.gemini,
   mistral: PROVIDER_BASE_URLS.mistral,
 };
+
+function errorValueToText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (v === null || v === undefined) return "";
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+/**
+ * Reads a human-readable message out of an error response body. Our own API
+ * returns `{ error: "text" }`, but providers called directly from the browser
+ * return `{ error: { message } }`, `[{ error: {...} }]` or `{ message }`, so
+ * the result is always coerced to a string.
+ */
+export function errorTextFromBody(body: unknown): string | null {
+  const root: unknown = Array.isArray(body) ? body[0] : body;
+  if (typeof root === "string") return root.trim() ? root.trim().slice(0, 600) : null;
+  if (!root || typeof root !== "object") return null;
+  const r = root as Record<string, unknown>;
+  const err = r["error"];
+  let text = "";
+  if (err && typeof err === "object") {
+    const e = err as Record<string, unknown>;
+    text =
+      errorValueToText(e["message"]) || errorValueToText(e["status"]) || errorValueToText(err);
+  } else if (err) {
+    text = errorValueToText(err);
+  } else if (r["message"]) {
+    text = errorValueToText(r["message"]);
+  } else if (r["detail"]) {
+    text = errorValueToText(r["detail"]);
+  }
+  if (!text) return null;
+  const details = r["details"];
+  if (typeof details === "string" && details) text = `${text}: ${details}`;
+  return text.slice(0, 600);
+}
 
 /**
  * Builds a clean OpenAI-compatible payload & headers for direct-from-browser BYOK
@@ -692,10 +732,8 @@ async function streamRoundWithSignal(
   if (!resp || !resp.ok || !resp.body) {
     let errMsg = `Request failed (${resp?.status ?? 500})`;
     try {
-      const j = await resp?.json();
-      if (j?.error) {
-        errMsg = j.details ? `${j.error}: ${j.details}` : j.error;
-      }
+      const text = errorTextFromBody(await resp?.json());
+      if (text) errMsg = text;
     } catch {
       /* ignore */
     }
@@ -837,9 +875,7 @@ async function streamRoundWithSignal(
 
         // Intercept error object inside SSE payload
         if (parsed?.error) {
-          const errMsg =
-            parsed.error.message || parsed.error.status || "Model temporarily unavailable";
-          throw new Error(errMsg);
+          throw new Error(errorTextFromBody(parsed) || "Model temporarily unavailable");
         }
 
         const choice = parsed.choices?.[0] ?? parsed.choice ?? parsed;
@@ -1159,6 +1195,7 @@ export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<Ch
       if (!m.files || !m.files.some((f) => Boolean(f.ragDocId))) return m;
       // Only re-expand full BM25 chunks for files in the recent active window or explicitly named in query.
       const lowerQuery = latestUserQuery.toLowerCase();
+      const ragFileCount = Math.max(1, m.files.filter((f) => Boolean(f.ragDocId)).length);
       const updatedFiles = await Promise.all(
         m.files.map(async (f) => {
           if (!f.ragDocId) return f;
@@ -1168,7 +1205,11 @@ export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<Ch
           }
           const chunks = await loadDocumentChunks(f.ragDocId);
           if (!chunks || chunks.length === 0) return f;
-          const relevant = retrieveRelevantChunks(chunks, latestUserQuery, 5);
+          const relevant = retrieveChunksWithinBudget(
+            chunks,
+            latestUserQuery,
+            Math.max(6_000, Math.floor(14_000 / ragFileCount)),
+          );
           return {
             ...f,
             dataUrl: "",

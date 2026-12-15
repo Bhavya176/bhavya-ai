@@ -185,7 +185,10 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
 /**
  * Checks if an error is an outage, rate limit, quota exhaustion, or server failure.
  */
-export function isOutageOrRateLimitError(error?: string, status?: number): boolean {
+export function isOutageOrRateLimitError(rawError?: unknown, status?: number): boolean {
+  // Providers called directly can hand back a non-string error; never crash on it.
+  const error =
+    typeof rawError === "string" ? rawError : rawError ? JSON.stringify(rawError) : undefined;
   if (error) {
     const lower = error.toLowerCase();
     // Missing credentials, user key rejections, user daily caps, or cancellations
@@ -197,6 +200,7 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
       lower.includes("sign in to use the server") ||
       lower.includes("rejected the api key") ||
       lower.includes("daily limit") ||
+      lower.includes("request body too large") ||
       lower.includes("cancelled") ||
       lower.includes("aborted")
     ) {
@@ -207,6 +211,9 @@ export function isOutageOrRateLimitError(error?: string, status?: number): boole
   if (
     status &&
     (status === 402 ||
+      // 413: the prompt (often a big attachment) exceeds this model's size limit,
+      // so a model with a larger limit can still answer.
+      status === 413 ||
       status === 429 ||
       status === 500 ||
       status === 502 ||
