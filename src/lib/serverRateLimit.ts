@@ -16,15 +16,23 @@ function purgeExpired(now: number) {
     }
   }
   // Hard cap to prevent unbounded growth in high-traffic flood attacks
+  const HARD_MAX_ENTRIES = 5000;
   if (entries.size > 2000) {
-    // Only evict entries that are already reset or have lowest usage, never active throttled callers
+    // Prefer evicting expired or low-activity entries first; never stall under flood.
     const sorted = Array.from(entries.entries()).sort((a, b) => a[1].resetAt - b[1].resetAt);
     let excess = entries.size - 1000;
     for (const [key, entry] of sorted) {
-      if (excess-- <= 0) break;
-      // Do not evict actively rate-limited entries whose window has not expired
+      if (excess <= 0) break;
       if (entry.resetAt > now && entry.count >= 20) continue;
       entries.delete(key);
+      excess--;
+    }
+    if (entries.size > HARD_MAX_ENTRIES) {
+      const oldest = Array.from(entries.entries()).sort((a, b) => a[1].resetAt - b[1].resetAt);
+      const toDrop = entries.size - HARD_MAX_ENTRIES;
+      for (let i = 0; i < toDrop; i++) {
+        entries.delete(oldest[i][0]);
+      }
     }
   }
 }

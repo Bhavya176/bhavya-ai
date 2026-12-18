@@ -240,25 +240,30 @@ export async function fetchWithPoolRotation(
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
-      clearTimeout(timer);
-      rotationOpts.signal?.removeEventListener("abort", onExternalAbort);
       lastUpstream = upstreamResp;
 
       if (upstreamResp.status === 429) {
         const headerSec = Number(upstreamResp.headers?.get("retry-after"));
-        const cooldownSec = Number.isFinite(headerSec) && headerSec > 0 ? headerSec : 60;
+        const cooldownSec =
+          Number.isFinite(headerSec) && headerSec > 0 ? Math.max(5, Math.min(300, headerSec)) : 60;
         entry.cooldownUntil = Date.now() + cooldownSec * 1000;
         if (i < orderedKeys.length - 1) {
+          upstreamResp.body?.cancel().catch(() => {});
           onRotate?.(i + 2, orderedKeys.length);
           continue;
         }
       }
       return { response: upstreamResp };
     } catch (err) {
-      clearTimeout(timer);
+      if (rotationOpts.signal?.aborted) {
+        return { status: 499, error: "Request cancelled" };
+      }
       if (i === orderedKeys.length - 1) {
         return { status: controller.signal.aborted ? 504 : 502, error: (err as Error).message };
       }
+    } finally {
+      clearTimeout(timer);
+      rotationOpts.signal?.removeEventListener("abort", onExternalAbort);
     }
   }
 
@@ -287,113 +292,146 @@ export async function startGatewayServer(opts: StartGatewayOptions): Promise<Gat
   const fetchFn = opts.fetchFn ?? fetch;
 
   const server = http.createServer(async (req, res) => {
-    const method = req.method || "GET";
-    const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
-
-    // DNS-rebinding defence: a browser tricked into resolving evil.example to 127.0.0.1 still
-    // sends `Host: evil.example`, which is refused here.
-    if (!isLoopbackHostHeader(req.headers.host)) {
-      sendJson(res, 421, { error: { message: "Misdirected request: invalid Host header." } });
-      return;
-    }
-
-    const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
-    if (!isAllowedGatewayOrigin(origin) || req.headers["sec-fetch-site"] === "cross-site") {
-      sendJson(res, 403, { error: { message: "Forbidden origin." } });
-      return;
-    }
-
-    if (method === "OPTIONS") {
-      res.writeHead(204, {
-        "Access-Control-Allow-Origin": origin ?? "http://127.0.0.1",
-        Vary: "Origin",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization",
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      });
-      res.end();
-      return;
-    }
-
-    if (method === "GET" && (reqUrl.pathname === "/healthz" || reqUrl.pathname === "/health")) {
-      const configuredProviders = (Object.keys(keyPools) as CliProvider[]).filter(
-        (p) => (keyPools[p]?.length ?? 0) > 0,
-      );
-      sendJson(res, 200, {
-        ok: true,
-        status: "healthy",
-        providers: configuredProviders,
-      });
-      return;
-    }
-
-    if (method === "GET" && reqUrl.pathname === "/v1/models") {
-      const includeAll = reqUrl.searchParams.get("all") === "1";
-      const data = POPULAR_CLI_MODELS.filter(
-        (m) => includeAll || (keyPools[m.provider]?.length ?? 0) > 0,
-      ).map((m) => ({
-        id: `${m.provider}/${m.id}`,
-        object: "model",
-        owned_by: m.provider,
-        description: m.description,
-      }));
-      sendJson(res, 200, { object: "list", data });
-      return;
-    }
-
-    if (method === "POST" && reqUrl.pathname === "/v1/chat/completions") {
-      let body: Record<string, unknown>;
+    try {
+      const method = req.method || "GET";
+      let reqUrl: URL;
       try {
-        body = await readJsonBody(req);
-      } catch (err) {
-        sendJson(res, 400, { error: { message: (err as Error).message } });
+        reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+      } catch {
+        sendJson(res, 400, { error: { message: "Malformed request URL." } });
         return;
       }
 
-      const route = resolveTargetRoute(
-        typeof body.model === "string" ? body.model : undefined,
-        keyPools,
-        opts.defaultConfig,
-      );
-      const pool = keyPools[route.provider] ?? [];
-      const rotated = await fetchWithPoolRotation(
-        route.provider,
-        pool,
-        { ...body, model: route.modelId },
-        fetchFn,
-        (nextIdx, total) =>
-          opts.onLog?.(
-            `[gateway] 429 from ${route.provider}, rotating to next pooled key (${nextIdx}/${total})`,
-          ),
-        { orcarouterBaseUrl: opts.defaultConfig.baseUrl },
-      );
+      // DNS-rebinding defence: a browser tricked into resolving evil.example to 127.0.0.1 still
+      // sends `Host: evil.example`, which is refused here.
+      if (!isLoopbackHostHeader(req.headers.host)) {
+        sendJson(res, 421, { error: { message: "Misdirected request: invalid Host header." } });
+        return;
+      }
 
-      if (!rotated.response) {
-        sendJson(res, rotated.status ?? 502, {
-          error: { message: rotated.error ?? "No upstream response" },
+      const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      if (!isAllowedGatewayOrigin(origin) || req.headers["sec-fetch-site"] === "cross-site") {
+        sendJson(res, 403, { error: { message: "Forbidden origin." } });
+        return;
+      }
+
+      if (method === "OPTIONS") {
+        res.writeHead(204, {
+          "Access-Control-Allow-Origin": origin ?? "http://127.0.0.1",
+          Vary: "Origin",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        });
+        res.end();
+        return;
+      }
+
+      if (method === "GET" && (reqUrl.pathname === "/healthz" || reqUrl.pathname === "/health")) {
+        const configuredProviders = (Object.keys(keyPools) as CliProvider[]).filter(
+          (p) => (keyPools[p]?.length ?? 0) > 0,
+        );
+        sendJson(res, 200, {
+          ok: true,
+          status: "healthy",
+          providers: configuredProviders,
         });
         return;
       }
-      const lastUpstream = rotated.response;
 
-      const contentType = lastUpstream.headers.get("content-type") || "application/json";
-      res.writeHead(lastUpstream.status, {
-        "Content-Type": contentType,
-        ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}),
-      });
-
-      if (lastUpstream.body) {
-        const nodeStream = Readable.fromWeb(
-          lastUpstream.body as unknown as import("node:stream/web").ReadableStream,
-        );
-        nodeStream.pipe(res);
-      } else {
-        const text = await lastUpstream.text();
-        res.end(text);
+      if (method === "GET" && reqUrl.pathname === "/v1/models") {
+        const includeAll = reqUrl.searchParams.get("all") === "1";
+        const data = POPULAR_CLI_MODELS.filter(
+          (m) => includeAll || (keyPools[m.provider]?.length ?? 0) > 0,
+        ).map((m) => ({
+          id: `${m.provider}/${m.id}`,
+          object: "model",
+          owned_by: m.provider,
+          description: m.description,
+        }));
+        sendJson(res, 200, { object: "list", data });
+        return;
       }
-      return;
-    }
 
-    sendJson(res, 404, { error: { message: `Unknown route: ${method} ${reqUrl.pathname}` } });
+      if (method === "POST" && reqUrl.pathname === "/v1/chat/completions") {
+        let body: Record<string, unknown>;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          sendJson(res, 400, { error: { message: (err as Error).message } });
+          return;
+        }
+
+        const route = resolveTargetRoute(
+          typeof body.model === "string" ? body.model : undefined,
+          keyPools,
+          opts.defaultConfig,
+        );
+        const pool = keyPools[route.provider] ?? [];
+        const clientAbort = new AbortController();
+        const onClientClose = () => {
+          if (!res.writableEnded) clientAbort.abort();
+        };
+        res.on("close", onClientClose);
+        const rotated = await fetchWithPoolRotation(
+          route.provider,
+          pool,
+          { ...body, model: route.modelId },
+          fetchFn,
+          (nextIdx, total) =>
+            opts.onLog?.(
+              `[gateway] 429 from ${route.provider}, rotating to next pooled key (${nextIdx}/${total})`,
+            ),
+          { orcarouterBaseUrl: opts.defaultConfig.baseUrl, signal: clientAbort.signal },
+        );
+
+        if (!rotated.response) {
+          res.off("close", onClientClose);
+          if (!res.writableEnded) {
+            sendJson(res, rotated.status ?? 502, {
+              error: { message: rotated.error ?? "No upstream response" },
+            });
+          }
+          return;
+        }
+        const lastUpstream = rotated.response;
+
+        const contentType = lastUpstream.headers.get("content-type") || "application/json";
+        res.writeHead(lastUpstream.status, {
+          "Content-Type": contentType,
+          ...(origin ? { "Access-Control-Allow-Origin": origin, Vary: "Origin" } : {}),
+        });
+
+        if (lastUpstream.body) {
+          const nodeStream = Readable.fromWeb(
+            lastUpstream.body as unknown as import("node:stream/web").ReadableStream,
+          );
+          const onResClose = () => {
+            if (!nodeStream.destroyed) nodeStream.destroy();
+          };
+          res.once("close", onResClose);
+          nodeStream.once("error", () => {
+            res.off("close", onResClose);
+            if (!res.writableEnded) res.end();
+          });
+          nodeStream.once("end", () => res.off("close", onResClose));
+          nodeStream.pipe(res);
+        } else {
+          const text = await lastUpstream.text();
+          res.end(text);
+        }
+        return;
+      }
+
+      sendJson(res, 404, { error: { message: `Unknown route: ${method} ${reqUrl.pathname}` } });
+    } catch (err) {
+      if (!res.headersSent && !res.writableEnded) {
+        sendJson(res, 500, {
+          error: { message: (err as Error).message || "Internal gateway error" },
+        });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
   });
 
   await new Promise<void>((resolve, reject) => {

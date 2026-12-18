@@ -70,7 +70,12 @@ import {
 } from "@/lib/modelHealthAndFallback";
 import { evaluateQuotaShield } from "@/lib/quotaShield";
 import { computeQuotaSnapshot, useProviderQuotaStore } from "@/lib/providerQuota";
-import { findCachedResponse, isPromptCacheable, useResponseCacheStore } from "@/lib/responseCache";
+import {
+  findCachedResponse,
+  hashCacheContext,
+  isPromptCacheable,
+  useResponseCacheStore,
+} from "@/lib/responseCache";
 import { runSpeculativeRace, type RaceStreamSink } from "@/lib/turboRace";
 import { getMode, type ModeId } from "@/lib/modes";
 import { smartAutoRoute } from "@/lib/autoRoute";
@@ -159,20 +164,6 @@ export function ChatApp() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isAutoScrollActiveRef = useRef(true);
-  const handleSendRef = useRef<
-    | ((
-        content: string,
-        opts?: {
-          images?: MessageImage[];
-          files?: MessageFile[];
-          webSearch?: boolean;
-          tools?: boolean;
-          auto?: boolean;
-          mode?: ModeId;
-        },
-      ) => Promise<void>)
-    | null
-  >(null);
 
   // Cancel active stream on unmount
   useEffect(() => {
@@ -232,11 +223,29 @@ export function ChatApp() {
     url.searchParams.delete("ask");
     window.history.replaceState({}, "", url.toString());
     const text = ask.slice(0, 20_000);
-    setTimeout(() => {
+    let cancelled = false;
+    const applyAsk = () => {
+      if (cancelled) return;
       useChatStore.getState().createConversation();
       setDraftPrompt(text);
       toast.info("Text from a link was added to the message box. Review it before sending.");
-    }, 50);
+    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsub: (() => void) | null = null;
+    if (useChatStore.persist.hasHydrated()) {
+      timer = setTimeout(applyAsk, 50);
+    } else {
+      unsub = useChatStore.persist.onFinishHydration(() => {
+        unsub?.();
+        unsub = null;
+        timer = setTimeout(applyAsk, 50);
+      });
+    }
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      unsub?.();
+    };
   }, []);
 
   const messages = useMemo(() => active?.messages ?? [], [active?.messages]);
@@ -353,7 +362,9 @@ export function ChatApp() {
     abortRef.current = ctrl;
 
     // Compose the effective system prompt: agent → user override → memory → mode preset
-    const modeDef = getMode(activeMode ?? mode ?? agent?.mode);
+    const resolvedMode: ModeId | undefined =
+      activeMode && activeMode !== "default" ? activeMode : mode !== "default" ? mode : agent?.mode;
+    const modeDef = getMode(resolvedMode);
     const parts: string[] = [];
     if (agent?.systemPrompt) parts.push(agent.systemPrompt);
     const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
@@ -405,7 +416,7 @@ export function ChatApp() {
     const finalTemp =
       conv.temperature ??
       agent?.temperature ??
-      (activeMode || mode ? modeDef.temperature : defaultTemperature);
+      (resolvedMode && resolvedMode !== "default" ? modeDef.temperature : defaultTemperature);
 
     const defaultSink: RaceStreamSink = {
       onDelta: (chunk) => appendToMessage(conversationId, assistantId, chunk),
@@ -492,9 +503,16 @@ export function ChatApp() {
         if (freshSummary) setRollingSummary(conversationId, freshSummary);
       }
 
+      const cacheContextKey = hashCacheContext([
+        finalSystem ?? "",
+        resolvedMode ?? mode,
+        conv.agentId ?? "",
+        finalTemp,
+      ]);
       const cacheEligible = isPromptCacheable({
         prompt: lastUserMsg?.content ?? "",
         historyLength: history.length,
+        isTemporary: Boolean(conv.isTemporary),
         hasImages: hasMediaOrFiles,
         hasFiles: hasMediaOrFiles,
         webSearch: Boolean(searchContext),
@@ -506,7 +524,10 @@ export function ChatApp() {
       });
 
       if (semanticCacheEnabled && cacheEligible && lastUserMsg?.content) {
-        const hit = findCachedResponse(lastUserMsg.content);
+        const hit = findCachedResponse(lastUserMsg.content, {
+          modelId: m.id,
+          contextKey: cacheContextKey,
+        });
         if (hit) {
           updateMessage(conversationId, assistantId, {
             content: hit.entry.content,
@@ -792,6 +813,7 @@ export function ChatApp() {
         isPromptCacheable({
           prompt: lastUserMsg.content,
           historyLength: history.length,
+          isTemporary: Boolean(conv.isTemporary),
           hasImages: hasMediaOrFiles,
           hasFiles: hasMediaOrFiles,
           webSearch: Boolean(searchContext),
@@ -806,6 +828,7 @@ export function ChatApp() {
           content: finalMsg.content,
           modelId: activeModel.id,
           modelLabel: activeModel.label,
+          contextKey: cacheContextKey,
         });
       }
       void logUsage({
@@ -863,7 +886,12 @@ export function ChatApp() {
             apiKeys,
             signal: ctrl.signal,
           }).then((verdict) => {
-            if (!ctrl.signal.aborted) {
+            if (ctrl.signal.aborted) return;
+            const stillExists = useChatStore
+              .getState()
+              .conversations.find((c) => c.id === conversationId)
+              ?.messages.some((mm) => mm.id === assistantId);
+            if (stillExists) {
               updateMessage(conversationId, assistantId, { verification: verdict });
             }
           });
@@ -960,9 +988,6 @@ export function ChatApp() {
       toast.info(nextPlan ? "Plan Mode enabled (read-only)" : "Plan Mode disabled");
       return;
     }
-    if (planSlashMatch && !planMode) {
-      setPlanMode(true);
-    }
     const effectivePlanMode = Boolean(planSlashMatch || (opts.planMode ?? planMode));
 
     // Progressive-disclosure Skill selection (explicit `/<skill-slug>` or keyword-triggered, max 2).
@@ -1048,6 +1073,8 @@ export function ChatApp() {
         toast.error(r.error);
       }
     }
+    // Re-check streaming guard after async auto-route / web search so rapid double-clicks don't race.
+    if (abortRef.current) return;
 
     await runCompletion(
       active.id,
@@ -1072,7 +1099,6 @@ export function ChatApp() {
       celebrateOnce("first-image");
     }
   };
-  handleSendRef.current = handleSend;
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -1084,6 +1110,7 @@ export function ChatApp() {
   runCompletionRef.current = runCompletion;
 
   const handleRegenerate = useCallback(async () => {
+    if (abortRef.current) return;
     const state = useChatStore.getState();
     const curActive = state.conversations.find((c) => c.id === state.activeId);
     if (!curActive) return;
@@ -1108,12 +1135,21 @@ export function ChatApp() {
       useResponseCacheStore.getState().invalidatePrompt(prevUserMsg.content);
     }
     const { skillsContext } = buildSkillRuntimeContext(prevUserMsg?.content ?? "");
+    const existingSearchContext = oldAssistant.citations?.length
+      ? formatSearchContext(
+          oldAssistant.citations.map((c) => ({
+            title: c.title,
+            url: c.url,
+            snippet: c.snippet ?? "",
+          })),
+        )
+      : undefined;
     truncateAfter(curActive.id, oldAssistant.id);
     const fresh = useChatStore.getState().conversations.find((c) => c.id === curActive.id);
     await runCompletionRef.current(
       curActive.id,
       fresh?.messages.slice(0, -1) ?? newHistory,
-      undefined,
+      existingSearchContext,
       oldAssistant.citations,
       useLocalWorkspaceStore.getState().isConnected || undefined,
       undefined,
@@ -1272,12 +1308,21 @@ export function ChatApp() {
           sidebarOpen ? "w-[260px]" : "w-0"
         } overflow-hidden`}
       >
-        <Sidebar onClose={() => setSidebarOpen(false)} />
+        <Sidebar
+          onClose={() => setSidebarOpen(false)}
+          onOpenSearch={() => setSearchDialogOpen(true)}
+        />
       </div>
 
       <Sheet open={mobileSidebar} onOpenChange={setMobileSidebar}>
         <SheetContent side="left" className="w-[86vw] max-w-[320px] bg-sidebar p-0">
-          <Sidebar onClose={() => setMobileSidebar(false)} />
+          <Sidebar
+            onClose={() => setMobileSidebar(false)}
+            onOpenSearch={() => {
+              setMobileSidebar(false);
+              setSearchDialogOpen(true);
+            }}
+          />
         </SheetContent>
       </Sheet>
 
@@ -1426,7 +1471,13 @@ export function ChatApp() {
                           }
                           onFollowUp={
                             m.role === "assistant" && i === messages.length - 1
-                              ? (prompt) => void handleSend(prompt)
+                              ? (prompt) =>
+                                  void handleSend(prompt, {
+                                    tools:
+                                      useLocalWorkspaceStore.getState().isConnected || undefined,
+                                    auto,
+                                    mode,
+                                  })
                               : undefined
                           }
                           onApprovePlan={

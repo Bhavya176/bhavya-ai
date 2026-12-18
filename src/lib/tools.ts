@@ -582,7 +582,10 @@ export async function executeTool(
     try {
       const fn = new Function("Math", `"use strict"; return (${expr});`);
       const v = fn(Math);
-      const out = typeof v === "number" && Number.isFinite(v) ? String(v) : JSON.stringify(v);
+      if (typeof v === "number" && !Number.isFinite(v)) {
+        return { ok: false, output: `Result is not a finite number (${String(v)}).` };
+      }
+      const out = typeof v === "number" ? String(v) : JSON.stringify(v);
       return { ok: true, output: out, display: `= ${out}` };
     } catch (e) {
       return { ok: false, output: `Error: ${(e as Error).message}` };
@@ -636,14 +639,19 @@ export async function executeTool(
           output: `Image generation failed: ${(j as { error?: string }).error || resp.status}`,
         };
       }
-      const j = (await resp.json()) as { b64_json?: string };
+      const j = (await resp.json()) as { b64_json?: string; mimeType?: string };
       if (!j.b64_json) return { ok: false, output: "Image generation returned no data." };
-      const dataUrl = `data:image/png;base64,${j.b64_json}`;
+      const mimeType =
+        typeof j.mimeType === "string" && /^image\/(png|jpeg|jpg|webp|gif)$/i.test(j.mimeType)
+          ? j.mimeType
+          : "image/png";
+      const ext = mimeType.split("/")[1]?.replace("jpeg", "jpg") || "png";
+      const dataUrl = `data:${mimeType};base64,${j.b64_json}`;
       return {
         ok: true,
         output: `Image generated successfully for prompt: "${prompt}". It is displayed to the user — do not describe it again unless asked.`,
         display: `🎨 generated image`,
-        images: [{ dataUrl, mimeType: "image/png", name: "generated.png" }],
+        images: [{ dataUrl, mimeType, name: `generated.${ext}` }],
       };
     } catch (e) {
       if ((e as Error).name === "AbortError" || signal?.aborted) {
@@ -869,10 +877,15 @@ export async function executeTool(
 
   if (name === "patch_local_file") {
     const filePath = String(args.path || "").trim();
-    const target = typeof args.target === "string" ? args.target : "";
-    const replacement = typeof args.replacement === "string" ? args.replacement : "";
     if (!filePath) return { ok: false, output: "Missing 'path'." };
-    if (!target) return { ok: false, output: "Missing 'target' string to replace." };
+    if (typeof args.target !== "string" || !args.target) {
+      return { ok: false, output: "Missing 'target' string to replace." };
+    }
+    if (typeof args.replacement !== "string") {
+      return { ok: false, output: "Missing or non-string 'replacement' argument." };
+    }
+    const target = args.target;
+    const replacement = args.replacement;
     const store = useLocalWorkspaceStore.getState();
     if (!store.isConnected || !store.handle) {
       return {
@@ -910,8 +923,11 @@ export async function executeTool(
 
   if (name === "write_local_file") {
     const filePath = String(args.path || "").trim();
-    const content = typeof args.content === "string" ? args.content : "";
     if (!filePath) return { ok: false, output: "Missing 'path'." };
+    if (typeof args.content !== "string") {
+      return { ok: false, output: "Missing or non-string 'content' argument." };
+    }
+    const content = args.content;
     const store = useLocalWorkspaceStore.getState();
     if (!store.isConnected || !store.handle) {
       return {

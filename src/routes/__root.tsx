@@ -126,6 +126,8 @@ function RootShell({ children }: { children: React.ReactNode }) {
 }
 
 function RootComponent() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const hideAppPrompts = pathname === "/auth" || pathname.startsWith("/share/");
   return (
     <AuthProvider>
       <ThemeBridge />
@@ -133,8 +135,12 @@ function RootComponent() {
       <RouteFade>
         <Outlet />
       </RouteFade>
-      <InstallPrompt />
-      <OnboardingTour />
+      {!hideAppPrompts && (
+        <>
+          <InstallPrompt />
+          <OnboardingTour />
+        </>
+      )}
       <Toaster richColors position="top-center" />
     </AuthProvider>
   );

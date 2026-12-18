@@ -262,18 +262,14 @@ export function timingSafeEqualString(a: string, b: string): boolean {
  */
 export function redactUpstreamDetail(raw: string, max = 200): string {
   return raw
-    .replace(/bearer\s+[a-z0-9_.-]+/gi, "Bearer [REDACTED]")
+    .replace(/bearer\s+[^\s"',;]+/gi, "Bearer [REDACTED]")
     .replace(/(key|token|secret)=[^&\s"']+/gi, "$1=[REDACTED]")
-    .replace(/\b(sk|gsk|nvapi|AIza)[-_A-Za-z0-9]{8,}/g, "[REDACTED]")
+    .replace(
+      /("(?:api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password|x-goog-api-key|x-api-key)"\s*:\s*")([^"]+)(")/gi,
+      "$1[REDACTED]$3",
+    )
+    .replace(/\b(x-(?:goog-)?api-key\s*:\s*)[^\s"',;]+/gi, "$1[REDACTED]")
+    .replace(/\b(sk|gsk|nvapi|AIza|ghp|gho|ghs|github_pat|hf|r8)[-_A-Za-z0-9]{8,}/g, "[REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
     .slice(0, max);
-}
-
-/**
- * Reads the caller's own provider key from `x-user-api-key`, rejecting values
- * that are too long or contain characters no provider key uses (newlines,
- * spaces, quotes) so they can't be smuggled into upstream headers.
- */
-export function readUserApiKey(request: Request): string {
-  const raw = request.headers.get("x-user-api-key")?.trim() || "";
-  return raw.length <= 500 && /^[\w\-.:+=/]+$/.test(raw) ? raw : "";
 }

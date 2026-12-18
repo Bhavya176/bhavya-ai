@@ -39,16 +39,19 @@ export function loadRepoInstructions(cwd: string): string | null {
 export function loadWorkspaceSkills(cwd: string): SkillDef[] {
   const discovered: SkillDef[] = [];
   for (const relDir of WORKSPACE_SKILL_DIRS) {
+    if (discovered.length >= 25) break;
     const absDir = path.join(cwd, relDir);
     try {
       if (!fs.existsSync(absDir)) continue;
       const entries = fs.readdirSync(absDir, { withFileTypes: true });
       for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
+        if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
         const skillPath = path.join(absDir, entry.name, "SKILL.md");
         if (!fs.existsSync(skillPath)) continue;
-        const stat = fs.statSync(skillPath);
-        if (!stat.isFile() || stat.size === 0 || stat.size > 32_000) continue;
+        const lstat = fs.lstatSync(skillPath);
+        if (!lstat.isFile() || lstat.isSymbolicLink() || lstat.size === 0 || lstat.size > 32_000) {
+          continue;
+        }
         const raw = fs.readFileSync(skillPath, "utf8");
         const parsed = parseSkillMarkdown(raw, {
           path: `${relDir}/${entry.name}/SKILL.md`,

@@ -96,6 +96,10 @@ export async function runSpeculativeRace<T>(
   let winner: "primary" | "hedge" | null = null;
   let hedgeStarted = false;
   let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+  let resolveHedgeNeeded: (() => void) | null = null;
+  const hedgeNeededPromise = new Promise<{ kind: "hedge_needed" }>((resolve) => {
+    resolveHedgeNeeded = () => resolve({ kind: "hedge_needed" });
+  });
   const primaryBuffer: BufferedEvent[] = [];
   const hedgeBuffer: BufferedEvent[] = [];
 
@@ -163,6 +167,8 @@ export async function runSpeculativeRace<T>(
     hedgeStarted = true;
     clearTimer();
     hedgePromise = runAttempt(hedgeModel, hedgeCtrl.signal, makeSink("hedge"));
+    resolveHedgeNeeded?.();
+    resolveHedgeNeeded = null;
   };
 
   hedgeTimer = setTimeout(startHedge, hedgeDelayMs);
@@ -173,15 +179,7 @@ export async function runSpeculativeRace<T>(
     // Fast path: if primary finishes cleanly or errors before hedge starts, handle cleanly
     const primaryOutcome = await Promise.race([
       primaryPromise.then((res) => ({ kind: "primary_done" as const, res })),
-      new Promise<{ kind: "hedge_needed" }>((resolve) => {
-        const poll = setInterval(() => {
-          if (hedgeStarted || winner !== null) {
-            clearInterval(poll);
-            resolve({ kind: "hedge_needed" });
-          }
-        }, 25);
-        primaryPromise.finally(() => clearInterval(poll));
-      }),
+      hedgeNeededPromise,
     ]);
 
     if (primaryOutcome.kind === "primary_done") {
@@ -230,40 +228,58 @@ export async function runSpeculativeRace<T>(
 
     // Both primary and hedge are now in flight (or winner already locked)
     const hedgeP = hedgePromise!;
-    const settled = await Promise.all([
-      primaryPromise.catch((e) => ({ __err: e }) as unknown as T),
-      hedgeP.catch((e) => ({ __err: e }) as unknown as T),
+    type SettledAttempt = { ok: true; value: T } | { ok: false; error: unknown };
+    const [pSettled, hSettled] = await Promise.all([
+      primaryPromise.then(
+        (value): SettledAttempt => ({ ok: true, value }),
+        (error): SettledAttempt => ({ ok: false, error }),
+      ),
+      hedgeP.then(
+        (value): SettledAttempt => ({ ok: true, value }),
+        (error): SettledAttempt => ({ ok: false, error }),
+      ),
     ]);
-    const [pRes, hRes] = settled;
 
-    if (winner === "hedge") {
+    if (winner === "hedge" && hSettled.ok) {
       return {
         winner: "hedge",
         model: hedgeModel,
-        result: hRes,
+        result: hSettled.value,
         raced: true,
         racedFrom: primaryModel,
       };
     }
-    if (winner === "primary") {
+    if (winner === "primary" && pSettled.ok) {
       return {
         winner: "primary",
         model: primaryModel,
-        result: pRes,
+        result: pSettled.value,
         raced: true,
       };
     }
-    if (isOk(hRes)) {
+    if (hSettled.ok && isOk(hSettled.value)) {
       declareWinner("hedge");
       return {
         winner: "hedge",
         model: hedgeModel,
-        result: hRes,
+        result: hSettled.value,
         raced: true,
         racedFrom: primaryModel,
       };
     }
-    return { winner: "primary", model: primaryModel, result: pRes, raced: true };
+    if (pSettled.ok) {
+      return { winner: "primary", model: primaryModel, result: pSettled.value, raced: true };
+    }
+    if (hSettled.ok) {
+      return {
+        winner: "hedge",
+        model: hedgeModel,
+        result: hSettled.value,
+        raced: true,
+        racedFrom: primaryModel,
+      };
+    }
+    throw pSettled.error ?? hSettled.error;
   } finally {
     clearTimer();
     parentSignal?.removeEventListener("abort", onParentAbort);

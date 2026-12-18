@@ -69,8 +69,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         await chrome.sidePanel.open({ windowId: tab.windowId });
         return;
       } catch {
-        /* fallback to web app */
+        // Falling back to web app tab: clear stale pending prompt.
+        await chrome.storage.local.remove(["pending"]);
       }
+    } else {
+      await chrome.storage.local.remove(["pending"]);
     }
   }
 
@@ -81,8 +84,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         await chrome.action.openPopup();
         return;
       } catch {
-        /* fallback to new tab */
+        // Falling back to new tab: clear stale pending prompt.
+        await chrome.storage.local.remove(["pending"]);
       }
+    } else {
+      await chrome.storage.local.remove(["pending"]);
     }
   }
 

@@ -114,14 +114,25 @@ export const MessageItem = memo(function MessageItem({
     let rawReasoning = message.reasoning || "";
 
     if (rawContent.includes("<think>")) {
-      const match = rawContent.match(/<think>([\s\S]*?)<\/think>/i);
-      if (match) {
-        if (!rawReasoning) rawReasoning = match[1].trim();
+      const blocks: string[] = [];
+      const re = /<think>([\s\S]*?)<\/think>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(rawContent)) !== null) {
+        if (m[1]?.trim()) blocks.push(m[1].trim());
+      }
+      if (blocks.length > 0) {
+        if (!rawReasoning) rawReasoning = blocks.join("\n\n");
         rawContent = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-      } else if (rawContent.startsWith("<think>")) {
-        const thinkBody = rawContent.replace(/^<think>/i, "");
-        if (!rawReasoning) rawReasoning = thinkBody.trim();
-        rawContent = "";
+      }
+      // Handle an unclosed trailing <think> block during streaming
+      const openIdx = rawContent.search(/<think>/i);
+      if (openIdx !== -1) {
+        const tail = rawContent
+          .slice(openIdx)
+          .replace(/^<think>/i, "")
+          .trim();
+        if (tail && !rawReasoning) rawReasoning = tail;
+        rawContent = rawContent.slice(0, openIdx).trim();
       }
     }
 
@@ -186,35 +197,52 @@ export const MessageItem = memo(function MessageItem({
     setSideQuestion("");
 
     let acc = "";
-    const res = await streamChat({
-      provider: target.provider,
-      modelId: target.modelId,
-      systemPrompt:
-        "Answer the user's quick side question concisely using ONLY the provided reference message context. Keep it focused and under 180 words.",
-      messages: [
-        {
-          id: `side-ctx-${message.id}`,
-          role: "user",
-          content: `Reference answer:\n${cleanContent.slice(0, 4500)}\n\nSide question: ${q}`,
-          createdAt: Date.now(),
+    try {
+      const res = await streamChat({
+        provider: target.provider,
+        modelId: target.modelId,
+        systemPrompt:
+          "Answer the user's quick side question concisely using ONLY the provided reference message context. Keep it focused and under 180 words.",
+        messages: [
+          {
+            id: `side-ctx-${message.id}`,
+            role: "user",
+            content: `Reference answer:\n${cleanContent.slice(0, 4500)}\n\nSide question: ${q}`,
+            createdAt: Date.now(),
+          },
+        ],
+        temperature: 0.3,
+        maxTokens: 500,
+        reasoningEffort: "off",
+        apiKey: apiKeys[target.provider],
+        signal: ctrl.signal,
+        onDelta: (chunk) => {
+          acc += chunk;
+          if (!ctrl.signal.aborted) {
+            setSideAnswer({ question: q, text: acc, loading: true });
+          }
         },
-      ],
-      temperature: 0.3,
-      maxTokens: 500,
-      reasoningEffort: "off",
-      apiKey: apiKeys[target.provider],
-      signal: ctrl.signal,
-      onDelta: (chunk) => {
-        acc += chunk;
-        setSideAnswer({ question: q, text: acc, loading: true });
-      },
-    });
-    if (!ctrl.signal.aborted) {
-      setSideAnswer({
-        question: q,
-        text: res.ok ? acc || "No response." : `⚠️ ${res.error || "Side ask failed"}`,
-        loading: false,
       });
+      if (!ctrl.signal.aborted) {
+        setSideAnswer({
+          question: q,
+          text: res.ok ? acc || "No response." : `⚠️ ${res.error || "Side ask failed"}`,
+          loading: false,
+        });
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        setSideAnswer({
+          question: q,
+          text: `⚠️ ${(err as Error).message || "Side ask failed"}`,
+          loading: false,
+        });
+      }
+    } finally {
+      if (sideAbortRef.current === ctrl) {
+        sideAbortRef.current = null;
+        setSideAnswer((prev) => (prev && prev.loading ? { ...prev, loading: false } : prev));
+      }
     }
   };
 
@@ -377,12 +405,14 @@ export const MessageItem = memo(function MessageItem({
                   "mt-2.5 flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]",
                   message.verification.status === "caution"
                     ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                    : message.verification.status === "checking"
+                    : message.verification.status === "checking" ||
+                        message.verification.status === "error"
                       ? "border-border/60 bg-muted/40 text-muted-foreground"
                       : "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
                 )}
               >
-                {message.verification.status === "caution" ? (
+                {message.verification.status === "caution" ||
+                message.verification.status === "error" ? (
                   <ShieldAlert className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                 ) : message.verification.status === "checking" ? (
                   <Loader2 className="h-3.5 w-3.5 mt-0.5 shrink-0 animate-spin" />
@@ -395,7 +425,9 @@ export const MessageItem = memo(function MessageItem({
                       ? `Cross-checking with ${message.verification.verifierLabel}`
                       : message.verification.status === "caution"
                         ? `Note from ${message.verification.verifierLabel}: `
-                        : `Verified by ${message.verification.verifierLabel}: `}
+                        : message.verification.status === "error"
+                          ? `Verification unavailable (${message.verification.verifierLabel}): `
+                          : `Verified by ${message.verification.verifierLabel}: `}
                   </span>
                   {message.verification.status !== "checking" && (
                     <span>{message.verification.summary}</span>

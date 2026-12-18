@@ -5,7 +5,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getClientIp } from "@/lib/serverRateLimit";
 import { isBlockedHost, resolveHostIsPublic } from "@/lib/ssrfGuard";
-import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import { jsonResponse, rateLimitResponse, readTextWithLimit, requireApiAuth } from "@/lib/http";
 
 function decodeEntities(s: string): string {
   return s
@@ -50,26 +50,6 @@ function htmlToText(html: string): { title: string; description: string; text: s
   return { title, description, text };
 }
 
-async function readTextLimited(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let text = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) throw new Error("Response too large");
-      text += decoder.decode(value, { stream: true });
-    }
-    return text + decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 export const Route = createFileRoute("/api/fetch-url")({
   server: {
     handlers: {
@@ -89,9 +69,11 @@ export const Route = createFileRoute("/api/fetch-url")({
           "Webpage fetch rate limit reached",
         );
         if (blocked) return blocked;
-        let body: { url?: string; maxChars?: number };
+        let body: { url?: string; maxChars?: unknown };
         try {
-          body = await request.json();
+          const limitedBody = await readTextWithLimit(request, 8_000);
+          if (!limitedBody.ok) return jsonResponse({ error: "Request body too large" }, 413);
+          body = JSON.parse(limitedBody.text) as { url?: string; maxChars?: unknown };
         } catch {
           return jsonResponse({ error: "Invalid JSON" }, 400);
         }
@@ -135,8 +117,17 @@ export const Route = createFileRoute("/api/fetch-url")({
           );
         }
 
-        const maxChars = Math.max(500, Math.min(20000, body.maxChars ?? 8000));
+        const parsedMax = Number(body.maxChars);
+        const maxChars = Math.max(
+          500,
+          Math.min(
+            20000,
+            Number.isFinite(parsedMax) && parsedMax > 0 ? Math.floor(parsedMax) : 8000,
+          ),
+        );
         const controller = new AbortController();
+        const onOuterAbort = () => controller.abort(request.signal.reason);
+        request.signal.addEventListener("abort", onOuterAbort, { once: true });
         const timeout = setTimeout(() => controller.abort(), 15000);
 
         try {
@@ -164,10 +155,14 @@ export const Route = createFileRoute("/api/fetch-url")({
           const isHtml = /text\/html|application\/xhtml/i.test(ctype);
           const isText = /text\//i.test(ctype) || /json|xml/i.test(ctype);
           if (!isHtml && !isText) {
-            return jsonResponse({ error: `Unsupported content-type: ${ctype}` }, 415);
+            return jsonResponse({ error: "Unsupported content-type" }, 415);
           }
 
-          const rawText = await readTextLimited(resp, 1_000_000);
+          const limitedResp = await readTextWithLimit(resp, 1_000_000);
+          if (!limitedResp.ok) {
+            return jsonResponse({ error: "Response exceeded 1 MB size limit" }, 502);
+          }
+          const rawText = limitedResp.text;
           if (isHtml) {
             const { title, description, text } = htmlToText(rawText);
             return jsonResponse({
@@ -186,10 +181,12 @@ export const Route = createFileRoute("/api/fetch-url")({
             truncated: rawText.length > maxChars,
           });
         } catch (err) {
+          if (request.signal.aborted) return new Response(null, { status: 499 });
           console.error("[fetch-url] error:", err);
           return jsonResponse({ error: "Fetch failed" }, 502);
         } finally {
           clearTimeout(timeout);
+          request.signal.removeEventListener("abort", onOuterAbort);
         }
       },
     },

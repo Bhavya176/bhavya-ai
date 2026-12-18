@@ -112,28 +112,36 @@ ${c.cyan}${c.bold}╔═══════════════════�
   );
 }
 
-function promptPassword(promptText: string): Promise<string> {
+function promptPassword(promptText: string, rl?: readline.Interface): Promise<string> {
   return new Promise((resolve) => {
+    rl?.pause();
     process.stdout.write(promptText);
     const stdin = process.stdin;
     const isTTY = Boolean(stdin.isTTY);
+    const wasRaw = isTTY ? stdin.isRaw : false;
     if (isTTY) stdin.setRawMode(true);
     stdin.resume();
     let pass = "";
+
+    const cleanup = () => {
+      if (isTTY) stdin.setRawMode(wasRaw);
+      stdin.removeListener("data", onData);
+      rl?.resume();
+    };
 
     const onData = (chunk: Buffer) => {
       const str = chunk.toString();
       for (const char of str) {
         if (char === "\r" || char === "\n" || char === "\u0004") {
-          if (isTTY) stdin.setRawMode(false);
-          stdin.pause();
-          stdin.removeListener("data", onData);
+          cleanup();
           process.stdout.write("\n");
           resolve(pass);
           return;
         } else if (char === "\u0003") {
-          // Ctrl+C
-          process.exit(1);
+          // Ctrl+C: restore terminal mode before exiting
+          cleanup();
+          process.stdout.write("\n");
+          process.exit(130);
         } else if (char === "\u007f" || char === "\b") {
           // Backspace
           if (pass.length > 0) {
@@ -160,7 +168,7 @@ async function handleInteractiveLogin(rl: readline.Interface): Promise<boolean> 
       console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
       return false;
     }
-    password = await promptPassword(`${c.cyan}Password:${c.reset} `);
+    password = await promptPassword(`${c.cyan}Password:${c.reset} `, rl);
     if (!password) {
       console.log(`${c.yellow}Login cancelled.${c.reset}\n`);
       return false;
@@ -172,7 +180,7 @@ async function handleInteractiveLogin(rl: readline.Interface): Promise<boolean> 
   console.log(`${c.dim}Authenticating with Bhavya AI and pulling cloud API keys...${c.reset}`);
   const result = await loginWithSupabase(email, password, async () => {
     try {
-      const pass = await promptPassword(`${c.cyan}E2EE Vault Passphrase:${c.reset} `);
+      const pass = await promptPassword(`${c.cyan}E2EE Vault Passphrase:${c.reset} `, rl);
       return pass || null;
     } catch {
       return null;
@@ -250,10 +258,10 @@ export function extractCliFlags(rawArgs: string[]): ParsedCliFlags {
       continueSession = true;
     } else if (a.startsWith("--port=")) {
       const n = Number(a.slice("--port=".length));
-      if (Number.isFinite(n) && n > 0) port = n;
+      if (Number.isInteger(n) && n >= 1 && n <= 65535) port = n;
     } else if (a === "--port" && rawArgs[i + 1]) {
       const n = Number(rawArgs[++i]);
-      if (Number.isFinite(n) && n > 0) port = n;
+      if (Number.isInteger(n) && n >= 1 && n <= 65535) port = n;
     } else if (a.startsWith("--token=")) {
       token = a.slice("--token=".length).trim() || undefined;
       tokenFromArgv = true;
@@ -483,19 +491,23 @@ export async function main() {
   let sessionId = newSessionId();
   const fmt = (n: number) => n.toLocaleString("en-US");
   /** Runs one turn with streaming output, then prints a footer with time and tokens. */
-  const runAndPrint = async (prompt: string): Promise<void> => {
+  const runAndPrint = async (prompt: string, turnOpts?: { planMode?: boolean }): Promise<void> => {
     const start = Date.now();
     stepText = "";
     midLine = false;
-    const response = await session.runTurn(prompt, onStatus, onText);
+    const response = await session.runTurn(prompt, onStatus, {
+      onText,
+      planMode: turnOpts?.planMode,
+    });
     if (midLine) process.stdout.write("\n");
     midLine = false;
     // Text that did not stream (step-limit notice, empty reply) is printed here.
     if (!stepText.trim()) console.log(escapeForTerminalOutput(response));
     const u = session.lastTurnUsage;
     const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+    const planLabel = (turnOpts?.planMode ?? session.planMode) ? " · plan mode" : "";
     console.log(
-      `${c.dim}── ${elapsed}s · ${u.estimated ? "~" : ""}${fmt(u.prompt)} in / ${fmt(u.completion)} out tokens${u.cached ? ` (${fmt(u.cached)} cached)` : ""} · ${u.requests} request(s)${session.planMode ? " · plan mode" : ""}${c.reset}\n`,
+      `${c.dim}── ${elapsed}s · ${u.estimated ? "~" : ""}${fmt(u.prompt)} in / ${fmt(u.completion)} out tokens${u.cached ? ` (${fmt(u.cached)} cached)` : ""} · ${u.requests} request(s)${planLabel}${c.reset}\n`,
     );
     try {
       saveSession(cwd, sessionId, session.getHistory());
@@ -1035,19 +1047,19 @@ Usage: ${c.cyan}/provider groq${c.reset}
           continue;
         }
       } else {
-        // Check if user passed a list number (e.g. /model 4)
-        const num = parseInt(arg, 10);
-        if (!isNaN(num) && num >= 1 && num <= POPULAR_CLI_MODELS.length) {
+        // Check if user passed an exact list number (e.g. /model 4)
+        const num = /^\d+$/.test(arg.trim()) ? Number(arg.trim()) : NaN;
+        if (Number.isInteger(num) && num >= 1 && num <= POPULAR_CLI_MODELS.length) {
           targetModel = POPULAR_CLI_MODELS[num - 1];
         } else {
           const query = arg.toLowerCase();
-          targetModel = POPULAR_CLI_MODELS.find(
-            (m) =>
-              m.id.toLowerCase() === query ||
-              m.label.toLowerCase() === query ||
-              m.id.toLowerCase().includes(query) ||
-              m.label.toLowerCase().includes(query),
-          );
+          targetModel =
+            POPULAR_CLI_MODELS.find(
+              (m) => m.id.toLowerCase() === query || m.label.toLowerCase() === query,
+            ) ??
+            POPULAR_CLI_MODELS.find(
+              (m) => m.id.toLowerCase().includes(query) || m.label.toLowerCase().includes(query),
+            );
         }
       }
 
@@ -1078,6 +1090,7 @@ Usage: ${c.cyan}/provider groq${c.reset}
       continue;
     }
 
+    let oneOffPlanMode: boolean | undefined;
     if (activeInput === "/plan" || activeInput.startsWith("/plan ")) {
       const task = activeInput.slice(5).trim();
       if (!task) {
@@ -1089,8 +1102,8 @@ Usage: ${c.cyan}/provider groq${c.reset}
         );
         continue;
       }
-      // One-off /plan <task> enables read-only Plan Mode cleanly for that task
-      session.setPlanMode(true);
+      // One-off /plan <task> uses read-only Plan Mode for this turn only
+      oneOffPlanMode = true;
       activeInput = task;
     }
 
@@ -1215,6 +1228,11 @@ ${c.bold}Context now:${c.reset}         ~${fmt(session.estimateContextTokens())}
     if (activeInput === "/compact") {
       try {
         console.log(`${c.green}${await session.compact(onStatus)}${c.reset}\n`);
+        try {
+          saveSession(cwd, sessionId, session.getHistory());
+        } catch {
+          /* saving is best-effort */
+        }
       } catch (err) {
         console.log(
           `${c.red}Compact failed: ${escapeForTerminal((err as Error).message)}${c.reset}\n`,
@@ -1237,7 +1255,7 @@ ${c.bold}Context now:${c.reset}         ~${fmt(session.estimateContextTokens())}
     }
 
     if (activeInput === "/undo") {
-      console.log(`${c.green}${escapeForTerminal(undoLastFileChange())}${c.reset}\n`);
+      console.log(`${c.green}${escapeForTerminal(undoLastFileChange(cwd))}${c.reset}\n`);
       continue;
     }
 
@@ -1297,7 +1315,7 @@ ${c.bold}Context now:${c.reset}         ~${fmt(session.estimateContextTokens())}
 
     try {
       console.log("");
-      await runAndPrint(turnPrompt);
+      await runAndPrint(turnPrompt, oneOffPlanMode ? { planMode: true } : undefined);
     } catch (err: unknown) {
       console.error(`\n${c.red}Error: ${(err as Error).message}${c.reset}\n`);
     }
@@ -1307,7 +1325,7 @@ ${c.bold}Context now:${c.reset}         ~${fmt(session.estimateContextTokens())}
   rl.close();
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]).includes("cli/index")) {
+if (process.argv[1] && path.resolve(process.argv[1]).includes(path.join("cli", "index"))) {
   main().catch((err) => {
     console.error(err);
     process.exit(1);

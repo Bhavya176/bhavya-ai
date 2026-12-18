@@ -214,6 +214,10 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
     }, BRIDGE_AUTH_TIMEOUT_MS);
     authTimer.unref?.();
     socket.on("close", () => clearTimeout(authTimer));
+    socket.on("error", () => {
+      clearTimeout(authTimer);
+      socket.destroy();
+    });
 
     const failAuth = () => {
       authLimiter.recordFailure(clientId);
@@ -331,6 +335,7 @@ export function startBridgeServer(opts: BridgeServerOptions): Promise<{
         token,
         close: () =>
           new Promise<void>((resClose) => {
+            server.closeAllConnections?.();
             server.close(() => resClose());
           }),
       });

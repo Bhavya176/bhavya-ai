@@ -48,8 +48,31 @@ export function parseNumericHostToIPv4(host: string): number[] | null {
     }
   }
   const parts = host.split(".");
-  if (parts.length === 4 && parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))) {
-    return parts.map(parseIPv4Label);
+  if (
+    parts.length >= 2 &&
+    parts.length <= 4 &&
+    parts.every((p) => /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*|0)$/.test(p))
+  ) {
+    const nums = parts.map(parseIPv4Label);
+    if (parts.length === 4 && nums.every((n) => n >= 0 && n <= 255)) {
+      return nums;
+    }
+    // Expand POSIX inet_aton shorthand forms: a.b and a.b.c
+    const last = nums[nums.length - 1];
+    if (parts.length === 2 && nums[0] >= 0 && nums[0] <= 255 && last >= 0 && last <= 0xffffff) {
+      return [nums[0], (last >>> 16) & 255, (last >>> 8) & 255, last & 255];
+    }
+    if (
+      parts.length === 3 &&
+      nums[0] >= 0 &&
+      nums[0] <= 255 &&
+      nums[1] >= 0 &&
+      nums[1] <= 255 &&
+      last >= 0 &&
+      last <= 0xffff
+    ) {
+      return [nums[0], nums[1], (last >>> 8) & 255, last & 255];
+    }
   }
   return null;
 }
@@ -316,8 +339,11 @@ export function isLoopbackEndpointUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;
   try {
     const parsed = new URL(rawUrl.trim());
-    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    return h === "localhost" || h === "127.0.0.1" || h === "::1";
+    const h = parsed.hostname
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.+$/, "");
+    return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
   } catch {
     return false;
   }

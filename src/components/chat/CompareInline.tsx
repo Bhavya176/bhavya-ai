@@ -166,8 +166,10 @@ export function CompareInline({
     };
 
     await Promise.all([runOne("a", modelA), runOne("b", modelB)]);
-    abortRef.current = null;
-    setPhase("done");
+    if (abortRef.current === ctrl) {
+      abortRef.current = null;
+      setPhase("done");
+    }
   };
 
   const runCouncil = async (cleanPrompt: string, ctrl: AbortController) => {
@@ -269,8 +271,10 @@ export function CompareInline({
       setSynthesisError(synthRes.error || "Chair synthesis failed.");
     }
 
-    abortRef.current = null;
-    setPhase("done");
+    if (abortRef.current === ctrl) {
+      abortRef.current = null;
+      setPhase("done");
+    }
   };
 
   const handleSend = async () => {

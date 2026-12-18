@@ -146,10 +146,10 @@ function selectRelevantMiddleTurns(
     .slice(0, maxItems)
     .sort((a, b) => a.idx - b.idx);
 
-  return chosen.map(({ m }) => {
+  return chosen.map(({ idx, m }) => {
     const clean = (m.content || "").replace(/\s+/g, " ").trim().slice(0, 220);
     const who = m.role === "user" ? "User" : "AI";
-    return `${who} (#${intermediateMessages.indexOf(m) + 1}): "${clean}${clean.length >= 220 ? "…" : ""}"`;
+    return `${who} (#${idx + 1}): "${clean}${clean.length >= 220 ? "…" : ""}"`;
   });
 }
 
@@ -243,7 +243,7 @@ export function optimizeChatContext(
 
   const intermediateSummaryMsg: ChatMessage = {
     id: "_context_summary_",
-    role: "system",
+    role: "user",
     content: summaryParts.join("\n\n"),
     createdAt: Date.now(),
   };

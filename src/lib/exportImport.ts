@@ -226,6 +226,8 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
       {
         ...(rawRecord as unknown as Conversation),
         id: generateUuid(),
+        folderId: undefined,
+        isTemporary: false,
         title: asString(rawRecord.title) || "Imported Chat",
         messages: msgs,
       },
@@ -243,6 +245,8 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
         {
           ...(conversation as unknown as Conversation),
           id: generateUuid(),
+          folderId: undefined,
+          isTemporary: false,
           title: asString(conversation.title) || "Imported Chat",
           messages: msgs,
         },
@@ -337,17 +341,17 @@ export function parseImportedJson(jsonStr: string): Conversation[] {
         : Array.isArray(item.messages)
           ? item.messages
           : [];
-      const messages: ChatMessage[] = rawMsgs.map((message, idx) => {
+      const messages: ChatMessage[] = rawMsgs.map((message) => {
         const m = asRecord(message) ?? {};
         return {
-          id: `claude-msg-${i}-${idx}`,
+          id: generateUuid(),
           role: m.sender === "human" || m.role === "user" ? "user" : "assistant",
           content: asString(m.text) || asString(m.content),
           createdAt: now,
         };
       });
       return {
-        id: `claude-${Date.now()}-${i}`,
+        id: generateUuid(),
         title,
         messages,
         modelId: DEFAULT_MODEL_ID,

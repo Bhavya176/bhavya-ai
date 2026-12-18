@@ -66,4 +66,54 @@ describe("responseCache", () => {
     useResponseCacheStore.getState().invalidatePrompt("How do CSS grid auto-fit columns work");
     expect(findCachedResponse("How do CSS grid auto-fit columns work")).toBeNull();
   });
+
+  it("isolates cache entries by modelId, contextKey, negations, and comparison order", () => {
+    useResponseCacheStore.getState().saveEntry({
+      prompt: "Explain React vs Vue performance tradeoffs",
+      content: "React vs Vue details",
+      modelId: "groq/gpt-oss-120b",
+      modelLabel: "GPT-OSS 120B",
+      contextKey: "ctx-a",
+    });
+    expect(
+      findCachedResponse("Explain React vs Vue performance tradeoffs", {
+        modelId: "gemini/gemini-3.8-flash",
+        contextKey: "ctx-a",
+      }),
+    ).toBeNull();
+    expect(
+      findCachedResponse("Explain React vs Vue performance tradeoffs", {
+        modelId: "groq/gpt-oss-120b",
+        contextKey: "ctx-b",
+      }),
+    ).toBeNull();
+    expect(
+      findCachedResponse("Explain Vue vs React performance tradeoffs", {
+        modelId: "groq/gpt-oss-120b",
+        contextKey: "ctx-a",
+      }),
+    ).toBeNull();
+
+    useResponseCacheStore.getState().saveEntry({
+      prompt: "Should I use global mutable state in this React component",
+      content: "Usually avoid mutable globals.",
+      modelId: "groq/gpt-oss-120b",
+      modelLabel: "GPT-OSS 120B",
+      contextKey: "ctx-a",
+    });
+    expect(
+      findCachedResponse("Should I not use global mutable state in this React component", {
+        modelId: "groq/gpt-oss-120b",
+        contextKey: "ctx-a",
+      }),
+    ).toBeNull();
+
+    expect(
+      isPromptCacheable({
+        prompt: "Explain binary search complexity cleanly",
+        historyLength: 1,
+        isTemporary: true,
+      }),
+    ).toBe(false);
+  });
 });

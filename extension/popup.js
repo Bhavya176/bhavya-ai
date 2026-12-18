@@ -26,7 +26,7 @@ function parseModelSelection(rawValue) {
     const colonIdx = rawValue.indexOf(":");
     const p = rawValue.slice(0, colonIdx);
     const id = rawValue.slice(colonIdx + 1);
-    if (["gemini", "groq", "orcarouter", "openrouter", "nvidia"].includes(p) && id) {
+    if (["gemini", "groq", "orcarouter", "openrouter", "nvidia", "mistral"].includes(p) && id) {
       return { provider: p, modelId: id };
     }
   }
@@ -39,6 +39,9 @@ function parseModelSelection(rawValue) {
   }
   if (v.includes("nemotron") || v.includes("nvidia")) {
     return { provider: "nvidia", modelId: v };
+  }
+  if (v.includes("mistral")) {
+    return { provider: "mistral", modelId: v };
   }
   if (v.includes("openrouter") || v.includes(":free") || v.includes("deepseek")) {
     return { provider: "openrouter", modelId: v };
@@ -80,14 +83,27 @@ function renderMarkdown(text) {
     clean = clean.replace(/^<think>[\s\S]*/i, "").trim();
   }
   let escaped = clean.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const codeBlocks = [];
+  const sentinelPrefix = `__BHAVYA_CB_${Math.random().toString(36).slice(2)}__`;
   escaped = escaped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
-    return `<pre><code>${code.trim()}</code></pre>`;
+    const idx = codeBlocks.push(`<pre><code>${code.trim()}</code></pre>`) - 1;
+    return `${sentinelPrefix}${idx}__`;
   });
-  escaped = escaped.replace(/`([^`]+)`/g, "<code>$1</code>");
-  escaped = escaped.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  escaped = escaped.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  const blockOnlyRe = new RegExp(`^${sentinelPrefix}\\d+__$`);
+  const restoreRe = new RegExp(`${sentinelPrefix}(\\d+)__`, "g");
   const paragraphs = escaped.split(/\n\n+/);
-  return paragraphs.map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`).join("");
+  const html = paragraphs
+    .map((p) => {
+      if (blockOnlyRe.test(p.trim())) {
+        return p.trim();
+      }
+      let seg = p.replace(/`([^`]+)`/g, "<code>$1</code>");
+      seg = seg.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      seg = seg.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+      return `<p>${seg.replace(/\n/g, "<br/>")}</p>`;
+    })
+    .join("");
+  return html.replace(restoreRe, (_, i) => codeBlocks[Number(i)] || "");
 }
 
 function clearEmpty() {
@@ -115,11 +131,16 @@ function addMessageRow(role, rawText) {
     const copyBtn = document.createElement("button");
     copyBtn.className = "copy-btn";
     copyBtn.textContent = "📋 Copy";
-    copyBtn.onclick = () => {
+    copyBtn.onclick = async () => {
       const cleanText = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-      navigator.clipboard.writeText(cleanText);
-      copyBtn.textContent = "✓ Copied";
-      setTimeout(() => (copyBtn.textContent = "📋 Copy"), 1500);
+      try {
+        await navigator.clipboard.writeText(cleanText);
+        copyBtn.textContent = "✓ Copied";
+        setTimeout(() => (copyBtn.textContent = "📋 Copy"), 1500);
+      } catch {
+        copyBtn.textContent = "Copy failed";
+        setTimeout(() => (copyBtn.textContent = "📋 Copy"), 1500);
+      }
     };
     footer.appendChild(copyBtn);
     row.appendChild(footer);
@@ -402,6 +423,13 @@ form.addEventListener("submit", async (e) => {
   if (stored.apiKey) reqHeaders["x-user-api-key"] = stored.apiKey;
   if (stored.authToken) reqHeaders["Authorization"] = `Bearer ${stored.authToken}`;
 
+  const rollbackLastUser = () => {
+    if (history.length > 0 && history[history.length - 1].role === "user") {
+      history.pop();
+      chrome.storage.local.set({ history });
+    }
+  };
+
   try {
     const res = await fetch(`${appBaseUrl}/api/chat`, {
       method: "POST",
@@ -414,11 +442,24 @@ form.addEventListener("submit", async (e) => {
     });
 
     if (res.status === 401) {
-      msg.innerHTML = `<span style="color:#e06c75;">⚠️ Sign in on <a href="${appBaseUrl}" target="_blank" style="color:var(--primary);">Bhavya AI</a> or click ⚙️ to paste your own API key.</span>`;
+      rollbackLastUser();
+      msg.textContent = "";
+      const span = document.createElement("span");
+      span.style.color = "#e06c75";
+      span.append("⚠️ Sign in on ");
+      const link = document.createElement("a");
+      link.href = appBaseUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.style.color = "var(--primary)";
+      link.textContent = "Bhavya AI";
+      span.append(link, " or click ⚙️ to paste your own API key.");
+      msg.appendChild(span);
       return;
     }
 
     if (!res.ok || !res.body) {
+      rollbackLastUser();
       showError(msg, `Request failed (${Number(res.status) || 0})`);
       return;
     }
@@ -426,39 +467,53 @@ form.addEventListener("submit", async (e) => {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
+    let streamDone = false;
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      let nl;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl).replace(/\r$/, "");
-        buf = buf.slice(nl + 1);
-        if (!line.startsWith("data: ")) continue;
-        const data = line.slice(6).trim();
-        if (data === "[DONE]") break;
-        try {
-          const j = JSON.parse(data);
-          const delta =
-            j.choices?.[0]?.delta?.content ??
-            j.choices?.[0]?.delta?.text ??
-            j.choices?.[0]?.message?.content;
-          if (delta) {
-            acc += delta;
-            msg.innerHTML = renderMarkdown(acc);
-            log.scrollTop = log.scrollHeight;
+    try {
+      while (!streamDone) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const line = buf.slice(0, nl).replace(/\r$/, "");
+          buf = buf.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          const data = line.slice(5).trim();
+          if (data === "[DONE]") {
+            streamDone = true;
+            break;
           }
-        } catch {
-          /* partial JSON chunk */
+          try {
+            const j = JSON.parse(data);
+            const delta =
+              j.choices?.[0]?.delta?.content ??
+              j.choices?.[0]?.delta?.text ??
+              j.choices?.[0]?.message?.content;
+            if (delta) {
+              acc += delta;
+              msg.innerHTML = renderMarkdown(acc);
+              log.scrollTop = log.scrollHeight;
+            }
+          } catch {
+            /* partial JSON chunk */
+          }
         }
       }
+    } finally {
+      reader.releaseLock();
     }
 
     const cleanResult = acc.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-    history.push({ role: "assistant", content: cleanResult || acc });
-    chrome.storage.local.set({ history });
+    if (cleanResult || acc) {
+      history.push({ role: "assistant", content: cleanResult || acc });
+      chrome.storage.local.set({ history });
+    } else {
+      rollbackLastUser();
+      showError(msg, "Empty response from model.");
+    }
   } catch (err) {
+    rollbackLastUser();
     showError(msg, (err && err.message) || "Connection error");
   } finally {
     sendBtn.disabled = false;

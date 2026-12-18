@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import {
   Folder,
   FolderOpen,
@@ -170,6 +170,12 @@ export function LocalWorkspaceDialog({
   const [panelTab, setPanelTab] = useState<"explorer" | "history" | "bridge">("explorer");
   const [tokenInput, setTokenInput] = useState(bridgeToken);
   const [urlInput, setUrlInput] = useState(bridgeUrl);
+  useEffect(() => {
+    setTokenInput(bridgeToken);
+  }, [bridgeToken]);
+  useEffect(() => {
+    setUrlInput(bridgeUrl);
+  }, [bridgeUrl]);
   const [cmdInput, setCmdInput] = useState("npm test");
   const [cmdRunning, setCmdRunning] = useState(false);
 
@@ -178,6 +184,7 @@ export function LocalWorkspaceDialog({
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [isLoadingContent, setIsLoadingContent] = useState(false);
   const [copied, setCopied] = useState(false);
+  const selectedFileRef = useRef<string | null>(null);
 
   const supported = isSupported();
 
@@ -199,16 +206,23 @@ export function LocalWorkspaceDialog({
   };
 
   const handleSelectFile = async (filePath: string) => {
+    selectedFileRef.current = filePath;
     setSelectedFilePath(filePath);
     setIsLoadingContent(true);
     try {
       const text = await readFile(filePath);
-      setFileContent(text);
+      if (selectedFileRef.current === filePath) {
+        setFileContent(text);
+      }
     } catch (err: unknown) {
-      toast.error(`Could not read ${filePath}: ${(err as Error).message}`);
-      setFileContent(null);
+      if (selectedFileRef.current === filePath) {
+        toast.error(`Could not read ${filePath}: ${(err as Error).message}`);
+        setFileContent(null);
+      }
     } finally {
-      setIsLoadingContent(false);
+      if (selectedFileRef.current === filePath) {
+        setIsLoadingContent(false);
+      }
     }
   };
 

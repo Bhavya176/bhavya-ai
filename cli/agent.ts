@@ -57,7 +57,7 @@ import {
 export const CLI_RESCUE_MAX_PROSE_CHARS = 160;
 
 /** Built-in tools that change the machine; MCP tools are always treated as risky. */
-const RISKY_BUILTIN_TOOLS = new Set(["write_file", "edit_file", "run_command"]);
+const RISKY_BUILTIN_TOOLS = MUTATING_CLI_TOOL_NAMES;
 
 const DEFAULT_CLI_IDLE_TIMEOUT_MS = 90_000;
 const DEFAULT_CLI_HISTORY_CHAR_BUDGET = 42_000;
@@ -180,7 +180,10 @@ export class AgentSession {
   public totalUsage: TokenUsage = emptyUsage();
   public lastTurnUsage: TokenUsage = emptyUsage();
   /** Auto-compact history above this many estimated tokens at the start of a turn. */
-  public contextBudget = Number(process.env.BHAVYA_CONTEXT_BUDGET) || 24_000;
+  public contextBudget = (() => {
+    const n = Number(process.env.BHAVYA_CONTEXT_BUDGET);
+    return Number.isFinite(n) && n > 0 ? n : 24_000;
+  })();
 
   constructor(
     config: CliConfig,
@@ -252,7 +255,11 @@ export class AgentSession {
     const loadedRepoFile = repoHeaderMatch?.[1];
     // Avoid sending the exact same root instructions file twice in both repoInstructions and memory.
     const filteredMemory = loadedRepoFile
-      ? this.memory.filter((m) => m.label !== loadedRepoFile)
+      ? this.memory.filter((m) => {
+          const lbl = m.label.toLowerCase();
+          const target = loadedRepoFile.toLowerCase();
+          return lbl !== target && !lbl.endsWith(`/${target}`) && !lbl.includes(`${target} `);
+        })
       : this.memory;
 
     const system: Message = {
@@ -302,7 +309,16 @@ export class AgentSession {
       nextConfig.provider,
       nextConfig.apiKey,
     );
+    this.providerCooldowns = {};
+    this.modelCooldowns = {};
     if (cwdChanged) {
+      const oldMcp = this.mcpManager;
+      void oldMcp.closeAll().catch(() => {});
+      this.mcpManager = new CliMcpManager(nextConfig.cwd, this.options.homeDir, {
+        trustPrompt: this.options.mcpTrustPrompt,
+        trustWorkspace: this.options.trustWorkspace,
+        onNotice: this.options.onNotice,
+      });
       this.reloadExtensions();
     }
   }
@@ -374,7 +390,8 @@ export class AgentSession {
     const recent = nonSystem.slice(alignedStart);
     this.messages = [
       systemMsg,
-      { role: "system", content: `[Conversation Summary]\n${summary.text}` },
+      { role: "user", content: `[Conversation Summary]\n${summary.text}` },
+      { role: "assistant", content: "Understood. Continuing from the summary." },
       ...recent,
     ];
     this.loopGuard.reset();
@@ -392,7 +409,13 @@ export class AgentSession {
     while (forward < msgs.length && msgs[forward]?.role !== "user") {
       forward++;
     }
-    return forward < msgs.length ? forward : Math.max(1, candidateStart);
+    if (forward < msgs.length && msgs[forward]?.role === "user") return forward;
+    // Last resort: step back over any orphan tool messages so pairs remain valid.
+    let safe = Math.max(1, Math.min(candidateStart, msgs.length));
+    while (safe > 1 && msgs[safe]?.role === "tool") {
+      safe--;
+    }
+    return safe;
   }
 
   /** Applies upstream semantic tool-output compaction plus a strict TPM char-budget safeguard. */
@@ -418,7 +441,8 @@ export class AgentSession {
         if (summary) {
           balanced = [
             compacted[0],
-            { role: "system", content: summary.text },
+            { role: "user", content: `[Conversation Summary]\n${summary.text}` },
+            { role: "assistant", content: "Understood. Continuing from the summary." },
             ...compacted.slice(recentStart),
           ];
         }
@@ -510,11 +534,15 @@ export class AgentSession {
       const pool = this.keyPools[currentProvider] ?? [];
       const now = Date.now();
       const readyKeys = pool.filter((e) => e.cooldownUntil <= now);
+      const earliestCooledKey =
+        pool.length > 0
+          ? [...pool].sort((a, b) => a.cooldownUntil - b.cooldownUntil)[0]
+          : undefined;
       const keysToTry =
         readyKeys.length > 0
           ? readyKeys
-          : pool.length > 0
-            ? [pool[0]]
+          : earliestCooledKey
+            ? [earliestCooledKey]
             : this.config.apiKey && currentProvider === this.config.provider
               ? [{ key: this.config.apiKey, cooldownUntil: 0 }]
               : [];
@@ -569,10 +597,11 @@ export class AgentSession {
           lastRetryHeader = err instanceof ChatHttpError ? err.retryAfter : null;
 
           if (lastProviderStatus === 429) {
-            const retrySec =
+            const rawRetry =
               lastRetryHeader && /^\d+$/.test(lastRetryHeader.trim())
                 ? Number(lastRetryHeader.trim())
                 : parseRetryAfterSeconds(lastProviderErrorText);
+            const retrySec = Math.max(5, Math.min(300, rawRetry));
             keyEntry.cooldownUntil = Date.now() + retrySec * 1000;
             if (keyIdx + 1 < keysToTry.length) {
               continue;
@@ -582,10 +611,11 @@ export class AgentSession {
         }
       }
 
-      const retryAfterSec =
+      const rawRetryAfterSec =
         lastRetryHeader && /^\d+$/.test(lastRetryHeader.trim())
           ? Number(lastRetryHeader.trim())
           : parseRetryAfterSeconds(lastProviderErrorText);
+      const retryAfterSec = Math.max(5, Math.min(300, rawRetryAfterSec));
 
       if (lastProviderStatus === 429) {
         const keyId =
@@ -712,6 +742,8 @@ export class AgentSession {
         homeDir: this.options.homeDir,
         keyPools: this.keyPools,
         fetchFn: this.customFetch,
+        requestTimeoutMs: this.requestTimeoutMs,
+        onNotice: this.options.onNotice,
       },
     );
     try {
@@ -719,6 +751,10 @@ export class AgentSession {
       for (const k of ["prompt", "completion", "cached", "requests"] as const) {
         this.lastTurnUsage[k] += sub.totalUsage[k];
         this.totalUsage[k] += sub.totalUsage[k];
+      }
+      if (sub.totalUsage.estimated) {
+        this.lastTurnUsage.estimated = true;
+        this.totalUsage.estimated = true;
       }
       return report.length > 4000 ? `${report.slice(0, 4000)}\n[… report truncated]` : report;
     } finally {
@@ -748,9 +784,13 @@ export class AgentSession {
     }
     let fnArgs: Record<string, unknown> = {};
     try {
-      fnArgs = JSON.parse(call.function.arguments || "{}");
-    } catch {
-      fnArgs = {};
+      const parsed = JSON.parse(call.function.arguments || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return `Error: tool '${fnName}' arguments must be a JSON object.`;
+      }
+      fnArgs = parsed as Record<string, unknown>;
+    } catch (err) {
+      return `Error: invalid JSON arguments for tool '${fnName}': ${(err as Error).message}`;
     }
 
     const argPreview = Object.entries(fnArgs)

@@ -69,7 +69,12 @@ function expected(a: number, b: number): number {
   return 1 / (1 + Math.pow(10, (b - a) / 400));
 }
 
-export function recordBattle(modelA: string, modelB: string, outcome: Outcome) {
+export function recordBattle(
+  modelA: string,
+  modelB: string,
+  outcome: Outcome,
+  options?: { countAsVote?: boolean },
+) {
   if (modelA === modelB) return;
   const s = load();
   const A = ensure(s, modelA);
@@ -89,22 +94,24 @@ export function recordBattle(modelA: string, modelB: string, outcome: Outcome) {
     sb = 1;
     B.wins++;
     A.losses++;
+  } else if (outcome === "bothbad") {
+    // Both bad penalizes both models slightly (counts as a loss for both, not a tie)
+    sa = 0;
+    sb = 0;
+    A.losses++;
+    B.losses++;
   } else {
     A.ties++;
     B.ties++;
-  }
-
-  // "bothbad" still counts as a tie for rating but doesn't reward either
-  if (outcome === "bothbad") {
-    sa = 0.5;
-    sb = 0.5;
   }
 
   A.rating = Math.round(A.rating + K * (sa - ea));
   B.rating = Math.round(B.rating + K * (sb - eb));
   A.battles++;
   B.battles++;
-  s.totalVotes++;
+  if (options?.countAsVote !== false) {
+    s.totalVotes++;
+  }
   save(s);
 }
 
@@ -148,7 +155,8 @@ export function recordBenchmarkRanking(orderedModelIds: string[]) {
   const unique = Array.from(new Set(orderedModelIds));
   for (let i = 0; i < unique.length; i++) {
     for (let j = i + 1; j < unique.length; j++) {
-      recordBattle(unique[i], unique[j], "a");
+      // Synthetic pairwise ranking from automated benchmarks should not inflate human vote count.
+      recordBattle(unique[i], unique[j], "a", { countAsVote: false });
     }
   }
 }

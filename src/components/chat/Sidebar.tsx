@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, lazy, Suspense, useEffect, memo } from "react";
+import { useMemo, useRef, useState, lazy, Suspense, memo } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   MessageSquarePlus,
@@ -66,9 +66,6 @@ const MemoryDialog = lazy(() =>
 const FolderDialog = lazy(() =>
   import("./FolderDialog").then((m) => ({ default: m.FolderDialog })),
 );
-const ChatSearchDialog = lazy(() =>
-  import("./ChatSearchDialog").then((m) => ({ default: m.ChatSearchDialog })),
-);
 
 function downloadExtension() {
   toast.info("Downloading extension…");
@@ -82,7 +79,7 @@ function downloadExtension() {
       a.href = URL.createObjectURL(blob);
       a.download = "bhavya-ai-extension.zip";
       a.click();
-      URL.revokeObjectURL(a.href);
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
       toast.success(
         "Downloaded — open chrome://extensions, enable Developer mode, then Load unpacked.",
         { duration: 8000 },
@@ -109,9 +106,10 @@ function getDateGroup(
 
 interface SidebarProps {
   onClose?: () => void;
+  onOpenSearch?: () => void;
 }
 
-export function Sidebar({ onClose }: SidebarProps) {
+export function Sidebar({ onClose, onOpenSearch }: SidebarProps) {
   const conversations = useChatStore((s) => s.conversations);
   const activeId = useChatStore((s) => s.activeId);
   const folders = useChatStore((s) => s.folders);
@@ -141,18 +139,6 @@ export function Sidebar({ onClose }: SidebarProps) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [shareId, setShareId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [searchDialogOpen, setSearchDialogOpen] = useState(false);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "f") {
-        e.preventDefault();
-        setSearchDialogOpen((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const byokCount = useMemo(() => {
@@ -420,7 +406,7 @@ export function Sidebar({ onClose }: SidebarProps) {
             size="icon"
             variant="ghost"
             className="h-8 w-8 shrink-0 text-muted-foreground hover:text-primary hover:bg-sidebar-accent cursor-pointer border border-transparent hover:border-sidebar-border"
-            onClick={() => setSearchDialogOpen(true)}
+            onClick={() => onOpenSearch?.()}
             title="Deep Semantic Search across all messages (⌘⇧F)"
           >
             <Sparkles className="h-3.5 w-3.5 text-primary" />
@@ -600,7 +586,11 @@ export function Sidebar({ onClose }: SidebarProps) {
                                     label: "Undo",
                                     onClick: () => {
                                       useChatStore.setState((s) => ({
-                                        conversations: [snapshot, ...s.conversations],
+                                        conversations: s.conversations.some(
+                                          (x) => x.id === snapshot.id,
+                                        )
+                                          ? s.conversations
+                                          : [snapshot, ...s.conversations],
                                         activeId: snapshot.id,
                                       }));
                                     },
@@ -640,7 +630,10 @@ export function Sidebar({ onClose }: SidebarProps) {
                   isRenaming={renamingId === c.id}
                   renameValue={renameValue}
                   setRenameValue={setRenameValue}
-                  onPick={() => setActive(c.id)}
+                  onPick={() => {
+                    setActive(c.id);
+                    onClose?.();
+                  }}
                   onStartRename={() => {
                     setRenamingId(c.id);
                     setRenameValue(c.title);
@@ -659,7 +652,9 @@ export function Sidebar({ onClose }: SidebarProps) {
                         label: "Undo",
                         onClick: () => {
                           useChatStore.setState((s) => ({
-                            conversations: [snapshot, ...s.conversations],
+                            conversations: s.conversations.some((x) => x.id === snapshot.id)
+                              ? s.conversations
+                              : [snapshot, ...s.conversations],
                             activeId: snapshot.id,
                           }));
                         },
@@ -694,7 +689,10 @@ export function Sidebar({ onClose }: SidebarProps) {
                     isRenaming={renamingId === c.id}
                     renameValue={renameValue}
                     setRenameValue={setRenameValue}
-                    onPick={() => setActive(c.id)}
+                    onPick={() => {
+                      setActive(c.id);
+                      onClose?.();
+                    }}
                     onStartRename={() => {
                       setRenamingId(c.id);
                       setRenameValue(c.title);
@@ -713,7 +711,9 @@ export function Sidebar({ onClose }: SidebarProps) {
                           label: "Undo",
                           onClick: () => {
                             useChatStore.setState((s) => ({
-                              conversations: [snapshot, ...s.conversations],
+                              conversations: s.conversations.some((x) => x.id === snapshot.id)
+                                ? s.conversations
+                                : [snapshot, ...s.conversations],
                               activeId: snapshot.id,
                             }));
                           },
@@ -868,11 +868,6 @@ export function Sidebar({ onClose }: SidebarProps) {
               />
             );
           })()}
-        </Suspense>
-      )}
-      {searchDialogOpen && (
-        <Suspense fallback={null}>
-          <ChatSearchDialog open={searchDialogOpen} onOpenChange={setSearchDialogOpen} />
         </Suspense>
       )}
     </aside>

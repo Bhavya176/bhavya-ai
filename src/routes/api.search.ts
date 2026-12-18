@@ -6,7 +6,7 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { getClientIp } from "@/lib/serverRateLimit";
-import { jsonResponse, rateLimitResponse, requireApiAuth } from "@/lib/http";
+import { jsonResponse, rateLimitResponse, readTextWithLimit, requireApiAuth } from "@/lib/http";
 
 interface SearchResult {
   title: string;
@@ -27,7 +27,8 @@ function decodeHtmlEntities(s: string): string {
 }
 
 function stripTags(s: string): string {
-  return decodeHtmlEntities(s.replace(/<[^>]+>/g, ""))
+  const unwrapped = s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1");
+  return decodeHtmlEntities(unwrapped.replace(/<[^>]+>/g, ""))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -172,9 +173,11 @@ export const Route = createFileRoute("/api/search")({
         );
         if (blocked) return blocked;
 
-        let body: { query?: string; limit?: number };
+        let body: { query?: string; limit?: unknown };
         try {
-          body = await request.json();
+          const limitedBody = await readTextWithLimit(request, 8_000);
+          if (!limitedBody.ok) return jsonResponse({ error: "Request body too large" }, 413);
+          body = JSON.parse(limitedBody.text) as { query?: string; limit?: unknown };
         } catch {
           return jsonResponse({ error: "Invalid JSON" }, 400);
         }
@@ -182,7 +185,14 @@ export const Route = createFileRoute("/api/search")({
         if (!query) return jsonResponse({ error: "Missing query" }, 400);
         if (query.length > 400) return jsonResponse({ error: "Query too long" }, 400);
 
-        const limit = Math.max(1, Math.min(8, body.limit ?? 5));
+        const parsedLimit = Number(body.limit);
+        const limit = Math.max(
+          1,
+          Math.min(
+            8,
+            Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.floor(parsedLimit) : 5,
+          ),
+        );
 
         try {
           // 1. Primary: DuckDuckGo HTML

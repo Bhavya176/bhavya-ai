@@ -40,6 +40,13 @@ describe("providerQuota (4D RPM/RPD/TPM/TPD Ledger & Cooldown HUD)", () => {
     const state = useProviderQuotaStore.getState();
     expect(isModelOnCooldown(flash38, state.cooldowns, state.modelCooldowns)).toBe(true);
     expect(isModelOnCooldown(gemma4, state.cooldowns, state.modelCooldowns)).toBe(false);
+
+    // Clearing a single model cooldown must not wipe an active provider-wide cooldown.
+    store.recordCooldown("gemini", 120, "Daily account quota exceeded");
+    store.clearCooldown("gemini", flash38.id);
+    const afterClear = useProviderQuotaStore.getState();
+    expect(afterClear.modelCooldowns[flash38.id]).toBeUndefined();
+    expect(afterClear.cooldowns.gemini).toBeDefined();
   });
 
   it("tracks 4D RPM/TPM sliding-minute & UTC-day RPD/TPD counters scaled by key pool size", () => {

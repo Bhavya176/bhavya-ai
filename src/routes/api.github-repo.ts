@@ -11,6 +11,7 @@ import {
   jsonResponse,
   parseUpstreamRetryAfter,
   rateLimitResponse,
+  readTextWithLimit,
   requireApiAuth,
 } from "@/lib/http";
 
@@ -111,8 +112,11 @@ const MANIFESTS = [
 const IGNORED_DIRS =
   /(^|\/)(node_modules|\.git|dist|build|\.next|vendor|coverage|\.venv|target|__pycache__)(\/|$)/;
 
-async function ghGet(path: string, timeoutMs = 12000) {
+async function ghGet(path: string, parentSignal?: AbortSignal, timeoutMs = 12000) {
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal?.aborted) controller.abort(parentSignal.reason);
+  else parentSignal?.addEventListener("abort", onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const r = await fetch(`${GH}/${path}`, {
@@ -122,6 +126,7 @@ async function ghGet(path: string, timeoutMs = 12000) {
     return r;
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -131,9 +136,13 @@ async function fetchTextFile(
   branch: string,
   path: string,
   maxChars: number,
+  parentSignal?: AbortSignal,
   timeoutMs = 12000,
 ) {
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal?.aborted) controller.abort(parentSignal.reason);
+  else parentSignal?.addEventListener("abort", onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const r = await fetch(
@@ -149,26 +158,36 @@ async function fetchTextFile(
     const maxBytes = Math.min(maxChars * 4, 500_000);
     const chunks: Uint8Array[] = [];
     let bytesRead = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        bytesRead += value.byteLength;
-        chunks.push(value);
-        if (bytesRead >= maxBytes) {
-          reader.cancel().catch(() => {});
-          break;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          bytesRead += value.byteLength;
+          chunks.push(value);
+          if (bytesRead >= maxBytes) {
+            reader.cancel().catch(() => {});
+            break;
+          }
         }
       }
+    } finally {
+      reader.releaseLock();
     }
-    const fullBuffer = Buffer.concat(chunks.map((c) => Buffer.from(c)));
-    const text = new TextDecoder().decode(fullBuffer);
+    const merged = new Uint8Array(bytesRead);
+    let offset = 0;
+    for (const c of chunks) {
+      merged.set(c, offset);
+      offset += c.byteLength;
+    }
+    const text = new TextDecoder().decode(merged);
     const truncated = text.length > maxChars || bytesRead >= maxBytes;
     return { path, content: text.slice(0, maxChars), truncated };
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -193,7 +212,9 @@ export const Route = createFileRoute("/api/github-repo")({
         if (blocked) return blocked;
         let body: { repo?: string; action?: string; path?: string; maxChars?: number };
         try {
-          body = (await request.json()) as typeof body;
+          const limitedBody = await readTextWithLimit(request, 8_000);
+          if (!limitedBody.ok) return jsonResponse({ error: "Request body too large" }, 413);
+          body = JSON.parse(limitedBody.text) as typeof body;
         } catch {
           return jsonResponse({ error: "Invalid JSON body" }, 400);
         }
@@ -213,19 +234,25 @@ export const Route = createFileRoute("/api/github-repo")({
         const maxChars = Math.max(500, Math.min(30000, Number(body.maxChars) || 12000));
 
         try {
-          const metaRes = await ghGet(`repos/${owner}/${repo}`);
+          const metaRes = await ghGet(`repos/${owner}/${repo}`, request.signal);
           if (metaRes.status === 404) {
             return jsonResponse(
               { error: `Repository ${owner}/${repo} not found or is private.` },
               404,
             );
           }
-          if (metaRes.status === 403 || metaRes.status === 429) {
+          if (
+            metaRes.status === 429 ||
+            (metaRes.status === 403 && metaRes.headers.get("x-ratelimit-remaining") === "0")
+          ) {
             return errorResponse(
               "GitHub rate limit reached. Please try again in a few minutes.",
               429,
               parseUpstreamRetryAfter(metaRes) ?? 60,
             );
+          }
+          if (metaRes.status === 403) {
+            return jsonResponse({ error: "GitHub denied access to this repository." }, 403);
           }
           if (!metaRes.ok) {
             console.error(`[github-repo] GitHub ${metaRes.status}`);
@@ -259,7 +286,7 @@ export const Route = createFileRoute("/api/github-repo")({
             ) {
               return jsonResponse({ error: "Invalid repository file path." }, 400);
             }
-            const f = await fetchTextFile(owner, repo, branch, p, maxChars);
+            const f = await fetchTextFile(owner, repo, branch, p, maxChars, request.signal);
             if (!f) return jsonResponse({ error: `File not found: ${p}` }, 404);
             return jsonResponse({ repo: `${owner}/${repo}`, branch, ...f });
           }
@@ -267,6 +294,7 @@ export const Route = createFileRoute("/api/github-repo")({
           // Tree (recursive, may be truncated by GitHub)
           const treeRes = await ghGet(
             `repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+            request.signal,
           );
           let files: string[] = [];
           let treeTruncated = false;
@@ -293,9 +321,9 @@ export const Route = createFileRoute("/api/github-repo")({
 
           // Overview
           const [langRes, readme] = await Promise.all([
-            ghGet(`repos/${owner}/${repo}/languages`),
-            fetchTextFile(owner, repo, branch, "README.md", 6000).then(
-              (r) => r ?? fetchTextFile(owner, repo, branch, "readme.md", 6000),
+            ghGet(`repos/${owner}/${repo}/languages`, request.signal),
+            fetchTextFile(owner, repo, branch, "README.md", 6000, request.signal).then(
+              (r) => r ?? fetchTextFile(owner, repo, branch, "readme.md", 6000, request.signal),
             ),
           ]);
           const languages = langRes.ok ? await langRes.json() : {};
@@ -303,7 +331,9 @@ export const Route = createFileRoute("/api/github-repo")({
           const manifestPaths = MANIFESTS.filter((m) => files.includes(m));
           const manifests = (
             await Promise.all(
-              manifestPaths.slice(0, 4).map((p) => fetchTextFile(owner, repo, branch, p, 3000)),
+              manifestPaths
+                .slice(0, 4)
+                .map((p) => fetchTextFile(owner, repo, branch, p, 3000, request.signal)),
             )
           ).filter(Boolean);
 
@@ -331,6 +361,9 @@ export const Route = createFileRoute("/api/github-repo")({
             manifests,
           });
         } catch (err) {
+          if (request.signal.aborted) {
+            return jsonResponse({ error: "Request cancelled" }, 499);
+          }
           console.error("[github-repo] lookup error:", err);
           return jsonResponse({ error: "Repository lookup failed" }, 500);
         }

@@ -103,20 +103,24 @@ export async function readSseStream(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    onBytes?.();
-    buffer += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, nl).replace(/\r$/, "");
-      buffer = buffer.slice(nl + 1);
-      if (line.startsWith("data:")) onEvent(line.slice(5).trim());
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      onBytes?.();
+      buffer += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).replace(/\r$/, "");
+        buffer = buffer.slice(nl + 1);
+        if (line.startsWith("data:")) onEvent(line.slice(5).trim());
+      }
     }
+    const rest = buffer.trim();
+    if (rest.startsWith("data:")) onEvent(rest.slice(5).trim());
+  } finally {
+    reader.releaseLock();
   }
-  const rest = buffer.trim();
-  if (rest.startsWith("data:")) onEvent(rest.slice(5).trim());
 }
 
 async function requestOnce(req: ChatRequest, model: string, stream: boolean): Promise<ChatResult> {
@@ -131,6 +135,11 @@ async function requestOnce(req: ChatRequest, model: string, stream: boolean): Pr
     );
   };
   const onOuterAbort = () => controller.abort(req.signal?.reason);
+  if (req.signal?.aborted) {
+    throw req.signal.reason instanceof Error
+      ? req.signal.reason
+      : new DOMException("Aborted", "AbortError");
+  }
   req.signal?.addEventListener("abort", onOuterAbort, { once: true });
   bump();
   try {
@@ -215,7 +224,26 @@ async function requestOnce(req: ChatRequest, model: string, stream: boolean): Pr
   }
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(
+        signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(
+        signal?.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"),
+      );
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 /**
  * Streams one completion. On 400 with streaming, retries once without streaming (some
@@ -224,6 +252,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function streamChat(req: ChatRequest): Promise<ChatResult> {
   let lastError: unknown;
+  let reqBody = req.body;
   const models = [...new Set(req.models.filter(Boolean))];
   for (let m = 0; m < models.length; m++) {
     const model = models[m];
@@ -231,7 +260,7 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
     let budgetRetried = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        return await requestOnce(req, model, stream);
+        return await requestOnce({ ...req, body: reqBody }, model, stream);
       } catch (err) {
         lastError = err;
         if (req.signal?.aborted) throw err;
@@ -246,7 +275,7 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
           const affordable = affordableMaxTokens(message);
           if (affordable) {
             budgetRetried = true;
-            req.body = { ...req.body, max_tokens: affordable };
+            reqBody = { ...reqBody, max_tokens: affordable };
             req.onStatus?.(`↘ Lowering max_tokens to ${affordable} to fit the key's credit`);
             continue;
           }
@@ -261,14 +290,14 @@ export async function streamChat(req: ChatRequest): Promise<ChatResult> {
               : null;
           if (delay === null) throw err;
           req.onStatus?.(`⏳ Rate limited on ${model}, retrying in ${Math.round(delay / 1000)}s…`);
-          await sleep(delay);
+          await sleep(delay, req.signal);
           continue;
         }
         const retryable = status === 0 || RETRYABLE.has(status);
         if (!retryable) throw err;
         if (attempt === 0) {
           req.onStatus?.(`⏳ ${status || "network"} error on ${model}, retrying…`);
-          await sleep(800);
+          await sleep(800, req.signal);
           continue;
         }
         break;

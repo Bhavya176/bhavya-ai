@@ -177,7 +177,8 @@ export function VoiceMode({
   const [speechRate, setSpeechRate] = useState<number>(() => {
     if (typeof window !== "undefined") {
       const stored = localStorage.getItem("bhavya:voice-rate");
-      return stored ? parseFloat(stored) : 1.1;
+      const parsed = stored ? parseFloat(stored) : NaN;
+      return Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 2.5 ? parsed : 1.1;
     }
     return 1.1;
   });
@@ -200,6 +201,8 @@ export function VoiceMode({
   const liveInputAccRef = useRef("");
   const liveOutputAccRef = useRef("");
   const liveAssistantIdRef = useRef<string | null>(null);
+  const liveUserCommittedRef = useRef(false);
+  const langRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveCanvasFilterRef = useRef<ReturnType<typeof createVoiceCanvasFilter> | null>(null);
 
   const { voices, speak: testSpeak } = useSpeechSynthesis();
@@ -438,7 +441,12 @@ export function VoiceMode({
     liveInputAccRef.current = "";
     liveOutputAccRef.current = "";
     liveAssistantIdRef.current = null;
+    liveUserCommittedRef.current = false;
     liveCanvasFilterRef.current = null;
+    if (langRestartTimerRef.current) {
+      clearTimeout(langRestartTimerRef.current);
+      langRestartTimerRef.current = null;
+    }
   }, []);
 
   const startLiveSession = useCallback(async () => {
@@ -490,9 +498,20 @@ export function VoiceMode({
           setTranscript(liveInputAccRef.current);
         },
         onThought: (chunk) => {
+          if (!liveUserCommittedRef.current && liveInputAccRef.current.trim()) {
+            addMessage(conversationId, {
+              id: newMessageId(),
+              role: "user",
+              content: liveInputAccRef.current.trim(),
+              createdAt: Date.now(),
+            });
+            liveInputAccRef.current = "";
+            liveUserCommittedRef.current = true;
+          }
           if (!liveAssistantIdRef.current) {
             const assistantId = newMessageId();
             liveAssistantIdRef.current = assistantId;
+            liveCanvasFilterRef.current = createVoiceCanvasFilter();
             addMessage(conversationId, {
               id: assistantId,
               role: "assistant",
@@ -506,7 +525,7 @@ export function VoiceMode({
         },
         onOutputTranscript: (chunk) => {
           const userSpoken = liveInputAccRef.current.trim();
-          if (userSpoken && !liveAssistantIdRef.current) {
+          if (userSpoken && !liveUserCommittedRef.current) {
             addMessage(conversationId, {
               id: newMessageId(),
               role: "user",
@@ -514,6 +533,7 @@ export function VoiceMode({
               createdAt: Date.now(),
             });
             liveInputAccRef.current = "";
+            liveUserCommittedRef.current = true;
           }
           if (!liveAssistantIdRef.current) {
             const assistantId = newMessageId();
@@ -552,8 +572,10 @@ export function VoiceMode({
           }
         },
         onInterrupted: () => {
+          liveInputAccRef.current = "";
           liveOutputAccRef.current = "";
           liveAssistantIdRef.current = null;
+          liveUserCommittedRef.current = false;
           liveCanvasFilterRef.current = null;
           setAiResponse("");
         },
@@ -569,6 +591,7 @@ export function VoiceMode({
           liveInputAccRef.current = "";
           liveOutputAccRef.current = "";
           liveAssistantIdRef.current = null;
+          liveUserCommittedRef.current = false;
           liveCanvasFilterRef.current = null;
         },
         onError: (msg) => {
@@ -681,6 +704,7 @@ export function VoiceMode({
     } else if (phase === "thinking") {
       abortRef.current?.abort();
       cancelTTS();
+      setMicMuted(true);
       setPhase("idle");
     } else {
       setMicMuted(false);
@@ -748,7 +772,9 @@ export function VoiceMode({
       stopSR();
       setTranscript("");
       latestTranscriptRef.current = "";
-      setTimeout(() => {
+      if (langRestartTimerRef.current) clearTimeout(langRestartTimerRef.current);
+      langRestartTimerRef.current = setTimeout(() => {
+        langRestartTimerRef.current = null;
         startSR(code);
       }, 150);
     }

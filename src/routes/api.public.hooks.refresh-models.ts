@@ -3,7 +3,12 @@
 // Called by daily scheduler or triggered on-demand from Settings.
 
 import { createFileRoute } from "@tanstack/react-router";
-import { isAnonDevBypassEnabled, requireApiAuth, timingSafeEqualString } from "@/lib/http";
+import {
+  discoverServerApiKeyPool,
+  isAnonDevBypassEnabled,
+  requireApiAuth,
+  timingSafeEqualString,
+} from "@/lib/http";
 
 interface ORModel {
   id: string;
@@ -47,10 +52,16 @@ async function handler({ request }: { request: Request }) {
   const secret = process.env.HOOK_REFRESH_SECRET;
   const provided = request.headers.get("x-hook-secret");
 
-  // Allow if hook secret matches, or if an authenticated user triggers it from Settings,
+  // Allow if hook secret matches, or if an authenticated user triggers POST from Settings,
   // or strictly in local dev with explicit loopback opt-in when no secret is configured.
   const hasValidSecret =
     Boolean(secret) && typeof provided === "string" && timingSafeEqualString(provided, secret!);
+  if (request.method === "GET" && !hasValidSecret) {
+    return Response.json(
+      { ok: false, error: "Method not allowed. Use POST or provide x-hook-secret." },
+      { status: 405 },
+    );
+  }
   const auth = hasValidSecret ? { userId: null } : await requireApiAuth(request);
   const isAuthorized =
     hasValidSecret || Boolean(auth.userId) || (!secret && isAnonDevBypassEnabled(request));
@@ -67,17 +78,18 @@ async function handler({ request }: { request: Request }) {
       { status: 429, headers: { "Retry-After": String(retryAfterSec) } },
     );
   }
-  lastRunAt = Date.now();
 
   try {
     const results = await Promise.allSettled([fetchOpenRouterFreeModels(), fetchGroqModels()]);
 
     const openrouterRows = results[0].status === "fulfilled" ? results[0].value : [];
-    const groqRows = results[1].status === "fulfilled" ? results[1].value : [];
+    const groqOutcome =
+      results[1].status === "fulfilled" ? results[1].value : { skipped: true, rows: [] };
+    const groqRows = groqOutcome.rows;
 
     const refreshedSources: ProviderSource[] = [
       ...(results[0].status === "fulfilled" ? (["openrouter"] as const) : []),
-      ...(results[1].status === "fulfilled" ? (["groq"] as const) : []),
+      ...(results[1].status === "fulfilled" && !groqOutcome.skipped ? (["groq"] as const) : []),
     ];
     const rows = [...openrouterRows, ...groqRows];
 
@@ -87,6 +99,7 @@ async function handler({ request }: { request: Request }) {
         { status: 502 },
       );
     }
+    lastRunAt = Date.now();
 
     // If Supabase Service Role is configured, persist to database
     let dbPersisted = false;
@@ -216,9 +229,9 @@ async function fetchOpenRouterFreeModels(): Promise<RegistryRow[]> {
 }
 
 /** Official Groq OpenAI-compatible API (if key is set). */
-async function fetchGroqModels(): Promise<RegistryRow[]> {
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return [];
+async function fetchGroqModels(): Promise<{ skipped: boolean; rows: RegistryRow[] }> {
+  const apiKey = discoverServerApiKeyPool("GROQ_API_KEY")[0];
+  if (!apiKey) return { skipped: true, rows: [] };
 
   const ctrl = new AbortController();
   const timeout = setTimeout(() => ctrl.abort(), 8000);
@@ -242,26 +255,29 @@ async function fetchGroqModels(): Promise<RegistryRow[]> {
   const models = body.data ?? [];
   const now = new Date().toISOString();
 
-  return models
-    .filter((m) => {
-      const id = m.id.toLowerCase();
-      return (
-        m.active !== false &&
-        !id.includes("whisper") &&
-        !id.includes("guard") &&
-        !id.includes("embed")
-      );
-    })
-    .map((m) => ({
-      model_id: `groq/${m.id}`,
-      provider: "groq",
-      label: titleFromModelId(m.id),
-      description: `Fast inference powered by Groq LPU`,
-      badge: "Groq",
-      enabled: true,
-      source: "groq",
-      updated_at: now,
-    }));
+  return {
+    skipped: false,
+    rows: models
+      .filter((m) => {
+        const id = m.id.toLowerCase();
+        return (
+          m.active !== false &&
+          !id.includes("whisper") &&
+          !id.includes("guard") &&
+          !id.includes("embed")
+        );
+      })
+      .map((m) => ({
+        model_id: `groq/${m.id}`,
+        provider: "groq",
+        label: titleFromModelId(m.id),
+        description: `Fast inference powered by Groq LPU`,
+        badge: "Groq",
+        enabled: true,
+        source: "groq",
+        updated_at: now,
+      })),
+  };
 }
 
 function titleFromModelId(modelId: string): string {

@@ -59,6 +59,9 @@ export const requireSupabaseAuth = createMiddleware({ type: "function" }).server
     if (!data.user.id) {
       throw new Response("Unauthorized: No user ID found in token", { status: 401 });
     }
+    if ((data.user as { is_anonymous?: boolean }).is_anonymous === true) {
+      throw new Response("Unauthorized: Anonymous session not allowed", { status: 401 });
+    }
 
     return next({
       context: {

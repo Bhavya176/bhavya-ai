@@ -200,9 +200,9 @@ export function ModelSelector({ value, onChange }: ModelSelectorProps) {
 
   const renderContent = () => (
     <>
-      {/* 1. TOP CATEGORY TABS (OrcaRouter, Gemini, Groq, OpenRouter, NVIDIA) */}
+      {/* 1. TOP CATEGORY TABS (OrcaRouter, Gemini, Groq, OpenRouter, NVIDIA, Mistral, Custom) */}
       <div
-        className="grid grid-cols-5 p-1.5 gap-1 bg-muted/40 border-b border-border/70 select-none"
+        className="grid grid-cols-4 sm:grid-cols-7 p-1.5 gap-1 bg-muted/40 border-b border-border/70 select-none"
         onKeyDown={(e) => e.stopPropagation()}
       >
         {CATEGORIES.map((cat) => {

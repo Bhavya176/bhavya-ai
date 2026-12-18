@@ -39,7 +39,7 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
   },
   {
     command: "/skills",
-    label: "Skills & Playbooks",
+    label: "Skills & Commands",
     description: "Show loaded /<skill> playbooks (.agents/skills, .claude/skills, built-in)",
     icon: "🎯",
   },
@@ -54,6 +54,30 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
     label: "Check Session Status",
     description: "View active model, provider, account, and workspace",
     icon: "ℹ️ ",
+  },
+  {
+    command: "/doctor",
+    label: "Run Diagnostics",
+    description: "Check environment, API keys, MCP config, and workspace trust",
+    icon: "🩺",
+  },
+  {
+    command: "/provider",
+    label: "Switch Provider",
+    description: "Switch active AI provider without losing chat history",
+    icon: "🔌",
+  },
+  {
+    command: "/style",
+    label: "Output Style",
+    description: "Toggle normal or terse response verbosity",
+    icon: "✍️ ",
+  },
+  {
+    command: "/memory",
+    label: "Project Memory",
+    description: "Show loaded BHAVYA.md / AGENTS.md instruction files",
+    icon: "🧠",
   },
   {
     command: "/login",
@@ -80,28 +104,10 @@ export const SLASH_COMMANDS: SlashCommandEntry[] = [
     icon: "🧹",
   },
   {
-    command: "/compact",
-    label: "Compact Context",
-    description: "Summarize history to cut tokens",
-    icon: "🗜",
-  },
-  {
     command: "/cost",
     label: "Token Usage",
     description: "Tokens used this session and context size",
     icon: "📊",
-  },
-  {
-    command: "/plan",
-    label: "Toggle Plan Mode",
-    description: "Read-only investigation that ends in a plan",
-    icon: "📝",
-  },
-  {
-    command: "/skills",
-    label: "Skills & Commands",
-    description: "List skills and custom slash commands",
-    icon: "🧩",
   },
   {
     command: "/undo",
@@ -146,7 +152,7 @@ export async function promptInteractiveModelSelect(
   currentProvider: string,
   currentModel: string,
 ): Promise<CliModelEntry | null> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || models.length === 0) {
     return null;
   }
 
@@ -164,11 +170,13 @@ export async function promptInteractiveModelSelect(
       `${c.cyan}${c.bold}Select AI Model${c.reset} ${c.dim}(Use ↑/↓ arrows, Enter to select, Esc to cancel) — ${total} models:${c.reset}`,
     );
 
-    let start = Math.max(0, selectedIndex - Math.floor(PAGE_SIZE / 2));
-    let end = start + PAGE_SIZE;
+    const maxRows = Math.max(4, (process.stdout.rows || 24) - 4);
+    const pageSize = Math.min(PAGE_SIZE, maxRows);
+    let start = Math.max(0, selectedIndex - Math.floor(pageSize / 2));
+    let end = start + pageSize;
     if (end > total) {
       end = total;
-      start = Math.max(0, end - PAGE_SIZE);
+      start = Math.max(0, end - pageSize);
     }
 
     if (start > 0) {
@@ -228,19 +236,6 @@ export async function promptInteractiveModelSelect(
 
     let lastLineCount = 0;
 
-    function render() {
-      const lines = buildRenderLines();
-      if (lastLineCount > 0) {
-        process.stdout.write(`\x1b[${lastLineCount}A`);
-      }
-      for (const line of lines) {
-        process.stdout.write(`\x1b[2K${line}\n`);
-      }
-      lastLineCount = lines.length;
-    }
-
-    render();
-
     function cleanup(clearMenu = true) {
       process.stdin.removeListener("keypress", onKeypress);
       if (process.stdin.isTTY) {
@@ -255,6 +250,26 @@ export async function promptInteractiveModelSelect(
         }
         process.stdout.write(`\x1b[${lastLineCount}A`);
       }
+    }
+
+    function render() {
+      const lines = buildRenderLines();
+      if (lastLineCount > 0) {
+        process.stdout.write(`\x1b[${lastLineCount}A`);
+      }
+      const maxCols = process.stdout.columns || 120;
+      for (const line of lines) {
+        process.stdout.write(`\x1b[2K${line.slice(0, maxCols + 80)}\n`);
+      }
+      lastLineCount = lines.length;
+    }
+
+    try {
+      render();
+    } catch {
+      cleanup(false);
+      resolve(null);
+      return;
     }
 
     function onKeypress(_str: string, key: readline.Key) {
@@ -281,7 +296,7 @@ export async function promptInteractiveModelSelect(
 }
 
 export async function promptInteractiveCommandSelect(): Promise<SlashCommandEntry | null> {
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || SLASH_COMMANDS.length === 0) {
     return null;
   }
 

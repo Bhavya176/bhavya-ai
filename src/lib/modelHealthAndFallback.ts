@@ -196,7 +196,10 @@ export function isOutageOrRateLimitError(rawError?: unknown, status?: number): b
     if (
       lower.includes("requires an api key") ||
       lower.includes("not configured") ||
-      lower.includes("missing") ||
+      lower.includes("missing api key") ||
+      lower.includes("api key missing") ||
+      lower.includes("key is missing") ||
+      lower.includes("missing key") ||
       lower.includes("sign in to use the server") ||
       lower.includes("rejected the api key") ||
       lower.includes("daily limit") ||

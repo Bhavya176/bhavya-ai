@@ -16,6 +16,14 @@ import {
 const BANNED_HEADER_NAMES = new Set([
   "host",
   "connection",
+  "keep-alive",
+  "transfer-encoding",
+  "te",
+  "upgrade",
+  "proxy-authorization",
+  "forwarded",
+  "cf-connecting-ip",
+  "true-client-ip",
   "content-length",
   "cookie",
   "set-cookie",
@@ -24,6 +32,8 @@ const BANNED_HEADER_NAMES = new Set([
   "x-forwarded-for",
   "x-real-ip",
 ]);
+
+const MAX_MCP_HEADERS = 20;
 
 const mcpProxySchema = z.object({
   url: z.string().min(1).max(600),
@@ -37,12 +47,15 @@ const mcpProxySchema = z.object({
 function sanitizeUserHeaders(raw: Record<string, string> | undefined): Record<string, string> {
   const clean: Record<string, string> = {};
   if (!raw) return clean;
+  let count = 0;
   for (const [k, v] of Object.entries(raw)) {
+    if (count >= MAX_MCP_HEADERS) break;
     const key = k.trim();
     if (!key || !/^[A-Za-z0-9-]+$/.test(key)) continue;
     if (BANNED_HEADER_NAMES.has(key.toLowerCase())) continue;
     if (/[\r\n]/.test(v)) continue;
     clean[key] = v;
+    count++;
   }
   return clean;
 }
@@ -52,6 +65,7 @@ export const Route = createFileRoute("/api/mcp")({
     handlers: {
       POST: async ({ request }) => {
         const auth = await requireApiAuth(request, {
+          always: true,
           message: "Sign in to call remote MCP servers",
         });
         if (auth.response) return auth.response;
@@ -70,7 +84,11 @@ export const Route = createFileRoute("/api/mcp")({
 
         let body: z.infer<typeof mcpProxySchema>;
         try {
-          const parsed = mcpProxySchema.safeParse(await request.json());
+          const limitedBody = await readTextWithLimit(request, 256_000);
+          if (!limitedBody.ok) {
+            return errorResponse("MCP request body exceeded the 256 KB limit", 413);
+          }
+          const parsed = mcpProxySchema.safeParse(JSON.parse(limitedBody.text));
           if (!parsed.success) {
             return jsonResponse(
               { error: "Invalid MCP request", details: parsed.error.issues[0]?.message },
@@ -108,7 +126,7 @@ export const Route = createFileRoute("/api/mcp")({
           );
         }
 
-        const rpcId = body.rpcId ?? Date.now();
+        const rpcId = body.rpcId ?? crypto.randomUUID();
         const isNotification = body.method.startsWith("notifications/");
         const rpcPayload = isNotification
           ? {
@@ -132,6 +150,8 @@ export const Route = createFileRoute("/api/mcp")({
             };
 
         const controller = new AbortController();
+        const onOuterAbort = () => controller.abort(request.signal.reason);
+        request.signal.addEventListener("abort", onOuterAbort, { once: true });
         const timeout = setTimeout(() => controller.abort(), 25_000);
         try {
           const upstream = await fetch(check.normalizedBase, {
@@ -156,7 +176,7 @@ export const Route = createFileRoute("/api/mcp")({
           if (!upstream.ok) {
             if (upstream.status === 429) {
               return errorResponse(
-                `MCP server rate limited (429): ${rawText.slice(0, 300)}`,
+                `MCP server rate limited (429): ${redactUpstreamDetail(rawText, 300)}`,
                 429,
                 parseUpstreamRetryAfter(upstream),
               );
@@ -176,16 +196,21 @@ export const Route = createFileRoute("/api/mcp")({
           const messages = parseMcpRpcResponses(rawText, isNotification ? undefined : rpcId);
           const match = messages[0];
           if (!match) {
-            return jsonResponse({
-              ok: true,
-              sessionId: nextSessionId,
-              result: rawText ? { raw: rawText } : {},
-            });
+            if (isNotification) {
+              return jsonResponse({ ok: true, sessionId: nextSessionId });
+            }
+            return jsonResponse(
+              { error: "MCP server returned a non-JSON-RPC response", sessionId: nextSessionId },
+              502,
+            );
           }
           if (match.error) {
             return jsonResponse(
               {
-                error: match.error.message || `MCP error ${match.error.code}`,
+                error: redactUpstreamDetail(
+                  match.error.message || `MCP error ${match.error.code}`,
+                  300,
+                ),
                 sessionId: nextSessionId,
               },
               502,
@@ -197,6 +222,7 @@ export const Route = createFileRoute("/api/mcp")({
             result: match.result,
           });
         } catch (err) {
+          if (request.signal.aborted) return new Response(null, { status: 499 });
           return jsonResponse(
             {
               error:
@@ -204,10 +230,11 @@ export const Route = createFileRoute("/api/mcp")({
                   ? "MCP server timed out"
                   : "Failed to reach MCP server",
             },
-            502,
+            (err as Error).name === "AbortError" ? 504 : 502,
           );
         } finally {
           clearTimeout(timeout);
+          request.signal.removeEventListener("abort", onOuterAbort);
         }
       },
     },

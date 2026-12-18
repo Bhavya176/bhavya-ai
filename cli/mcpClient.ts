@@ -12,7 +12,7 @@ import {
   type OpenAiToolDef,
 } from "../src/lib/mcpTypes.js";
 import { buildSafeEnv, type ConfirmToolAction } from "./tools.js";
-import { escapeForTerminal } from "./localSecurity.js";
+import { escapeForTerminal, normalizeTrustedBaseUrl } from "./localSecurity.js";
 import { isWorkspaceConfigTrusted, trustWorkspaceConfig } from "./workspaceTrust.js";
 
 export interface CliMcpStdioServerConfig {
@@ -212,9 +212,22 @@ class StdioMcpConnection {
     this.proc = child;
     this.closed = false;
 
+    child.stdin.on("error", (err) => {
+      if (!this.closed) {
+        this.rejectAll(new Error(`MCP server '${this.entry.name}' stdin error: ${err.message}`));
+      }
+    });
+
+    const MAX_STDOUT_BUFFER_CHARS = 8 * 1024 * 1024;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       this.stdoutBuffer += chunk;
+      if (this.stdoutBuffer.length > MAX_STDOUT_BUFFER_CHARS) {
+        this.stdoutBuffer = "";
+        this.rejectAll(new Error(`MCP server '${this.entry.name}' output exceeded buffer limit`));
+        child.kill("SIGKILL");
+        return;
+      }
       let newlineIdx = this.stdoutBuffer.indexOf("\n");
       while (newlineIdx !== -1) {
         const rawLine = this.stdoutBuffer.slice(0, newlineIdx).trim();
@@ -430,6 +443,12 @@ class HttpMcpConnection {
   }
 
   public async connect(): Promise<McpToolSchema[]> {
+    const trusted = normalizeTrustedBaseUrl(this.entry.url);
+    if (!trusted) {
+      throw new Error(
+        `Refusing unsafe MCP HTTP URL '${this.entry.url}' (must be https:// or loopback http:// without credentials/query).`,
+      );
+    }
     await this.rpc("initialize", {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
@@ -447,6 +466,24 @@ class HttpMcpConnection {
   ): Promise<{ ok: boolean; output: string }> {
     const res = await this.rpc("tools/call", { name: toolName, arguments: args });
     return formatMcpCallResult(res);
+  }
+
+  public async close(): Promise<void> {
+    if (!this.sessionId) return;
+    const sid = this.sessionId;
+    this.sessionId = undefined;
+    try {
+      await fetch(this.entry.url, {
+        method: "DELETE",
+        headers: {
+          "Mcp-Session-Id": sid,
+          ...(this.entry.headers ?? {}),
+        },
+        signal: AbortSignal.timeout(3_000),
+      });
+    } catch {
+      /* ignore teardown failures */
+    }
   }
 }
 
@@ -546,10 +583,23 @@ export class CliMcpManager {
     return first.servers;
   }
 
+  private initPromise: Promise<void> | null = null;
+
   public async ensureInitialized(onStatus?: (msg: string) => void): Promise<void> {
     if (this.initialized) return;
-    this.initialized = true;
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      try {
+        await this.doInitialize(onStatus);
+        this.initialized = true;
+      } finally {
+        this.initPromise = null;
+      }
+    })();
+    return this.initPromise;
+  }
 
+  private async doInitialize(onStatus?: (msg: string) => void): Promise<void> {
     const servers = await this.resolveServers();
     if (servers.length === 0) return;
 
@@ -581,9 +631,7 @@ export class CliMcpManager {
           toolCount: registered,
         });
       } catch (err) {
-        if (conn instanceof StdioMcpConnection) {
-          await conn.close().catch(() => {});
-        }
+        await conn.close().catch(() => {});
         const message = (err as Error).message || "Connection failed";
         this.statuses.push({
           name: srv.name,
@@ -651,10 +699,7 @@ export class CliMcpManager {
     this.bindings.clear();
     this.toolDefs = [];
     this.initialized = false;
-    await Promise.all(
-      conns.map((conn) =>
-        conn instanceof StdioMcpConnection ? conn.close().catch(() => {}) : Promise.resolve(),
-      ),
-    );
+    this.initPromise = null;
+    await Promise.all(conns.map((conn) => conn.close().catch(() => {})));
   }
 }

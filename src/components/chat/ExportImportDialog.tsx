@@ -28,7 +28,7 @@ interface ExportImportDialogProps {
 
 export function ExportImportDialog({ open, onOpenChange, conversation }: ExportImportDialogProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [_importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const handleExport = (type: "md" | "html" | "pdf" | "json") => {
     if (!conversation) {
@@ -158,11 +158,24 @@ export function ExportImportDialog({ open, onOpenChange, conversation }: ExportI
 
           <TabsContent value="import" className="space-y-4 pt-4">
             <div
-              onClick={() => fileInputRef.current?.click()}
-              className="flex flex-col items-center justify-center border-2 border-dashed border-border/80 hover:border-primary/80 rounded-xl p-6 cursor-pointer bg-muted/20 hover:bg-primary/5 transition-all text-center"
+              role="button"
+              tabIndex={0}
+              aria-disabled={importing}
+              onClick={() => {
+                if (!importing) fileInputRef.current?.click();
+              }}
+              onKeyDown={(e) => {
+                if ((e.key === "Enter" || e.key === " ") && !importing) {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              className="flex flex-col items-center justify-center border-2 border-dashed border-border/80 hover:border-primary/80 rounded-xl p-6 cursor-pointer bg-muted/20 hover:bg-primary/5 transition-all text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Upload className="h-8 w-8 text-primary mb-2" />
-              <p className="text-sm font-medium text-foreground">Upload Export File</p>
+              <p className="text-sm font-medium text-foreground">
+                {importing ? "Importing…" : "Upload Export File"}
+              </p>
               <p className="text-xs text-muted-foreground mt-1">
                 Select a JSON export from Bhavya AI, ChatGPT (
                 <code className="text-[11px]">conversations.json</code>), or Claude
@@ -171,6 +184,7 @@ export function ExportImportDialog({ open, onOpenChange, conversation }: ExportI
                 ref={fileInputRef}
                 type="file"
                 accept=".json"
+                disabled={importing}
                 onChange={handleFileUpload}
                 className="hidden"
               />

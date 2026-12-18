@@ -504,7 +504,12 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
 
     let matcher: (line: string) => boolean;
     if (isRegex) {
-      const re = new RegExp(cleanQuery, "i");
+      let re: RegExp;
+      try {
+        re = new RegExp(cleanQuery, "i");
+      } catch (err) {
+        throw new Error(`Invalid regex pattern "${cleanQuery}": ${(err as Error).message}`);
+      }
       matcher = (line) => re.test(line);
     } else {
       const needle = cleanQuery.toLowerCase();
@@ -594,8 +599,13 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     const { fileHandle } = await resolveFileHandle(handle, cleanPath, true);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const writable = await (fileHandle as any).createWritable();
-    await writable.write(content);
-    await writable.close();
+    try {
+      await writable.write(content);
+      await writable.close();
+    } catch (err) {
+      await writable.abort?.().catch(() => {});
+      throw err;
+    }
 
     const currentFiles = get().files;
     const updatedFiles = currentFiles.includes(cleanPath)
@@ -673,8 +683,13 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const writable = await (fileHandle as any).createWritable();
-    await writable.write(newContent);
-    await writable.close();
+    try {
+      await writable.write(newContent);
+      await writable.close();
+    } catch (err) {
+      await writable.abort?.().catch(() => {});
+      throw err;
+    }
 
     const beforeLines = originalContent.split("\n").length;
     const afterLines = newContent.split("\n").length;
@@ -733,16 +748,50 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
         const { fileHandle } = await resolveFileHandle(handle, checkpoint.path, true);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const writable = await (fileHandle as any).createWritable();
-        await writable.write("");
-        await writable.close();
+        try {
+          await writable.write("");
+          await writable.close();
+        } catch (err) {
+          await writable.abort?.().catch(() => {});
+          throw err;
+        }
       }
       await get().rescanFiles();
     } else {
       const { fileHandle } = await resolveFileHandle(handle, checkpoint.path, true);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const writable = await (fileHandle as any).createWritable();
-      await writable.write(checkpoint.beforeContent);
-      await writable.close();
+      try {
+        await writable.write(checkpoint.beforeContent);
+        await writable.close();
+      } catch (err) {
+        await writable.abort?.().catch(() => {});
+        throw err;
+      }
+      const restoredSyms = extractFileSymbols(checkpoint.beforeContent, 8);
+      const nextSymbols = { ...get().symbolsByFile };
+      if (restoredSyms.length > 0) nextSymbols[checkpoint.path] = restoredSyms;
+      else delete nextSymbols[checkpoint.path];
+      const folderName = get().folderName;
+      set((s) => ({
+        symbolsByFile: nextSymbols,
+        ...(folderName
+          ? {
+              projectOverview: buildProjectOverview({
+                folderName,
+                files: s.files,
+                packageJsonText:
+                  checkpoint.path === "package.json"
+                    ? checkpoint.beforeContent
+                    : s.lastPackageJsonText,
+                symbolsByFile: nextSymbols,
+              }),
+            }
+          : {}),
+        ...(checkpoint.path === "package.json"
+          ? { lastPackageJsonText: checkpoint.beforeContent }
+          : {}),
+      }));
     }
 
     set((s) => ({
@@ -768,6 +817,26 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
     const targetUrl = (url || get().bridgeUrl || "ws://127.0.0.1:4193").trim();
     if (!cleanToken) {
       set({ bridgeStatus: "error", bridgeError: "Bridge pairing token is required." });
+      return false;
+    }
+    try {
+      const parsed = new URL(targetUrl);
+      const isLoopback =
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "localhost" ||
+        parsed.hostname === "[::1]" ||
+        parsed.hostname === "::1";
+      const isAllowedProtocol =
+        parsed.protocol === "wss:" || (parsed.protocol === "ws:" && isLoopback);
+      if (!isAllowedProtocol) {
+        set({
+          bridgeStatus: "error",
+          bridgeError: "Bridge URL must use ws:// on localhost/127.0.0.1 or wss://.",
+        });
+        return false;
+      }
+    } catch {
+      set({ bridgeStatus: "error", bridgeError: "Invalid bridge WebSocket URL." });
       return false;
     }
     if (typeof WebSocket === "undefined") {
@@ -871,16 +940,17 @@ export const useLocalWorkspaceStore = create<LocalWorkspaceState>((set, get) => 
 
         ws.onclose = () => {
           clearTimeout(handshakeTimeout);
-          if (activeBridgeSocket === ws) {
+          const wasActive = activeBridgeSocket === ws;
+          if (wasActive) {
             activeBridgeSocket = null;
-          }
-          for (const [id, pending] of pendingBridgeCommands.entries()) {
-            clearTimeout(pending.timeout);
-            pending.reject(new Error("Local CLI bridge disconnected."));
-            pendingBridgeCommands.delete(id);
+            for (const [id, pending] of pendingBridgeCommands.entries()) {
+              clearTimeout(pending.timeout);
+              pending.reject(new Error("Local CLI bridge disconnected."));
+              pendingBridgeCommands.delete(id);
+            }
           }
           if (settled) {
-            if (get().bridgeStatus !== "error") {
+            if (wasActive && get().bridgeStatus !== "error") {
               set({ bridgeStatus: "disconnected" });
             }
           } else {

@@ -5,12 +5,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getClientIp } from "@/lib/serverRateLimit";
 import {
+  discoverServerApiKeyPool,
   enforceDailyQuota,
   envLimit,
   errorResponse,
   jsonResponse as json,
   parseUpstreamRetryAfter,
   rateLimitResponse,
+  readTextWithLimit,
   redactUpstreamDetail,
   requireApiAuth,
   sanitizeUserApiKey,
@@ -45,7 +47,9 @@ export const Route = createFileRoute("/api/generate-image")({
 
         let body: { prompt?: string; model?: string };
         try {
-          body = (await request.json()) as { prompt?: string; model?: string };
+          const limited = await readTextWithLimit(request, 16_000);
+          if (!limited.ok) return json({ error: "Request body too large" }, 413);
+          body = JSON.parse(limited.text) as { prompt?: string; model?: string };
         } catch {
           return json({ error: "Invalid JSON" }, 400);
         }
@@ -62,7 +66,7 @@ export const Route = createFileRoute("/api/generate-image")({
           return json({ error: "Unsupported image model" }, 400);
         }
 
-        const apiKey = userKey || process.env.GEMINI_API_KEY || "";
+        const apiKey = userKey || discoverServerApiKeyPool("GEMINI_API_KEY")[0] || "";
         if (!apiKey) {
           return json(
             {
@@ -103,8 +107,12 @@ export const Route = createFileRoute("/api/generate-image")({
               instances: [{ prompt }],
               parameters: { sampleCount: 1 },
             }),
+            signal: request.signal,
           });
         } catch (err) {
+          if ((err as Error).name === "AbortError" || request.signal.aborted) {
+            return new Response(null, { status: 499 });
+          }
           console.error("[generate-image] fetch failed:", err);
           return json({ error: "Failed to reach Gemini" }, 502);
         }
@@ -117,8 +125,12 @@ export const Route = createFileRoute("/api/generate-image")({
               429,
               parseUpstreamRetryAfter(upstream),
             );
-          if (upstream.status === 401 || upstream.status === 403)
-            return json({ error: "Gemini rejected the API key." }, 401);
+          if (upstream.status === 401) return json({ error: "Gemini rejected the API key." }, 401);
+          if (upstream.status === 403)
+            return json(
+              { error: "Gemini denied image generation (check billing or API permissions)." },
+              403,
+            );
           console.error(`[generate-image] upstream ${upstream.status}: ${text}`);
           return json(
             { error: `Gemini image generation failed (${upstream.status})` },

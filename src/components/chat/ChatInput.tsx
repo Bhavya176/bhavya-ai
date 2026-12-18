@@ -352,6 +352,7 @@ export function ChatInput({
     if (!detectedError || isStreaming || disabled) return;
     const raw = value;
     onSend(buildPostMortemPrompt(raw, detectedError), {
+      images: images.length ? images : undefined,
       files: files.length ? files : undefined,
       webSearch,
       tools: tools || isWorkspaceConnected,
@@ -416,8 +417,7 @@ export function ChatInput({
         `Up to ${MAX_ATTACHMENTS} images and ${MAX_ATTACHMENTS} files per message. Extra ones were skipped.`,
       );
     }
-    if (nextImages.length)
-      setImages((prev) => [...prev, ...nextImages].slice(0, MAX_ATTACHMENTS));
+    if (nextImages.length) setImages((prev) => [...prev, ...nextImages].slice(0, MAX_ATTACHMENTS));
     if (nextFiles.length) setFiles((prev) => [...prev, ...nextFiles].slice(0, MAX_ATTACHMENTS));
   };
 

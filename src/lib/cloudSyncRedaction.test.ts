@@ -35,4 +35,41 @@ describe("redactToolInvocationsForCloud", () => {
     expect(redactToolInvocationsForCloud(undefined)).toBeNull();
     expect(redactToolInvocationsForCloud([])).toBeNull();
   });
+
+  it("redacts local file contents and shell commands inside argsJson and covers overview/find tools", () => {
+    const out = redactToolInvocationsForCloud([
+      {
+        id: "w1",
+        name: "write_local_file",
+        argsJson: JSON.stringify({ path: "src/secret.ts", content: "const TOKEN='abc123';" }),
+        output: "ok",
+        status: "done",
+      },
+      {
+        id: "c1",
+        name: "run_local_command",
+        argsJson: JSON.stringify({ command: "curl -H 'Authorization: Bearer sk-123' https://x" }),
+        output: "secret stdout",
+        status: "done",
+      },
+      {
+        id: "o1",
+        name: "project_overview",
+        argsJson: "{}",
+        output: "package.json deps",
+        status: "done",
+      },
+      {
+        id: "f1",
+        name: "find_local_files",
+        argsJson: JSON.stringify({ pattern: "*.env*", dir: "src" }),
+        output: "src/.env.local",
+        status: "done",
+      },
+    ]);
+    expect(out?.[0].argsJson).toBe('{"path":"src/secret.ts"}');
+    expect(out?.[1].argsJson).toBe("{}");
+    expect(out?.[2].output).toBe("[local output not synced]");
+    expect(out?.[3].output).toBe("[local output not synced]");
+  });
 });

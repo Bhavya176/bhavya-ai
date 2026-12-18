@@ -126,7 +126,7 @@ export function normalizeTrustedBaseUrl(raw: string | undefined): string | null 
   } catch {
     return null;
   }
-  if (u.username || u.password) return null;
+  if (u.username || u.password || u.search || u.hash) return null;
   const host = u.hostname.toLowerCase();
   const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   if (u.protocol === "https:" || (u.protocol === "http:" && isLoopback)) {
@@ -159,6 +159,17 @@ export class AuthFailureLimiter {
   public recordFailure(clientId: string, now = Date.now()): void {
     const entry = this.failures.get(clientId);
     if (!entry || now - entry.windowStart > this.windowMs) {
+      if (this.failures.size >= 1024 && !this.failures.has(clientId)) {
+        for (const [k, v] of this.failures) {
+          if (v.lockedUntil <= now && now - v.windowStart > this.windowMs) {
+            this.failures.delete(k);
+          }
+        }
+        if (this.failures.size >= 1024) {
+          const oldestKey = this.failures.keys().next().value;
+          if (oldestKey !== undefined) this.failures.delete(oldestKey);
+        }
+      }
       this.failures.set(clientId, { count: 1, windowStart: now, lockedUntil: 0 });
       return;
     }

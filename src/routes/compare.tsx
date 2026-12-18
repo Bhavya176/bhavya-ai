@@ -1,7 +1,7 @@
 // Dedicated /compare playground: 2-model Compare, blind Battle, or
 // 4-model Prompt Replay Benchmark with TTFT, latency & tok/s feeding /leaderboard.
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -99,6 +99,12 @@ function ComparePage() {
   const [revealed, setRevealed] = useState(true);
   const [voted, setVoted] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const finished = useMemo(
     () => !busy && (out.a.length > 0 || out.b.length > 0 || errs.a || errs.b),
@@ -210,8 +216,11 @@ function ComparePage() {
         const finishedAt = Date.now();
         const totalMs = finishedAt - startedAt;
         const outputTokens = res.usage?.outputTokens || Math.ceil(acc.length / 4);
-        const tokensPerSec = Number((outputTokens / Math.max(0.05, totalMs / 1000)).toFixed(1));
         const ttftMs = firstTokenAt ? firstTokenAt - startedAt : totalMs;
+        const decodeMs = firstTokenAt
+          ? Math.max(50, finishedAt - firstTokenAt)
+          : Math.max(50, totalMs);
+        const tokensPerSec = Number((outputTokens / (decodeMs / 1000)).toFixed(1));
 
         const finalSlot: BenchmarkSlotMetrics = {
           slot,
@@ -245,8 +254,10 @@ function ComparePage() {
       );
     }
 
-    abortRef.current = null;
-    setBusy(false);
+    if (abortRef.current === ctrl) {
+      abortRef.current = null;
+      setBusy(false);
+    }
   };
 
   const send = async () => {
@@ -269,6 +280,9 @@ function ComparePage() {
       setVoted(false);
     }
 
+    const ctrl = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = ctrl;
     setBusy(true);
     setOut({ a: "", b: "" });
     setErrs({});
@@ -283,13 +297,17 @@ function ComparePage() {
         temperature: defaultTemperature,
         maxTokens: defaultMaxTokens,
         apiKey: apiKeys[m.provider],
+        signal: ctrl.signal,
         onDelta: (chunk) => setOut((s) => ({ ...s, [col]: s[col] + chunk })),
       });
-      if (!r.ok) setErrs((s) => ({ ...s, [col]: r.error || "Failed" }));
+      if (!r.ok && !ctrl.signal.aborted) setErrs((s) => ({ ...s, [col]: r.error || "Failed" }));
     };
 
     await Promise.all([runOne("a", a), runOne("b", b)]);
-    setBusy(false);
+    if (abortRef.current === ctrl) {
+      abortRef.current = null;
+      setBusy(false);
+    }
   };
 
   const vote = (outcome: Outcome) => {

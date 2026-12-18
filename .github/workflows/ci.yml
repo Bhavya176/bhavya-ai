@@ -48,6 +48,34 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: CLI smoke check
+        run: |
+          node ./bin/bhavya-code.js --help >/dev/null
+          node ./bin/bhavya-code.js /skills >/dev/null
+
+      - name: Verify Chrome extension zip matches extension/
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const { execFileSync } = require("child_process");
+            const srcFiles = fs.readdirSync("extension").filter(f => f !== ".DS_Store").sort();
+            const zipList = execFileSync("unzip", ["-Z1", "public/bhavya-ai-extension.zip"], { encoding: "utf8" })
+              .trim().split(/\r?\n/).filter(Boolean).sort();
+            if (JSON.stringify(srcFiles) !== JSON.stringify(zipList)) {
+              console.error("Extension zip file list mismatch:", { srcFiles, zipList });
+              process.exit(1);
+            }
+            for (const f of srcFiles) {
+              const a = fs.readFileSync(path.join("extension", f));
+              const b = execFileSync("unzip", ["-p", "public/bhavya-ai-extension.zip", f]);
+              if (!a.equals(b)) {
+                console.error("Extension zip content mismatch:", f);
+                process.exit(1);
+              }
+            }
+          '
+
       - name: Dependency audit (blocking on critical)
         run: npx --yes bun@${BUN_VERSION} audit --audit-level=critical
 

@@ -9,7 +9,13 @@ import {
   resolveTargetRoute,
   type GatewayKeyPools,
 } from "./gateway.js";
-import { buildProjectSummary, CLI_TOOLS, executeCliTool } from "./tools.js";
+import {
+  buildProjectSummary,
+  CLI_TOOLS,
+  executeCliTool,
+  MUTATING_CLI_TOOL_NAMES,
+} from "./tools.js";
+import { defaultMaxTokensFor } from "../src/lib/outputBudget.js";
 import {
   AuthFailureLimiter,
   isAllowedLocalBrowserOrigin,
@@ -21,7 +27,7 @@ import {
   type McpToolSchema,
 } from "../src/lib/mcpTypes.js";
 
-const WRITE_OR_EXEC_TOOLS = new Set(["write_file", "edit_file", "run_command"]);
+const WRITE_OR_EXEC_TOOLS = MUTATING_CLI_TOOL_NAMES;
 const CLI_TOOL_NAMES = new Set(CLI_TOOLS.map((t) => t.function.name));
 
 export const WORKSPACE_MCP_TOOLS: McpToolSchema[] = CLI_TOOLS.map((tool) => ({
@@ -183,10 +189,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>, ctx: 
       }
       messages.push({ role: "user", content: prompt });
 
+      const maxTokens = defaultMaxTokensFor(route.provider, route.modelId);
       const payload: Record<string, unknown> = {
         model: route.modelId,
         messages,
         stream: false,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
       };
       if (typeof args.temperature === "number" && Number.isFinite(args.temperature)) {
         payload.temperature = args.temperature;
@@ -289,6 +297,9 @@ export async function handleMcpServerRequest(
   const msg = rawMsg as JsonRpcRequestLike;
   const hasId = Object.prototype.hasOwnProperty.call(msg, "id") && msg.id !== undefined;
   const id = hasId ? (msg.id ?? null) : null;
+  if (msg.jsonrpc !== undefined && msg.jsonrpc !== "2.0") {
+    return makeError(id, -32600, "Invalid Request: jsonrpc must be '2.0'");
+  }
   const method = typeof msg.method === "string" ? msg.method : "";
 
   if (!method) {
@@ -652,7 +663,13 @@ export async function startHttpMcpServer(
           : undefined;
 
       if (method === "DELETE") {
-        if (incomingSid) sessions.delete(incomingSid);
+        if (incomingSid) {
+          if (!sessions.delete(incomingSid)) {
+            res.writeHead(404, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+            res.end(JSON.stringify({ error: "Unknown or expired MCP session." }));
+            return;
+          }
+        }
         res.writeHead(200, { "Content-Type": "application/json", ...corsHeadersFor(req) });
         res.end(JSON.stringify({ ok: true }));
         return;
@@ -674,6 +691,11 @@ export async function startHttpMcpServer(
       }
 
       const isBatch = Array.isArray(payload);
+      if (isBatch && (payload as unknown[]).length === 0) {
+        res.writeHead(400, { "Content-Type": "application/json", ...corsHeadersFor(req) });
+        res.end(JSON.stringify(makeError(null, -32600, "Invalid Request: empty batch")));
+        return;
+      }
       const items: unknown[] = isBatch ? (payload as unknown[]) : [payload];
 
       let activeSid = incomingSid;

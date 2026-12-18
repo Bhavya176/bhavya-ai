@@ -71,15 +71,35 @@ export function useSpeechRecognition(
   onTextRef.current = onText;
 
   const intentionalStopRef = useRef(false);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
   useEffect(() => {
     setSupported(!!getSR());
+    return () => {
+      intentionalStopRef.current = true;
+      if (restartTimerRef.current) {
+        clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
+      if (recRef.current) {
+        try {
+          recRef.current.abort();
+        } catch {
+          /* ignore */
+        }
+        recRef.current = null;
+      }
+    };
   }, []);
 
   const stop = useCallback(() => {
     intentionalStopRef.current = true;
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     if (recRef.current) {
       try {
         recRef.current.stop();
@@ -128,7 +148,7 @@ export function useSpeechRecognition(
             interim += res[0].transcript;
           }
         }
-        const full = (final || interim).trim();
+        const full = (final + interim).trim();
         if (full) {
           setTranscript(full);
           onTextRef.current?.(full, Boolean(final));
@@ -139,7 +159,9 @@ export function useSpeechRecognition(
         recRef.current = null;
         // Auto-reconnect if continuous/conversational listening is active and stop was not intentional
         if (optionsRef.current?.autoRestart && !intentionalStopRef.current) {
-          setTimeout(() => {
+          if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+          restartTimerRef.current = setTimeout(() => {
+            restartTimerRef.current = null;
             if (!intentionalStopRef.current) {
               start(preferredLang);
             }
@@ -318,6 +340,7 @@ export function useSpeechSynthesis() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const supported = typeof window !== "undefined" && "speechSynthesis" in window;
   const keepAliveRef = useRef<NodeJS.Timeout | null>(null);
+  const speakGenRef = useRef(0);
 
   useEffect(() => {
     if (!supported) return;
@@ -333,10 +356,15 @@ export function useSpeechSynthesis() {
     window.speechSynthesis.addEventListener?.("voiceschanged", updateVoices);
     return () => {
       window.speechSynthesis.removeEventListener?.("voiceschanged", updateVoices);
+      if (keepAliveRef.current) {
+        clearInterval(keepAliveRef.current);
+        keepAliveRef.current = null;
+      }
     };
   }, [supported]);
 
   const stop = useCallback(() => {
+    speakGenRef.current++;
     if (keepAliveRef.current) {
       clearInterval(keepAliveRef.current);
       keepAliveRef.current = null;
@@ -386,13 +414,22 @@ export function useSpeechSynthesis() {
         if (best) u.voice = best;
       }
 
+      const myGen = ++speakGenRef.current;
       u.onstart = () => {
+        if (myGen !== speakGenRef.current) return;
         setSpeaking(true);
         setSpeakingId(id);
 
         // Keep-alive for Chrome 15-second utterance hang bug
         if (keepAliveRef.current) clearInterval(keepAliveRef.current);
         keepAliveRef.current = setInterval(() => {
+          if (myGen !== speakGenRef.current) {
+            if (keepAliveRef.current) {
+              clearInterval(keepAliveRef.current);
+              keepAliveRef.current = null;
+            }
+            return;
+          }
           if (window.speechSynthesis.speaking) {
             window.speechSynthesis.pause();
             window.speechSynthesis.resume();
@@ -404,6 +441,7 @@ export function useSpeechSynthesis() {
       };
 
       const handleDone = () => {
+        if (myGen !== speakGenRef.current) return;
         if (keepAliveRef.current) {
           clearInterval(keepAliveRef.current);
           keepAliveRef.current = null;
@@ -469,12 +507,14 @@ export function useStreamingSpeechSynthesis(options?: {
   const pendingBufferRef = useRef<string>("");
   const isPlayingRef = useRef<boolean>(false);
   const isFinishedRef = useRef<boolean>(false);
+  const queueGenRef = useRef<number>(0);
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
   const { speak: rawSpeak, stop: rawStop, voices } = useSpeechSynthesis();
 
   const playNext = useCallback(() => {
+    const myGen = queueGenRef.current;
     if (queueRef.current.length === 0) {
       if (isFinishedRef.current) {
         isPlayingRef.current = false;
@@ -498,6 +538,7 @@ export function useStreamingSpeechSynthesis(options?: {
       rate: optionsRef.current?.rate ?? 1.1,
       pitch: optionsRef.current?.pitch ?? 1.0,
       onEndCallback: () => {
+        if (myGen !== queueGenRef.current) return;
         playNext();
       },
     });
@@ -534,6 +575,7 @@ export function useStreamingSpeechSynthesis(options?: {
   }, [playNext]);
 
   const cancel = useCallback(() => {
+    queueGenRef.current++;
     isFinishedRef.current = false;
     queueRef.current = [];
     pendingBufferRef.current = "";

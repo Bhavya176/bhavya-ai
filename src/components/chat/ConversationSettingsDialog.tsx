@@ -1,6 +1,6 @@
 // Per-conversation settings: system prompt, temperature, max tokens.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -38,7 +38,10 @@ export function ConversationSettingsDialog({
     setReasoningEffort,
     setResponseFormatJson,
   } = useChatStore();
-  const defaults = useSettingsStore();
+  const defaultSystemPrompt = useSettingsStore((s) => s.defaultSystemPrompt);
+  const defaultTemperature = useSettingsStore((s) => s.defaultTemperature);
+  const defaultMaxTokens = useSettingsStore((s) => s.defaultMaxTokens);
+  const defaultReasoningEffort = useSettingsStore((s) => s.defaultReasoningEffort);
 
   const [prompt, setPrompt] = useState("");
   const [temp, setTemp] = useState(0.7);
@@ -46,14 +49,30 @@ export function ConversationSettingsDialog({
   const [effort, setEffort] = useState<ReasoningEffort>("default");
   const [jsonMode, setJsonMode] = useState(false);
 
+  const convId = conversation?.id;
+  const prevKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!conversation || !open) return;
-    setPrompt(conversation.systemPrompt ?? defaults.defaultSystemPrompt ?? "");
-    setTemp(conversation.temperature ?? defaults.defaultTemperature ?? 0.7);
-    setMaxTok(conversation.maxTokens ?? defaults.defaultMaxTokens ?? 0);
-    setEffort(conversation.reasoningEffort ?? defaults.defaultReasoningEffort ?? "default");
+    if (!open || !conversation) {
+      prevKeyRef.current = null;
+      return;
+    }
+    const nextKey = `${conversation.id}`;
+    if (prevKeyRef.current === nextKey) return;
+    prevKeyRef.current = nextKey;
+    setPrompt(conversation.systemPrompt ?? defaultSystemPrompt ?? "");
+    setTemp(conversation.temperature ?? defaultTemperature ?? 0.7);
+    setMaxTok(conversation.maxTokens ?? defaultMaxTokens ?? 0);
+    setEffort(conversation.reasoningEffort ?? defaultReasoningEffort ?? "default");
     setJsonMode(Boolean(conversation.responseFormatJson));
-  }, [conversation, open, defaults]);
+  }, [
+    open,
+    convId,
+    conversation,
+    defaultSystemPrompt,
+    defaultTemperature,
+    defaultMaxTokens,
+    defaultReasoningEffort,
+  ]);
 
   const save = () => {
     if (!conversation) return;

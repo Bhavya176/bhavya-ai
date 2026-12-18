@@ -51,11 +51,13 @@ describe("geminiInteractions", () => {
     const steps = payload.input as Array<{ type: string; content: Array<Record<string, unknown>> }>;
     expect(steps[0].type).toBe("system_input");
     expect(String(steps[0].content[0].text)).toContain("Be concise.");
-    expect(String(steps[0].content[0].text)).toContain("[1] Docs example");
+    expect(String(steps[0].content[0].text)).not.toContain("[1] Docs example");
     expect(steps[1].type).toBe("user_input");
-    expect(String(steps[1].content[0].text)).toContain("const x=1;");
-    expect(steps[2].type).toBe("model_output");
-    expect(steps[3].content[1]).toEqual({
+    expect(String(steps[1].content[0].text)).toContain("[1] Docs example");
+    expect(steps[2].type).toBe("user_input");
+    expect(String(steps[2].content[0].text)).toContain("const x=1;");
+    expect(steps[3].type).toBe("model_output");
+    expect(steps[4].content[1]).toEqual({
       type: "image",
       mime_type: "image/png",
       data: "AAAA",

@@ -93,8 +93,10 @@ describe("CLI AgentSession resilience and compaction", () => {
     const res = session.compactHistory(6);
     expect(res).not.toBeNull();
     expect(res?.coveredCount).toBe(6);
-    expect(session.getHistory().length).toBe(8); // system + summary + 6 recent
+    expect(session.getHistory().length).toBe(9); // system + user summary + assistant ack + 6 recent
+    expect(session.getHistory()[1]?.role).toBe("user");
     expect(session.getHistory()[1]?.content).toContain("[Conversation Summary]");
+    expect(session.getHistory()[2]?.role).toBe("assistant");
   });
 
   it("strips mutating tools and injects read-only directive in Plan Mode", async () => {

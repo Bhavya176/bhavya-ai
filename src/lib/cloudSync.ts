@@ -83,10 +83,7 @@ function isSchemaMissingError(error: { code?: string; message?: string } | null)
     error.code === "PGRST204" ||
     error.code === "PGRST205" ||
     error.code === "42P01" ||
-    error.code === "42703" ||
-    Boolean(error.message?.includes("column")) ||
-    Boolean(error.message?.includes("schema cache")) ||
-    Boolean(error.message?.includes("does not exist"))
+    error.code === "42703"
   );
 }
 
@@ -167,16 +164,19 @@ function toFullConvRow(c: Conversation, userId: string) {
   };
 }
 
-async function safeUpsertConversations(convs: Conversation[], userId: string) {
-  if (convs.length === 0) return;
+async function safeUpsertConversations(convs: Conversation[], userId: string): Promise<boolean> {
+  if (convs.length === 0) return true;
 
   if (remoteHasConvMetaColumns === false) {
     const baseRows = convs.map((c) => toBaseConvRow(c, userId));
     const { error } = await supabase
       .from("conversations")
       .upsert(baseRows as never, { onConflict: "id" });
-    if (error) console.warn("[cloudSync] base conversation sync error:", error.message);
-    return;
+    if (error) {
+      console.warn("[cloudSync] base conversation sync error:", error.message);
+      return false;
+    }
+    return true;
   }
 
   const fullRows = convs.map((c) => toFullConvRow(c, userId));
@@ -190,17 +190,19 @@ async function safeUpsertConversations(convs: Conversation[], userId: string) {
         .upsert(baseRows as never, { onConflict: "id" });
       if (fallback.error) {
         console.warn("[cloudSync] fallback conversation sync error:", fallback.error.message);
+        return false;
       }
-      return;
+      return true;
     }
     console.warn("[cloudSync] conversation sync error:", res.error.message);
-  } else {
-    remoteHasConvMetaColumns = true;
+    return false;
   }
+  remoteHasConvMetaColumns = true;
+  return true;
 }
 
-async function safeUpsertFolders(folders: Folder[], userId: string) {
-  if (folders.length === 0 || remoteHasFoldersTable === false) return;
+async function safeUpsertFolders(folders: Folder[], userId: string): Promise<boolean> {
+  if (folders.length === 0 || remoteHasFoldersTable === false) return true;
   const rows = folders.map((f) => ({
     id: f.id,
     user_id: userId,
@@ -214,12 +216,13 @@ async function safeUpsertFolders(folders: Folder[], userId: string) {
   if (error) {
     if (isSchemaMissingError(error)) {
       remoteHasFoldersTable = false;
-      return;
+      return true;
     }
     console.warn("[cloudSync] folder sync error:", error.message);
-  } else {
-    remoteHasFoldersTable = true;
+    return false;
   }
+  remoteHasFoldersTable = true;
+  return true;
 }
 
 async function pullCloud(
@@ -248,21 +251,29 @@ async function pullCloud(
     remoteHasConvMetaColumns = true;
   }
 
-  // Fetch messages only for the bounded set of pulled conversations in chunks.
+  // Fetch messages only for the bounded set of pulled conversations in paginated chunks.
   const convIds = convs.map((c) => c.id);
   const msgs: DbMessage[] = [];
+  const PAGE_SIZE = 1000;
   for (let i = 0; i < convIds.length; i += MESSAGE_QUERY_CHUNK_SIZE) {
     const chunk = convIds.slice(i, i + MESSAGE_QUERY_CHUNK_SIZE);
-    const msgRes = await supabase
-      .from("messages")
-      .select("*")
-      .eq("user_id", userId)
-      .in("conversation_id", chunk)
-      .order("created_at", { ascending: true });
-    if (msgRes.error) {
-      throw new Error(msgRes.error.message || "Failed to load synced messages");
+    let offset = 0;
+    while (true) {
+      const msgRes = await supabase
+        .from("messages")
+        .select("*")
+        .eq("user_id", userId)
+        .in("conversation_id", chunk)
+        .order("created_at", { ascending: true })
+        .range(offset, offset + PAGE_SIZE - 1);
+      if (msgRes.error) {
+        throw new Error(msgRes.error.message || "Failed to load synced messages");
+      }
+      const batch = (msgRes.data ?? []) as DbMessage[];
+      msgs.push(...batch);
+      if (batch.length < PAGE_SIZE) break;
+      offset += PAGE_SIZE;
     }
-    if (msgRes.data) msgs.push(...(msgRes.data as DbMessage[]));
   }
 
   // Pull folders if the folders table exists remotely
@@ -325,16 +336,19 @@ function toBaseMessageRow(row: Record<string, unknown>) {
   };
 }
 
-async function safeUpsertMessages(rows: Array<Record<string, unknown>>) {
-  if (rows.length === 0) return;
+async function safeUpsertMessages(rows: Array<Record<string, unknown>>): Promise<boolean> {
+  if (rows.length === 0) return true;
 
   if (remoteHasRichColumns === false) {
     const baseRows = rows.map(toBaseMessageRow);
     const { error } = await supabase
       .from("messages")
       .upsert(baseRows as never, { onConflict: "id" });
-    if (error) console.warn("[cloudSync] base message sync error:", error.message);
-    return;
+    if (error) {
+      console.warn("[cloudSync] base message sync error:", error.message);
+      return false;
+    }
+    return true;
   }
 
   const res = await supabase.from("messages").upsert(rows as never, { onConflict: "id" });
@@ -347,13 +361,15 @@ async function safeUpsertMessages(rows: Array<Record<string, unknown>>) {
         .upsert(baseRows as never, { onConflict: "id" });
       if (fallback.error) {
         console.warn("[cloudSync] fallback base message sync error:", fallback.error.message);
+        return false;
       }
-      return;
+      return true;
     }
     console.warn("[cloudSync] message sync error:", res.error.message);
-  } else {
-    remoteHasRichColumns = true;
+    return false;
   }
+  remoteHasRichColumns = true;
+  return true;
 }
 
 async function buildApiKeyUpsertRows(
@@ -502,9 +518,13 @@ export function mergeCloudAndLocalKeys(
   const localOnlyKeys: Partial<Record<Provider, string>> = {};
   for (const [k, v] of Object.entries(localKeys)) {
     const p = k as Provider;
-    if (v && !rawCloudKeys[p]) {
+    if (!v) continue;
+    if (!rawCloudKeys[p]) {
       mergedKeys[p] = v;
       localOnlyKeys[p] = v;
+    } else if (!plaintextCloudKeys[p]) {
+      // Cloud holds an encrypted (locked) key; keep local plaintext active until unlocked.
+      mergedKeys[p] = v;
     }
   }
   return { mergedKeys, localOnlyKeys };
@@ -518,12 +538,13 @@ async function pushAllLocal(
   syncApiKeys: boolean,
   e2eeVaultEnabled = false,
   vaultPassphrase: string | null = null,
-): Promise<void> {
-  await safeUpsertFolders(folders, userId);
+): Promise<boolean> {
+  let ok = true;
+  if (!(await safeUpsertFolders(folders, userId))) ok = false;
 
   const eligibleConvs = conversations.filter((c) => !c.isTemporary);
   if (eligibleConvs.length > 0) {
-    await safeUpsertConversations(eligibleConvs, userId);
+    if (!(await safeUpsertConversations(eligibleConvs, userId))) ok = false;
 
     const msgRows = eligibleConvs.flatMap((c) =>
       c.messages.map((m) => ({
@@ -545,7 +566,7 @@ async function pushAllLocal(
       })),
     );
     if (msgRows.length > 0) {
-      await safeUpsertMessages(msgRows);
+      if (!(await safeUpsertMessages(msgRows))) ok = false;
     }
   }
 
@@ -553,11 +574,15 @@ async function pushAllLocal(
     const keyRows = await buildApiKeyUpsertRows(userId, apiKeys, e2eeVaultEnabled, vaultPassphrase);
     if (keyRows && keyRows.length > 0) {
       const syncRes = await safeUpsertApiKeyRows(keyRows);
-      if (syncRes.failedProviders.length > 0 && syncRes.errorMessage) {
-        console.warn("[cloudSync] pushAllLocal API-key warning:", syncRes.errorMessage);
+      if (syncRes.failedProviders.length > 0) {
+        ok = false;
+        if (syncRes.errorMessage) {
+          console.warn("[cloudSync] pushAllLocal API-key warning:", syncRes.errorMessage);
+        }
       }
     }
   }
+  return ok;
 }
 
 /**
@@ -567,7 +592,7 @@ async function pushAllLocal(
 export async function unlockAndSyncVaultKeys(
   userId: string,
   passphrase: string,
-): Promise<{ unlockedCount: number; syncedCount: number }> {
+): Promise<{ unlockedCount: number; syncedCount: number; failedProviders: Provider[] }> {
   const cleanPass = passphrase;
   if (!cleanPass) throw new Error("Enter your Vault passphrase.");
 
@@ -595,8 +620,10 @@ export async function unlockAndSyncVaultKeys(
 
   const rows = await buildApiKeyUpsertRows(userId, merged, true, cleanPass);
   let syncedCount = 0;
+  let failedProviders: Provider[] = [];
   if (rows && rows.length > 0) {
     const upsertRes = await safeUpsertApiKeyRows(rows);
+    failedProviders = upsertRes.failedProviders;
     if (upsertRes.savedCount === 0 && upsertRes.errorMessage) {
       throw new Error(upsertRes.errorMessage);
     }
@@ -614,6 +641,7 @@ export async function unlockAndSyncVaultKeys(
   return {
     unlockedCount: Object.keys(plaintextKeys).length,
     syncedCount,
+    failedProviders,
   };
 }
 
@@ -647,6 +675,12 @@ export function useCloudSync() {
     const prev = userIdRef.current;
     const curr = user?.id ?? null;
     userIdRef.current = curr;
+
+    if (prev !== curr) {
+      for (const timer of debounceTimers.current.values()) clearTimeout(timer);
+      debounceTimers.current.clear();
+      pendingFlushes.current.clear();
+    }
 
     if (prev && !curr) {
       // Signed out → wipe keys & in-memory vault passphrase; preserve chats only in Local-Only mode.
@@ -709,6 +743,7 @@ export function useCloudSync() {
             cloudKeys,
             vaultPass,
           );
+          if (cancelled || userIdRef.current !== curr) return;
           useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
           if (lockedCount > 0) {
             applyHydratedSettings({ e2eeVaultEnabled: true });
@@ -810,6 +845,7 @@ export function useCloudSync() {
           cloudKeys,
           vaultPass,
         );
+        if (cancelled || userIdRef.current !== uid) return;
         useKeyVaultStore.getState().setLockedCloudKeys(encryptedKeys);
         if (lockedCount > 0) {
           applyHydratedSettings({ e2eeVaultEnabled: true });
@@ -872,7 +908,9 @@ export function useCloudSync() {
               .delete()
               .eq("id", fid)
               .eq("user_id", uid)
-              .then(() => {});
+              .then(({ error }) => {
+                if (error) console.warn("[cloudSync] folder delete error:", error.message);
+              });
           }
         }
         const changedFolders = state.folders.filter((f) => {
@@ -891,15 +929,22 @@ export function useCloudSync() {
         state.conversations.filter((c) => !c.isTemporary).map((c) => c.id),
       );
 
-      // Deletions
+      // Deletions (cancel any pending upsert first so out-of-order writes cannot resurrect rows)
       for (const id of prevConvIds) {
         if (!currConvIds.has(id)) {
+          const convKey = `conv:${id}`;
+          const t = timers.get(convKey);
+          if (t) clearTimeout(t);
+          timers.delete(convKey);
+          flushes.delete(convKey);
           supabase
             .from("conversations")
             .delete()
             .eq("id", id)
             .eq("user_id", uid)
-            .then(() => {});
+            .then(({ error }) => {
+              if (error) console.warn("[cloudSync] conversation delete error:", error.message);
+            });
         }
       }
 
@@ -925,6 +970,7 @@ export function useCloudSync() {
           const flushConv = async () => {
             timers.delete(convKey);
             flushes.delete(convKey);
+            if (userIdRef.current !== uid) return;
             const currentConv = useChatStore.getState().conversations.find((x) => x.id === c.id);
             if (!currentConv) return;
             await safeUpsertConversations([currentConv], uid);
@@ -943,12 +989,19 @@ export function useCloudSync() {
 
         for (const m of prevMsgs) {
           if (!currIds.has(m.id)) {
+            const msgKey = `msg:${m.id}`;
+            const t = timers.get(msgKey);
+            if (t) clearTimeout(t);
+            timers.delete(msgKey);
+            flushes.delete(msgKey);
             supabase
               .from("messages")
               .delete()
               .eq("id", m.id)
               .eq("user_id", uid)
-              .then(() => {});
+              .then(({ error }) => {
+                if (error) console.warn("[cloudSync] message delete error:", error.message);
+              });
           }
         }
 
@@ -973,6 +1026,7 @@ export function useCloudSync() {
             const flushMsg = async () => {
               timers.delete(key);
               flushes.delete(key);
+              if (userIdRef.current !== uid) return;
               const currentConv = useChatStore.getState().conversations.find((x) => x.id === c.id);
               const currentMsg = currentConv?.messages.find((x) => x.id === m.id);
               if (!currentMsg) return;
@@ -1093,7 +1147,7 @@ export async function syncAllToCloud(userId: string): Promise<boolean> {
     const localConvs = state.conversations.filter((c) => !c.isTemporary);
     const { apiKeys, syncApiKeys, e2eeVaultEnabled } = useSettingsStore.getState();
     const vaultPass = useKeyVaultStore.getState().passphrase;
-    await pushAllLocal(
+    return await pushAllLocal(
       userId,
       localConvs,
       state.folders,
@@ -1102,7 +1156,6 @@ export async function syncAllToCloud(userId: string): Promise<boolean> {
       e2eeVaultEnabled,
       vaultPass,
     );
-    return true;
   } catch (err) {
     console.error("[cloudSync] Manual sync failed:", err);
     return false;

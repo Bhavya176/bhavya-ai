@@ -49,7 +49,7 @@ const REPORT_ONLY_CSP = [
   // esm.sh, jsDelivr incl. pdf.js, unpkg) must stay allowed here.
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://cdnjs.cloudflare.com",
   "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
-  "img-src 'self' data: blob: https://*.supabase.co https://storage.googleapis.com",
+  "img-src 'self' data: blob: https:",
   "font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
   `connect-src 'self' ${PROVIDER_CONNECT_SRC.join(" ")}`,
   "media-src 'self' blob: data:",

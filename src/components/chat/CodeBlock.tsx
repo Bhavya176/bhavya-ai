@@ -87,8 +87,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
     );
   }
 
-  const isExecutable =
-    lang === "js" || lang === "javascript" || lang === "ts" || lang === "typescript";
+  const isExecutable = lang === "js" || lang === "javascript";
   const isHtmlPreviewable = lang === "html" || lang === "svg";
   const isReact = detectArtifactType(lang, code) === "react";
   const displayLang = LANGUAGE_LABELS[lang] || (lang ? lang.toUpperCase() : "Code");
@@ -241,7 +240,7 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
       )}
 
       {/* Interactive JS Run Output Drawer */}
-      {isExecutable && isConsoleOpen && runResult && (
+      {isExecutable && runResult && (
         <div className="border-t border-border/60 bg-background/90 text-xs">
           <div
             onClick={() => setIsConsoleOpen(!isConsoleOpen)}
@@ -260,7 +259,12 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
                 </span>
               )}
             </div>
-            <Button variant="ghost" size="sm" className="h-5 w-5 p-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-5 w-5 p-0"
+              aria-label={isConsoleOpen ? "Collapse output" : "Expand output"}
+            >
               {isConsoleOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -269,27 +273,29 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
             </Button>
           </div>
 
-          <div className="p-3 font-mono space-y-1 max-h-48 overflow-y-auto">
-            {runResult.logs.length > 0 && (
-              <div className="text-muted-foreground whitespace-pre-wrap">
-                {runResult.logs.map((log, i) => (
-                  <div key={i} className="text-[12px]">
-                    {log}
-                  </div>
-                ))}
-              </div>
-            )}
-            {runResult.result && runResult.result !== "undefined" && (
-              <div className="text-primary font-medium whitespace-pre-wrap text-[12px]">
-                ↪ {runResult.result}
-              </div>
-            )}
-            {runResult.error && (
-              <div className="text-destructive font-medium whitespace-pre-wrap text-[12px]">
-                ❌ {runResult.error}
-              </div>
-            )}
-          </div>
+          {isConsoleOpen && (
+            <div className="p-3 font-mono space-y-1 max-h-48 overflow-y-auto">
+              {runResult.logs.length > 0 && (
+                <div className="text-muted-foreground whitespace-pre-wrap">
+                  {runResult.logs.map((log, i) => (
+                    <div key={i} className="text-[12px]">
+                      {log}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {runResult.result && runResult.result !== "undefined" && (
+                <div className="text-primary font-medium whitespace-pre-wrap text-[12px]">
+                  ↪ {runResult.result}
+                </div>
+              )}
+              {runResult.error && (
+                <div className="text-destructive font-medium whitespace-pre-wrap text-[12px]">
+                  ❌ {runResult.error}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

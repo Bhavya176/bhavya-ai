@@ -82,6 +82,22 @@ export function parseRetryAfterSeconds(errorText?: string): number {
   return 60;
 }
 
+/** Parses an HTTP `Retry-After` header (delta-seconds or HTTP-date) into bounded seconds. */
+export function parseRetryAfterHeader(raw: string | null | undefined): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const asNum = Number(trimmed);
+  if (Number.isFinite(asNum) && asNum > 0) {
+    return Math.max(5, Math.min(300, Math.ceil(asNum)));
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    const diffSec = Math.ceil((parsedDate - Date.now()) / 1000);
+    if (diffSec > 0) return Math.max(5, Math.min(300, diffSec));
+  }
+  return undefined;
+}
+
 function pruneEventsForCurrentDay(events: QuotaUsageEvent[], now: number): QuotaUsageEvent[] {
   const todayKey = toUtcDayKey(now);
   const minuteCutoff = now - 60_000;
@@ -130,11 +146,11 @@ export const useProviderQuotaStore = create<ProviderQuotaState>()(
       clearCooldown: (provider, modelKey) =>
         set((s) => {
           const next = { ...s.cooldowns };
-          delete next[provider];
           const nextModels = { ...s.modelCooldowns };
           if (modelKey) {
             delete nextModels[modelKey];
           } else {
+            delete next[provider];
             const prefix = `${provider}:`;
             const slashPrefix = `${provider}/`;
             for (const k of Object.keys(nextModels)) {

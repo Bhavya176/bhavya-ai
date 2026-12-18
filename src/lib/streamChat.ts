@@ -9,7 +9,11 @@ import { supabase } from "@/integrations/supabase/client";
 import { optimizeChatContext } from "./contextOptimizer";
 import { formatRAGContext, retrieveChunksWithinBudget } from "./documentRAG";
 import { loadDocumentChunks } from "./documentRAGStore";
-import { parseRetryAfterSeconds, useProviderQuotaStore } from "./providerQuota";
+import {
+  parseRetryAfterHeader,
+  parseRetryAfterSeconds,
+  useProviderQuotaStore,
+} from "./providerQuota";
 import { useSettingsStore } from "./settingsStore";
 import { rescueInlineToolCalls, toRescueSpecs } from "./toolCallRescue";
 import {
@@ -263,8 +267,7 @@ export function errorTextFromBody(body: unknown): string | null {
   let text = "";
   if (err && typeof err === "object") {
     const e = err as Record<string, unknown>;
-    text =
-      errorValueToText(e["message"]) || errorValueToText(e["status"]) || errorValueToText(err);
+    text = errorValueToText(e["message"]) || errorValueToText(e["status"]) || errorValueToText(err);
   } else if (err) {
     text = errorValueToText(err);
   } else if (r["message"]) {
@@ -702,14 +705,36 @@ async function streamRoundWithSignal(
         );
         if (delay === null) break;
         rateLimitRetried = true;
-        await new Promise((r) => setTimeout(r, delay));
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, delay);
+          ttfb.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(t);
+              resolve();
+            },
+            { once: true },
+          );
+        });
+        if (ttfb.signal.aborted) break;
         continue;
       }
       if (resp.status !== 503 || attempt === MAX_RETRIES) {
         break;
       }
       // Wait before retrying on 503 (High demand)
-      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, 1200 * (attempt + 1));
+        ttfb.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(t);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      if (ttfb.signal.aborted) break;
     } catch (err) {
       if ((err as Error).name === "AbortError") {
         if (ttfb.isTimedOut() && !signal?.aborted) {
@@ -777,7 +802,7 @@ async function streamRoundWithSignal(
   const onTtfbAbort = () => {
     if (!firstByteSeen) {
       try {
-        resp?.body?.cancel().catch(() => {});
+        reader.cancel().catch(() => {});
       } catch {
         /* ignore */
       }
@@ -928,11 +953,7 @@ async function streamRoundWithSignal(
         extractImages(choice, onImage);
         return true;
       } catch (e) {
-        if (
-          e instanceof Error &&
-          !e.message.startsWith("Unexpected") &&
-          !e.message.startsWith("JSON.parse")
-        ) {
+        if (!(e instanceof SyntaxError)) {
           throw e;
         }
         return false; // partial JSON
@@ -955,11 +976,7 @@ async function streamRoundWithSignal(
             throw new Error(errMsg);
           }
         } catch (e) {
-          if (
-            e instanceof Error &&
-            !e.message.startsWith("Unexpected") &&
-            !e.message.startsWith("JSON.parse")
-          ) {
+          if (!(e instanceof SyntaxError)) {
             throw e;
           }
           // Not a recognized JSON error object, treat as raw text
@@ -988,7 +1005,7 @@ async function streamRoundWithSignal(
         textBuffer = textBuffer.slice(newlineIndex + 1);
         if (line.endsWith("\r")) line = line.slice(0, -1);
         const consumed = handleLine(line);
-        if (!consumed && line.startsWith("data: ") && !textBuffer.includes("\n")) {
+        if (!consumed && line.startsWith("data:") && !textBuffer.includes("\n")) {
           // partial JSON at chunk boundary — push back and wait for more data
           textBuffer = line + "\n" + textBuffer;
           break;
@@ -1014,9 +1031,9 @@ async function streamRoundWithSignal(
     thinkParser.flush();
   } catch (err) {
     thinkParser.flush();
-    flushBatched();
+    if (!signal?.aborted) flushBatched();
     try {
-      resp.body?.cancel().catch(() => {});
+      reader.cancel().catch(() => {});
     } catch {
       /* ignore */
     }
@@ -1036,7 +1053,7 @@ async function streamRoundWithSignal(
   } finally {
     ttfb.signal.removeEventListener("abort", onTtfbAbort);
     thinkParser.flush();
-    flushBatched();
+    if (!signal?.aborted) flushBatched();
     try {
       reader.releaseLock();
     } catch {
@@ -1270,9 +1287,18 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       });
       if (!resp.ok) {
         const j = (await resp.json().catch(() => ({}))) as { error?: string };
+        const errMsg = j.error || `Image generation failed (${resp.status})`;
+        if (resp.status === 429) {
+          const retrySec =
+            parseRetryAfterHeader(resp.headers?.get("retry-after")) ??
+            parseRetryAfterSeconds(errMsg);
+          useProviderQuotaStore
+            .getState()
+            .recordCooldown("gemini", retrySec, errMsg, `gemini/${modelId}`);
+        }
         return {
           ok: false,
-          error: j.error || `Image generation failed (${resp.status})`,
+          error: errMsg,
           status: resp.status,
         };
       }
@@ -1347,7 +1373,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       reasoningEffort,
       responseFormatJson: responseFormatJson || undefined,
       customBaseUrl: customBaseUrl || undefined,
-      searchContext: round === 0 ? searchContext : undefined,
+      searchContext,
       messages: buildMessagesForRound(optimizedHistory, compactToolHistory(compactedTurns)),
     };
     if (hasTools) body.tools = mergedTools;
@@ -1399,7 +1425,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       };
     }
 
-    let tcs = result.toolCalls.filter((t) => t.name);
+    let tcs = result.toolCalls.filter((t) => Boolean(t?.name));
     if (tcs.length === 0 && hasTools && assistantTextThisRound) {
       const rescued = rescueInlineToolCalls(assistantTextThisRound, toRescueSpecs(mergedTools));
       if (rescued.toolCalls.length > 0) {

@@ -21,7 +21,7 @@ const shareMessageSchema = z.object({
   content: z.string().max(120_000),
   modelId: z.string().max(200).optional(),
   modelLabel: z.string().max(200).optional(),
-  createdAt: z.number().finite().nonnegative().optional(),
+  createdAt: z.number().finite().nonnegative().max(8_640_000_000_000).optional(),
 });
 
 const setShareSchema = z.object({
@@ -101,6 +101,7 @@ export const getSharedConversation = createServerFn({ method: "GET" })
         .select("id,role,content,model_label,created_at")
         .eq("conversation_id", conv.id)
         .eq("user_id", conv.user_id)
+        .neq("role", "system")
         .order("created_at", { ascending: true });
 
       return {
@@ -110,15 +111,13 @@ export const getSharedConversation = createServerFn({ method: "GET" })
         modelId: conv.model_id,
         createdAt: conv.created_at,
         updatedAt: conv.updated_at,
-        messages: (msgs ?? [])
-          .filter((m) => m.role !== "system")
-          .map((m) => ({
-            id: m.id,
-            role: m.role as SharedMessage["role"],
-            content: m.content,
-            modelLabel: m.model_label,
-            createdAt: m.created_at,
-          })),
+        messages: (msgs ?? []).map((m) => ({
+          id: m.id,
+          role: m.role as SharedMessage["role"],
+          content: m.content,
+          modelLabel: m.model_label,
+          createdAt: m.created_at,
+        })),
       };
     }
 
@@ -192,7 +191,7 @@ export const setConversationShare = createServerFn({ method: "POST" })
         .eq("conversation_id", data.conversationId)
         .eq("user_id", userId);
 
-      if (!count || count === 0) {
+      if (!count || count < data.messages.length) {
         const msgRows = data.messages
           .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "system")
           .map((m) => ({
@@ -218,11 +217,15 @@ export const setConversationShare = createServerFn({ method: "POST" })
     }
 
     if (!data.enabled) {
-      await supabase
+      const { error: unshareErr } = await supabase
         .from("conversations")
         .update({ share_id: null })
         .eq("id", data.conversationId)
         .eq("user_id", userId);
+      if (unshareErr) {
+        console.error("[share] unshare failed:", unshareErr.message);
+        throw new Response("Could not disable sharing", { status: 500 });
+      }
       return { shareId: null as string | null };
     }
 

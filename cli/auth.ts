@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@supabase/supabase-js";
 import { saveGlobalKey } from "./config.js";
+import { parseEnvFile } from "./envLayers.js";
 
 const E2EE_VAULT_PREFIX = "bhavya-e2ee-v1:";
 /** Same bounds as the web vault (src/lib/keyVault.ts): reject CPU-exhaustion payloads (L7). */
@@ -34,6 +35,9 @@ export function decryptE2EEKeyNode(payload: string, passphrase: string): string 
   const salt = Buffer.from(env.salt, "base64");
   const iv = Buffer.from(env.iv, "base64");
   const combined = Buffer.from(env.ct, "base64");
+  if (salt.length < 16 || iv.length !== 12) {
+    throw new Error("Unsupported E2EE key payload (invalid salt or IV length).");
+  }
   if (combined.length <= 16) throw new Error("Corrupted E2EE ciphertext.");
   const tag = combined.subarray(combined.length - 16);
   const ct = combined.subarray(0, combined.length - 16);
@@ -44,33 +48,6 @@ export function decryptE2EEKeyNode(payload: string, passphrase: string): string 
 }
 
 const AUTH_FILE = path.join(os.homedir(), ".bhavya-code.auth.json");
-
-function parseEnvFile(filePath: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!fs.existsSync(filePath)) return result;
-  try {
-    const content = fs.readFileSync(filePath, "utf8");
-    for (const line of content.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith("#")) continue;
-      const eqIdx = trimmed.indexOf("=");
-      if (eqIdx !== -1) {
-        const key = trimmed.slice(0, eqIdx).trim();
-        let val = trimmed.slice(eqIdx + 1).trim();
-        if (
-          (val.startsWith('"') && val.endsWith('"')) ||
-          (val.startsWith("'") && val.endsWith("'"))
-        ) {
-          val = val.slice(1, -1);
-        }
-        result[key] = val;
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return result;
-}
 
 // No `targetDir` parameter on purpose: credentials are read from the process
 // environment or the *package* .env only. Never let an untrusted workspace
@@ -141,10 +118,22 @@ export async function loginWithSupabase(
     loggedInAt: new Date().toISOString(),
   };
 
-  fs.writeFileSync(AUTH_FILE, JSON.stringify(authPayload, null, 2), {
+  const tmpAuthFile = `${AUTH_FILE}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpAuthFile, JSON.stringify(authPayload, null, 2), {
     encoding: "utf8",
     mode: 0o600,
+    flag: "wx",
   });
+  try {
+    fs.renameSync(tmpAuthFile, AUTH_FILE);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmpAuthFile);
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
   try {
     fs.chmodSync(AUTH_FILE, 0o600);
   } catch {
@@ -153,6 +142,8 @@ export async function loginWithSupabase(
 
   // Query synced API keys from user_api_keys table
   let syncedCount = 0;
+  let decryptFailures = 0;
+  let syncErrorMessage: string | null = null;
   const syncedProviders: string[] = [];
 
   try {
@@ -161,7 +152,9 @@ export async function loginWithSupabase(
       .select("provider, api_key")
       .eq("user_id", userId);
 
-    if (!keysError && Array.isArray(userKeys)) {
+    if (keysError) {
+      syncErrorMessage = keysError.message || "Failed to query cloud API keys.";
+    } else if (Array.isArray(userKeys)) {
       const hasEncrypted = userKeys.some(
         (item) => typeof item.api_key === "string" && item.api_key.startsWith(E2EE_VAULT_PREFIX),
       );
@@ -174,10 +167,14 @@ export async function loginWithSupabase(
         if (!item.api_key) continue;
         let resolvedKey = String(item.api_key);
         if (resolvedKey.startsWith(E2EE_VAULT_PREFIX)) {
-          if (!vaultPass) continue;
+          if (!vaultPass) {
+            decryptFailures++;
+            continue;
+          }
           try {
             resolvedKey = decryptE2EEKeyNode(resolvedKey, vaultPass);
           } catch {
+            decryptFailures++;
             continue;
           }
         }
@@ -201,18 +198,28 @@ export async function loginWithSupabase(
         }
       }
     }
-  } catch {
-    /* ignore cloud sync error */
+  } catch (err) {
+    syncErrorMessage = (err as Error).message || "Cloud key sync failed.";
+  }
+
+  let message: string;
+  if (syncedCount > 0 && decryptFailures === 0) {
+    message = `Logged in as ${userEmail} and synced ${syncedCount} API key(s) (${syncedProviders.join(", ")})!`;
+  } else if (syncedCount > 0 && decryptFailures > 0) {
+    message = `Logged in as ${userEmail}. Synced ${syncedCount} key(s) (${syncedProviders.join(", ")}), but ${decryptFailures} E2EE key(s) could not be decrypted.`;
+  } else if (decryptFailures > 0) {
+    message = `Logged in as ${userEmail}, but ${decryptFailures} E2EE cloud key(s) were skipped (missing or incorrect Vault passphrase).`;
+  } else if (syncErrorMessage) {
+    message = `Logged in as ${userEmail}, but cloud key sync failed: ${syncErrorMessage}`;
+  } else {
+    message = `Logged in as ${userEmail}. No cloud API keys found in account; you can add one with /key.`;
   }
 
   return {
     success: true,
     userEmail,
     syncedCount,
-    message:
-      syncedCount > 0
-        ? `Logged in as ${userEmail} and synced ${syncedCount} API key(s) (${syncedProviders.join(", ")})!`
-        : `Logged in as ${userEmail}. No cloud API keys found in account; you can add one with /key.`,
+    message,
   };
 }
 

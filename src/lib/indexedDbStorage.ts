@@ -15,6 +15,7 @@ const DB_VERSION = 1;
 const STORE_NAME = "keyval";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let cachedDb: IDBDatabase | null = null;
 const memoryCache = new Map<string, string>();
 const pendingWrites = new Map<string, string>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -42,17 +43,21 @@ function getDatabase(): Promise<IDBDatabase> {
 
     request.onsuccess = () => {
       const db = request.result;
+      cachedDb = db;
       db.onclose = () => {
+        cachedDb = null;
         dbPromise = null;
       };
       db.onversionchange = () => {
         db.close();
+        cachedDb = null;
         dbPromise = null;
       };
       resolve(db);
     };
 
     request.onerror = () => {
+      cachedDb = null;
       dbPromise = null;
       reject(request.error);
     };
@@ -73,9 +78,8 @@ async function flushPendingWrites(): Promise<void> {
   pendingWrites.clear();
   lastFlushTime = Date.now();
 
-  try {
-    const db = await getDatabase();
-    await new Promise<void>((resolve, reject) => {
+  const submitTx = (db: IDBDatabase) =>
+    new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
       for (const [key, val] of toWrite) {
@@ -85,6 +89,16 @@ async function flushPendingWrites(): Promise<void> {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("Transaction aborted"));
     });
+
+  try {
+    // Submit synchronously against the cached connection when open so pagehide/beforeunload
+    // flushes actually enqueue before the browser tears down the document.
+    if (cachedDb) {
+      await submitTx(cachedDb);
+    } else {
+      const db = await getDatabase();
+      await submitTx(db);
+    }
   } catch (err) {
     console.warn("[indexedDbStorage] Flush to IndexedDB failed, trying fallback:", err);
     // Best-effort fallback to localStorage
@@ -101,10 +115,15 @@ async function flushPendingWrites(): Promise<void> {
 // Ensure pending writes are flushed before the browser unloads or tabs are backgrounded
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
-    flushPendingWrites();
+    void flushPendingWrites();
   });
   window.addEventListener("beforeunload", () => {
-    flushPendingWrites();
+    void flushPendingWrites();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      void flushPendingWrites();
+    }
   });
 }
 

@@ -6,12 +6,15 @@ import { z } from "zod";
 import { buildDecisionRoutePayload, GEMINI_DECISIONS_URL } from "@/lib/geminiDecision";
 import { getClientIp } from "@/lib/serverRateLimit";
 import {
+  discoverServerApiKeyPool,
   enforceDailyQuota,
   envLimit,
   errorResponse,
   jsonResponse as json,
   parseUpstreamRetryAfter,
   rateLimitResponse,
+  readTextWithLimit,
+  redactUpstreamDetail,
   requireApiAuth,
   sanitizeUserApiKey,
 } from "@/lib/http";
@@ -48,7 +51,9 @@ export const Route = createFileRoute("/api/gemini-decision")({
 
         let prompt: string;
         try {
-          const parsed = decisionRequestSchema.safeParse(await request.json());
+          const limited = await readTextWithLimit(request, 32_000);
+          if (!limited.ok) return json({ error: "Request body too large" }, 413);
+          const parsed = decisionRequestSchema.safeParse(JSON.parse(limited.text));
           if (!parsed.success) {
             return json({ error: "Invalid prompt" }, 400);
           }
@@ -57,7 +62,7 @@ export const Route = createFileRoute("/api/gemini-decision")({
           return json({ error: "Invalid JSON body" }, 400);
         }
 
-        const apiKey = userKey || process.env.GEMINI_API_KEY || "";
+        const apiKey = userKey || discoverServerApiKeyPool("GEMINI_API_KEY")[0] || "";
         if (!apiKey) {
           return json({ error: "Missing GEMINI_API_KEY" }, 503);
         }
@@ -85,12 +90,15 @@ export const Route = createFileRoute("/api/gemini-decision")({
           });
           const data = await upstream.json().catch(() => ({}));
           if (!upstream.ok) {
-            const msg =
+            const rawMsg =
               (data as { error?: { message?: string } })?.error?.message || "Decision API error";
+            const msg = redactUpstreamDetail(String(rawMsg), 220);
             if (upstream.status === 429) {
               return errorResponse(msg, 429, parseUpstreamRetryAfter(upstream));
             }
-            return json({ error: msg }, upstream.status);
+            const clientStatus =
+              upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502;
+            return json({ error: msg }, clientStatus);
           }
           return json(data, 200);
         } catch (err) {

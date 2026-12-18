@@ -159,16 +159,20 @@ describe("llmClient", () => {
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let printed = "";
-    const p = streamChat({
-      url: "https://x/v1/chat/completions",
-      headers: {},
-      body: { messages: [] },
-      models: ["bad", "good"],
-      onText: (t) => (printed += t),
-    });
-    await vi.runAllTimersAsync();
-    const res = await p;
-    vi.useRealTimers();
+    let res: Awaited<ReturnType<typeof streamChat>>;
+    try {
+      const p = streamChat({
+        url: "https://x/v1/chat/completions",
+        headers: {},
+        body: { messages: [] },
+        models: ["bad", "good"],
+        onText: (t) => (printed += t),
+      });
+      await vi.runAllTimersAsync();
+      res = await p;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(res.model).toBe("good");
     expect(res.content).toBe("Hello");
     expect(printed).toBe("Hello");
@@ -179,11 +183,15 @@ describe("llmClient", () => {
     const fetchMock = vi.fn(async () => new Response("rate limited", { status: 429 }));
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const p = streamChat({ url: "https://x", headers: {}, body: {}, models: ["a", "b", "c"] });
-    const settled = p.catch((e: Error) => e);
-    await vi.runAllTimersAsync();
-    const err = await settled;
-    vi.useRealTimers();
+    let err: unknown;
+    try {
+      const p = streamChat({ url: "https://x", headers: {}, body: {}, models: ["a", "b", "c"] });
+      const settled = p.catch((e: Error) => e);
+      await vi.runAllTimersAsync();
+      err = await settled;
+    } finally {
+      vi.useRealTimers();
+    }
     expect(String(err)).toContain("429");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

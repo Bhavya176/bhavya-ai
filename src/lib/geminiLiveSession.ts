@@ -70,6 +70,7 @@ export class GeminiLiveAudioSession {
   private nextPlayTime = 0;
 
   private opts: StartGeminiLiveSessionOptions;
+  private messageQueue: Promise<void> = Promise.resolve();
 
   constructor(opts: StartGeminiLiveSessionOptions) {
     this.opts = opts;
@@ -102,61 +103,22 @@ export class GeminiLiveAudioSession {
       ws.send(JSON.stringify(setupFrame));
     };
 
-    ws.onmessage = async (event) => {
-      if (this.closed) return;
-      let rawText = "";
-      if (typeof event.data === "string") {
-        rawText = event.data;
-      } else if (event.data instanceof Blob) {
-        rawText = await event.data.text();
-      } else {
-        return;
-      }
-
-      const parsed = parseLiveServerMessage(rawText);
-      if (parsed.errorMessage) {
-        this.opts.callbacks.onError?.(parsed.errorMessage);
-        return;
-      }
-
-      if (parsed.setupComplete && !this.setupReady) {
-        this.setupReady = true;
-        this.opts.callbacks.onStatus?.("listening");
-      }
-
-      if (parsed.interrupted) {
-        this.stopPlayback();
-        this.opts.callbacks.onInterrupted?.();
-        if (!this.micMuted) {
-          this.opts.callbacks.onStatus?.("listening");
-        }
-      }
-
-      if (parsed.inputTranscript) {
-        this.opts.callbacks.onInputTranscript?.(parsed.inputTranscript);
-      }
-      if (parsed.thoughtText) {
-        this.opts.callbacks.onThought?.(parsed.thoughtText);
-      }
-      if (parsed.modelText) {
-        this.opts.callbacks.onModelText?.(parsed.modelText);
-      }
-      if (parsed.outputTranscript) {
-        this.opts.callbacks.onOutputTranscript?.(parsed.outputTranscript);
-      }
-
-      if (parsed.audioChunksBase64.length > 0 && !this.speakerMuted) {
-        for (const chunk of parsed.audioChunksBase64) {
-          this.enqueuePcm24k(chunk);
-        }
-      }
-
-      if (parsed.turnComplete) {
-        this.opts.callbacks.onTurnComplete?.();
-        if (this.activeSources.size === 0 && !this.closed) {
-          this.opts.callbacks.onStatus?.("listening");
-        }
-      }
+    ws.onmessage = (event) => {
+      this.messageQueue = this.messageQueue
+        .then(async () => {
+          if (this.closed) return;
+          let rawText = "";
+          if (typeof event.data === "string") {
+            rawText = event.data;
+          } else if (event.data instanceof Blob) {
+            rawText = await event.data.text();
+          } else {
+            return;
+          }
+          if (this.closed) return;
+          this.handleServerMessage(rawText);
+        })
+        .catch(() => {});
     };
 
     ws.onerror = () => {
@@ -175,6 +137,53 @@ export class GeminiLiveAudioSession {
         this.dispose();
       }
     };
+  }
+
+  private handleServerMessage(rawText: string): void {
+    const parsed = parseLiveServerMessage(rawText);
+    if (parsed.errorMessage) {
+      this.opts.callbacks.onError?.(parsed.errorMessage);
+      return;
+    }
+
+    if (parsed.setupComplete && !this.setupReady) {
+      this.setupReady = true;
+      this.opts.callbacks.onStatus?.("listening");
+    }
+
+    if (parsed.interrupted) {
+      this.stopPlayback();
+      this.opts.callbacks.onInterrupted?.();
+      if (!this.micMuted) {
+        this.opts.callbacks.onStatus?.("listening");
+      }
+    }
+
+    if (parsed.inputTranscript) {
+      this.opts.callbacks.onInputTranscript?.(parsed.inputTranscript);
+    }
+    if (parsed.thoughtText) {
+      this.opts.callbacks.onThought?.(parsed.thoughtText);
+    }
+    if (parsed.modelText) {
+      this.opts.callbacks.onModelText?.(parsed.modelText);
+    }
+    if (parsed.outputTranscript) {
+      this.opts.callbacks.onOutputTranscript?.(parsed.outputTranscript);
+    }
+
+    if (parsed.audioChunksBase64.length > 0 && !this.speakerMuted) {
+      for (const chunk of parsed.audioChunksBase64) {
+        this.enqueuePcm24k(chunk);
+      }
+    }
+
+    if (parsed.turnComplete) {
+      this.opts.callbacks.onTurnComplete?.();
+      if (this.activeSources.size === 0 && !this.closed) {
+        this.opts.callbacks.onStatus?.("listening");
+      }
+    }
   }
 
   private async resolveWebSocketUrl(): Promise<string> {
@@ -213,8 +222,14 @@ export class GeminiLiveAudioSession {
       if (this.opts.apiKey && resp.status !== 401 && resp.status !== 429) {
         return buildLiveWebSocketUrl({ apiKey: this.opts.apiKey });
       }
-      throw new Error(json.error || `Failed to start Live session (${resp.status})`);
+      const err = new Error(json.error || `Failed to start Live session (${resp.status})`);
+      (err as Error & { noFallback?: boolean }).noFallback =
+        resp.status === 401 || resp.status === 429;
+      throw err;
     } catch (err) {
+      if ((err as Error & { noFallback?: boolean })?.noFallback) {
+        throw err;
+      }
       if (this.opts.apiKey) {
         return buildLiveWebSocketUrl({ apiKey: this.opts.apiKey });
       }

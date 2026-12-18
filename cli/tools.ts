@@ -217,10 +217,6 @@ export const READ_ONLY_TOOLS = new Set([
 
 export const MUTATING_CLI_TOOL_NAMES = new Set(["edit_file", "write_file", "run_command"]);
 
-export const READ_ONLY_CLI_TOOLS: ToolDefinition[] = CLI_TOOLS.filter(
-  (t) => !MUTATING_CLI_TOOL_NAMES.has(t.function.name),
-);
-
 const OUTLINE_LINE =
   /^\s*(export\s+|default\s+|public\s+|private\s+|protected\s+|static\s+|async\s+|pub\s+)*((function|class|interface|type|enum|def|fn|func|struct|impl|trait|module)\b|const\s+\w+\s*=\s*(async\s*)?\(|(describe|it|test)\()/;
 
@@ -240,9 +236,25 @@ function checkpoint(realPath: string, relPath: string): void {
 }
 
 /** Reverts the most recent write_file/edit_file. Returns a message for the user. */
-export function undoLastFileChange(): string {
+export function undoLastFileChange(cwd?: string): string {
   const last = fileCheckpoints.pop();
   if (!last) return "Nothing to undo.";
+  if (cwd) {
+    const resolved = resolveWorkspacePath(cwd, last.relPath);
+    if (!resolved.ok || isForbiddenTarget(cwd, resolved)) {
+      return `Security Error: Refused to undo '${last.relPath}' (path changed or symlink escaped workspace).`;
+    }
+    if (last.before === null) {
+      try {
+        fs.unlinkSync(resolved.realPath);
+      } catch {
+        /* already gone */
+      }
+      return `Removed new file '${last.relPath}'.`;
+    }
+    atomicWriteFile(resolved.realPath, last.before);
+    return `Restored '${last.relPath}' to its previous content.`;
+  }
   if (last.before === null) {
     try {
       fs.unlinkSync(last.realPath);
@@ -343,15 +355,15 @@ export async function buildProjectSummary(cwd: string): Promise<string> {
   try {
     const gitInfo = await new Promise<string>((resolve) => {
       exec(
-        "git branch --show-current && git status --short",
-        { cwd, timeout: 3000 },
+        "git --no-optional-locks branch --show-current && git --no-optional-locks status --short",
+        { cwd, timeout: 3000, env: buildSafeEnv(process.env) },
         (err, stdout) => {
           if (err || !stdout.trim()) {
             return resolve("Git: clean or not a git repository");
           }
-          const lines = stdout.trim().split("\n");
-          const branch = lines[0];
-          const statusLines = lines.slice(1);
+          const lines = stdout.replace(/\r\n/g, "\n").split("\n");
+          const branch = lines[0]?.trim() || "(detached HEAD)";
+          const statusLines = lines.slice(1).filter((l) => l.trim().length > 0);
           const statusSummary =
             statusLines.length === 0
               ? "working tree clean"
@@ -411,7 +423,7 @@ export interface ExecuteCliToolOptions {
 // Environment variables never passed to child processes (shell commands, MCP servers).
 // Best-effort denylist: anything that looks like a credential, plus agent sockets.
 const SAFE_ENV_FILTERS =
-  /(?:API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|_PAT$|^PAT$|_DSN$|DATABASE_URL|_AUTH$|^AWS_|^AZURE_|^GCP_|^GOOGLE_APPLICATION_CREDENTIALS$|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^SUPABASE_|^HELICONE_|^LANGFUSE_|^NPM_CONFIG__AUTH|^GH_|^GITHUB_|^GITLAB_|^VAULT_|^OPENAI_|^ANTHROPIC_|^BHAVYA_MCP_TOKEN$)/i;
+  /(?:API_KEY|APIKEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|PRIVATE_KEY|_PAT$|^PAT$|_DSN$|DATABASE_URL|MONGODB_URI|REDIS_URL|_AUTH$|^AUTH_|^NODE_OPTIONS$|^LD_PRELOAD$|^LD_LIBRARY_PATH$|^DYLD_|^KUBECONFIG$|^DOCKER_AUTH_CONFIG$|^AWS_|^AZURE_|^GCP_|^GOOGLE_APPLICATION_CREDENTIALS$|^CLOUDFLARE_|^CF_|^STRIPE_|^SLACK_|^DISCORD_|^SENDGRID_|^RESEND_|^SSH_AUTH_SOCK$|^SSH_AGENT_PID$|^GPG_AGENT_INFO$|^SUPABASE_|^HELICONE_|^LANGFUSE_|^NPM_CONFIG__AUTH|^GH_|^GITHUB_|^GITLAB_|^VAULT_|^OPENAI_|^ANTHROPIC_|^BHAVYA_MCP_TOKEN$)/i;
 
 export function buildSafeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const safe: NodeJS.ProcessEnv = {};
@@ -471,14 +483,17 @@ export function isSensitiveWorkspacePath(cwd: string, targetPath: string): boole
   return false;
 }
 
-/** Paths the agent may never write, even with confirmation (VCS internals). */
+/** Paths the agent may never write, even with confirmation (VCS internals at any depth). */
 export function isForbiddenWritePath(relPath: string): boolean {
   const n = toPosixLower(path.normalize(relPath));
-  return n === ".git" || n.startsWith(".git/");
+  return /(?:^|\/)\.git(?:\/|$)/.test(n);
 }
 
 const PROTECTED_WRITE_DIRS = [
   ".bhavya-code/",
+  ".claude/skills/",
+  ".claude/commands/",
+  ".agents/skills/",
   ".husky/",
   ".vscode/",
   ".idea/",
@@ -505,16 +520,21 @@ const PROTECTED_WRITE_BASENAMES = new Set([
   ".yarnrc",
   ".yarnrc.yml",
   "bunfig.toml",
+  "bhavya.md",
+  "agents.md",
+  "claude.md",
+  ".cursorrules",
 ]);
 
 /**
- * Writes here can lead to code execution later (git hooks, CI, editor tasks, package
- * scripts, the agent's own MCP config) and always require an explicit human decision.
+ * Writes here can lead to code execution or persistent prompt injection later (git hooks, CI,
+ * editor tasks, package scripts, agent instructions/skills/MCP config) and always require an
+ * explicit human decision.
  */
 export function isProtectedWritePath(relPath: string): boolean {
   const n = toPosixLower(path.normalize(relPath));
-  if (n === ".bhavya-code") return true;
-  if (PROTECTED_WRITE_DIRS.some((d) => n.startsWith(d))) return true;
+  if (n === ".bhavya-code" || n.endsWith("/.bhavya-code")) return true;
+  if (PROTECTED_WRITE_DIRS.some((d) => n.startsWith(d) || n.includes(`/${d}`))) return true;
   const base = path.posix.basename(n);
   if (PROTECTED_WRITE_BASENAMES.has(base)) return true;
   if (base === ".env" || base.startsWith(".env")) return true;
@@ -800,16 +820,24 @@ export async function executeCliTool(
         // Default pagination: read first 200 lines if not specified
         const start = Math.max(
           1,
-          typeof args.start_line === "number" ? Math.floor(args.start_line) : 1,
+          typeof args.start_line === "number" && Number.isFinite(args.start_line)
+            ? Math.floor(args.start_line)
+            : 1,
         );
-        const defaultEnd =
-          typeof args.end_line === "number"
+        const requestedEnd =
+          typeof args.end_line === "number" && Number.isFinite(args.end_line)
             ? Math.min(total, Math.floor(args.end_line))
             : Math.min(total, start + 199);
+        if (requestedEnd < start) {
+          return {
+            success: false,
+            output: `Error: end_line (${requestedEnd}) must be >= start_line (${start}).`,
+          };
+        }
 
         // Cap single read at 600 lines max to prevent prompt context blowout
         const maxRange = 600;
-        const end = Math.min(defaultEnd, start + maxRange - 1);
+        const end = Math.min(requestedEnd, start + maxRange - 1);
 
         const sliced = lines
           .slice(start - 1, end)
@@ -845,7 +873,13 @@ export async function executeCliTool(
         if (resolved.exists && fs.statSync(resolved.realPath).isDirectory()) {
           return { success: false, output: `Error: '${relPath}' is a directory.` };
         }
-        const content = String(args.content ?? "");
+        if (typeof args.content !== "string") {
+          return {
+            success: false,
+            output: "Error: missing or non-string 'content' argument for write_file.",
+          };
+        }
+        const content = args.content;
         const protectedPath = isProtectedTarget(cwd, resolved);
         if (confirmAction) {
           const approved = await confirmAction({
@@ -895,8 +929,14 @@ export async function executeCliTool(
         if (fs.statSync(fullPath).isDirectory()) {
           return { success: false, output: `Error: '${relPath}' is a directory.` };
         }
-        const oldText = String(args.old_text ?? "");
-        const newText = String(args.new_text ?? "");
+        const oldText = typeof args.old_text === "string" ? args.old_text : "";
+        if (typeof args.new_text !== "string") {
+          return {
+            success: false,
+            output: "Error: missing or non-string 'new_text' argument for edit_file.",
+          };
+        }
+        const newText = args.new_text;
         if (!oldText) {
           return { success: false, output: "Error: old_text cannot be empty." };
         }
@@ -906,17 +946,28 @@ export async function executeCliTool(
         const normalizedCurrent = current.replace(/\r\n/g, "\n");
         const normalizedOld = oldText.replace(/\r\n/g, "\n");
 
-        if (!current.includes(oldText) && !normalizedCurrent.includes(normalizedOld)) {
+        const exactFirst = current.indexOf(oldText);
+        const normFirst = normalizedCurrent.indexOf(normalizedOld);
+        if (exactFirst === -1 && normFirst === -1) {
           return {
             success: false,
             output: `Error: old_text not found in '${relPath}'. Ensure whitespace and line breaks match exactly. Re-read the file with 'read_file' first to confirm exact lines.`,
+          };
+        }
+        if (
+          (exactFirst !== -1 && current.indexOf(oldText, exactFirst + 1) !== -1) ||
+          (exactFirst === -1 && normalizedCurrent.indexOf(normalizedOld, normFirst + 1) !== -1)
+        ) {
+          return {
+            success: false,
+            output: `Error: old_text matched multiple locations in '${relPath}'. Include more surrounding context so only one location matches.`,
           };
         }
 
         // Apply replacement (handling normalized version if exact match failed on line breaks)
         // Use a replacer function () => newText to avoid special character ($1, $&, etc.) interpolation
         let updated: string;
-        if (current.includes(oldText)) {
+        if (exactFirst !== -1) {
           updated = current.replace(oldText, () => newText);
         } else {
           updated = normalizedCurrent.replace(normalizedOld, () => newText);
@@ -1029,7 +1080,10 @@ export async function executeCliTool(
                 try {
                   const stat = fs.statSync(full);
                   if (stat.size > 2 * 1024 * 1024) continue; // Skip files > 2MB
-                  const content = fs.readFileSync(full, "utf8");
+                  const buf = fs.readFileSync(full);
+                  // Skip binary files containing NUL bytes in the leading sample
+                  if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) continue;
+                  const content = buf.toString("utf8");
                   if (content.includes(query)) {
                     const lines = content.split("\n");
                     for (let idx = 0; idx < lines.length; idx++) {
@@ -1114,11 +1168,13 @@ export async function executeCliTool(
                 .join("\n\n");
 
               const truncated = filterCommandOutput(cmd, combined || "(no output)").text;
-              const exitCode = err ? (err.code ?? 1) : 0;
+              const rawCode = err ? err.code : 0;
+              const exitCode = typeof rawCode === "number" ? rawCode : err ? 1 : 0;
+              const signalSuffix = err?.signal ? ` (signal ${err.signal})` : "";
 
               resolve({
-                success: exitCode === 0,
-                output: `Exit code: ${exitCode} (${elapsed}s)\n${truncated}`,
+                success: !err && exitCode === 0,
+                output: `Exit code: ${exitCode}${signalSuffix} (${elapsed}s)\n${truncated}`,
               });
             },
           );

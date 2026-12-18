@@ -7,12 +7,15 @@ import { z } from "zod";
 import { getClientIp } from "@/lib/serverRateLimit";
 import { GEMINI_LIVE_MODELS } from "@/lib/geminiLive";
 import {
+  discoverServerApiKeyPool,
   enforceDailyQuota,
   envLimit,
   errorResponse,
   jsonResponse as json,
   parseUpstreamRetryAfter,
   rateLimitResponse,
+  readTextWithLimit,
+  redactUpstreamDetail,
   requireApiAuth,
   sanitizeUserApiKey,
 } from "@/lib/http";
@@ -25,7 +28,7 @@ const tokenRequestSchema = z.object({
     .string()
     .min(1)
     .max(120)
-    .regex(/^[a-zA-Z0-9._-]+$/),
+    .regex(/^(?:models\/)?[a-zA-Z0-9._-]+$/),
 });
 
 async function requestEphemeralToken(
@@ -75,7 +78,10 @@ async function requestEphemeralToken(
       ok: false,
       status: resp.status,
       retryAfterSec: parseUpstreamRetryAfter(resp),
-      error: data?.error?.message || `Failed to mint ${version} Live token (${resp.status})`,
+      error: redactUpstreamDetail(
+        String(data?.error?.message || `Failed to mint ${version} Live token (${resp.status})`),
+        220,
+      ),
     };
   }
   return { ok: true, status: 200, name: data.name };
@@ -109,7 +115,9 @@ export const Route = createFileRoute("/api/gemini-live-token")({
 
         let cleanModelId: string;
         try {
-          const parsed = tokenRequestSchema.safeParse(await request.json());
+          const limited = await readTextWithLimit(request, 8_000);
+          if (!limited.ok) return json({ error: "Request body too large" }, 413);
+          const parsed = tokenRequestSchema.safeParse(JSON.parse(limited.text));
           if (!parsed.success) {
             return json({ error: "Invalid Live model ID" }, 400);
           }
@@ -122,7 +130,7 @@ export const Route = createFileRoute("/api/gemini-live-token")({
           return json({ error: "This Live model is not available with the server API key" }, 403);
         }
 
-        const apiKey = userKey || process.env.GEMINI_API_KEY || "";
+        const apiKey = userKey || discoverServerApiKeyPool("GEMINI_API_KEY")[0] || "";
         if (!apiKey) {
           return json(
             {
@@ -173,13 +181,15 @@ export const Route = createFileRoute("/api/gemini-live-token")({
                 alpha.retryAfterSec,
               );
             }
-            return json({ error: alpha.error || primary.error }, alpha.status);
+            const clientStatus = alpha.status >= 400 && alpha.status < 600 ? alpha.status : 502;
+            return json({ error: alpha.error || primary.error }, clientStatus);
           }
 
           if (primary.status === 429) {
             return errorResponse(primary.error || "Rate limited", 429, primary.retryAfterSec);
           }
-          return json({ error: primary.error }, primary.status);
+          const clientStatus = primary.status >= 400 && primary.status < 600 ? primary.status : 502;
+          return json({ error: primary.error }, clientStatus);
         } catch (err) {
           if ((err as Error).name === "AbortError") return new Response(null, { status: 499 });
           return json({ error: "Failed to provision Gemini Live session token" }, 502);

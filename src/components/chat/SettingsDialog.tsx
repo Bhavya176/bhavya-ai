@@ -66,6 +66,9 @@ const KEY_PROVIDERS: Provider[] = [
 
 export function SettingsDialog({ open, onOpenChange, defaultTab = "keys" }: SettingsDialogProps) {
   const [activeTab, setActiveTab] = useState(defaultTab);
+  useEffect(() => {
+    if (open) setActiveTab(defaultTab);
+  }, [open, defaultTab]);
   const apiKeys = useSettingsStore((s) => s.apiKeys);
   const configuredProviders = KEY_PROVIDERS.filter((p) => !!apiKeys[p]?.trim());
   const hasBYOK = configuredProviders.length > 0;
@@ -306,11 +309,17 @@ function CloudKeySyncToggle() {
     try {
       const res = await unlockAndSyncVaultKeys(user.id, passInput);
       setPassInput("");
-      toast.success(
-        lockedCount > 0
-          ? `Vault unlocked (${res.unlockedCount} key${res.unlockedCount === 1 ? "" : "s"} decrypted)`
-          : `Zero-Trust E2EE active (${res.syncedCount} key${res.syncedCount === 1 ? "" : "s"} encrypted & synced)`,
-      );
+      if (res.failedProviders.length > 0) {
+        toast.warning(
+          `Vault unlocked, but failed to sync: ${res.failedProviders.join(", ")}. Check database permissions.`,
+        );
+      } else {
+        toast.success(
+          lockedCount > 0
+            ? `Vault unlocked (${res.unlockedCount} key${res.unlockedCount === 1 ? "" : "s"} decrypted)`
+            : `Zero-Trust E2EE active (${res.syncedCount} key${res.syncedCount === 1 ? "" : "s"} encrypted & synced)`,
+        );
+      }
     } catch (err) {
       toast.error((err as Error).message || "Failed to unlock E2EE Vault");
     } finally {
@@ -897,7 +906,7 @@ function DefaultsPanel() {
   const allModels = useAllModels();
   const [chainSourceId, setChainSourceId] = useState<string>(DEFAULT_MODEL_ID);
   const [nextFallbackId, setNextFallbackId] = useState<string>("");
-  const { openrouter, groq, refreshing, refresh, loadedAt } = useDynamicModels();
+  const { openrouter, groq, nvidia, refreshing, refresh, loadedAt } = useDynamicModels();
 
   const handleRefreshModels = async () => {
     const res = await refresh();
@@ -912,7 +921,7 @@ function DefaultsPanel() {
     }
   };
 
-  const totalLive = (openrouter?.length || 0) + (groq?.length || 0);
+  const totalLive = (openrouter?.length || 0) + (groq?.length || 0) + (nvidia?.length || 0);
 
   return (
     <>
@@ -996,7 +1005,7 @@ function DefaultsPanel() {
         <div className="flex items-center justify-between text-[11px] text-muted-foreground border-t border-border/40 pt-2">
           <span>
             {totalLive > 0
-              ? `${totalLive} live free models registered (${openrouter?.length || 0} OpenRouter, ${groq?.length || 0} Groq)`
+              ? `${totalLive} live free models registered (${openrouter?.length || 0} OpenRouter, ${groq?.length || 0} Groq, ${nvidia?.length || 0} NVIDIA)`
               : "Standard curated model list active"}
           </span>
           {loadedAt && (
@@ -1308,8 +1317,14 @@ function parseOptionalAuthHeaders(raw: string): Record<string, string> | undefin
   if (colonIdx > 0 && !trimmed.toLowerCase().startsWith("bearer ")) {
     const headerName = trimmed.slice(0, colonIdx).trim();
     const headerVal = trimmed.slice(colonIdx + 1).trim();
-    if (headerName && headerVal) {
-      return { [headerName]: headerVal };
+    if (/^[A-Za-z0-9-]+$/.test(headerName) && headerVal && !headerName.includes(" ")) {
+      // Avoid misparsing raw API keys that happen to contain a colon (e.g. "app:secret") unless
+      // they look like an HTTP header name with whitespace after the colon or a known prefix.
+      const hasSpaceAfterColon = trimmed[colonIdx + 1] === " ";
+      const isKnownHeader = /^(x-|authorization$|api-key$|ocp-apim)/i.test(headerName);
+      if (hasSpaceAfterColon || isKnownHeader) {
+        return { [headerName]: headerVal };
+      }
     }
   }
   const authValue = /^bearer\s+/i.test(trimmed) ? trimmed : `Bearer ${trimmed}`;
@@ -1616,12 +1631,17 @@ function StoragePanel() {
       return;
     }
     setSyncing(true);
-    const ok = await syncAllToCloud(user.id);
-    setSyncing(false);
-    if (ok) {
-      toast.success("All local chats successfully synced to Supabase cloud!");
-    } else {
-      toast.error("Failed to sync some chats to cloud. Check console for details.");
+    try {
+      const ok = await syncAllToCloud(user.id);
+      if (ok) {
+        toast.success("All local chats successfully synced to Supabase cloud!");
+      } else {
+        toast.error("Failed to sync some chats to cloud. Check console for details.");
+      }
+    } catch (err) {
+      toast.error((err as Error).message || "Cloud sync failed.");
+    } finally {
+      setSyncing(false);
     }
   };
 

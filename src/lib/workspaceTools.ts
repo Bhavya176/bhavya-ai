@@ -181,7 +181,7 @@ export function compactToolHistory<T extends CompactableTurn>(turns: T[], keepFu
         if (typeof a.path === "string")
           readKeyById.set(
             tc.id,
-            `${a.path.replace(/^\.?\//, "")}#${a.start_line ?? 1}-${a.end_line ?? ""}-${a.outline ? "o" : ""}`,
+            `${a.path.replace(/^\.?\//, "")}#${a.start_line ?? a.startLine ?? 1}-${a.end_line ?? a.endLine ?? ""}-${a.outline ? "o" : ""}`,
           );
       } catch {
         /* ignore */
