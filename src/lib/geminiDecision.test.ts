@@ -17,16 +17,40 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 describe("geminiDecision", () => {
-  it("builds a valid gemini-decision-1 payload clipped to budget", () => {
+  it("builds a valid gemini-decision-2 payload clipped to budget", () => {
+    expect(GEMINI_DECISION_MODEL_ID).toBe("gemini-decision-2");
     const payload = buildDecisionRoutePayload("Why does my SSR hydration fail on timestamps?");
-    expect(payload.model).toBe(GEMINI_DECISION_MODEL_ID);
+    expect(payload.model).toBe("gemini-decision-2");
     expect(payload.input).toBe("Why does my SSR hydration fail on timestamps?");
     const questions = payload.questions as Record<string, { type: string }>;
     expect(questions.intent.type).toBe("choice");
     expect(questions.needs_fresh_info.type).toBe("noul");
   });
 
-  it("parses calibrated choice and noul answers cleanly", () => {
+  it("parses Gemini Decision 2 choice/noul answers cleanly", () => {
+    const parsed = parseDecisionRouteResponse({
+      answers: {
+        intent: {
+          type: "choice",
+          choice: "deep_reasoning",
+          confidence: 0.91,
+        },
+        needs_fresh_info: {
+          type: "noul",
+          noul: 0.88,
+          confidence: 0.93,
+        },
+      },
+    });
+    expect(parsed).toEqual({
+      intent: "deep_reasoning",
+      confidence: 0.91,
+      needsFreshInfo: true,
+      freshInfoProb: 0.88,
+    });
+  });
+
+  it("remains backward-compatible with Decision 1 selected/probability keys", () => {
     const parsed = parseDecisionRouteResponse({
       answers: {
         intent: {

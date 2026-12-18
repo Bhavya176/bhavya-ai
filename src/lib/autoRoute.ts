@@ -134,16 +134,16 @@ function pickByStrategy(
         m.badge === "Reasoning" ||
         m.badge === "Flagship" ||
         m.badge === "Best Quality" ||
-        /r1|thinking|reason|hy4|ultra-550b|gpt-oss-120b|hydrogen/i.test(m.id)
+        /r1|thinking|reason|hy4|ultra-550b|gpt-oss-120b|helium|hydrogen/i.test(m.id)
       ) {
         score += 65;
       }
-      if (opts.codingIntent && /coder|deepseek|qwen|hy3|hy4|gpt-oss-120b/i.test(m.id)) {
+      if (opts.codingIntent && /coder|deepseek|qwen|hy3|hy4|gpt-oss-120b|helium/i.test(m.id)) {
         score += 60;
       }
       if (
         opts.reasoningIntent &&
-        /r1|hy4|ultra-550b|gpt-oss-120b|hydrogen|3\.8-flash/i.test(m.id)
+        /r1|hy4|ultra-550b|gpt-oss-120b|helium|hydrogen|3\.8-flash/i.test(m.id)
       ) {
         score += 55;
       }
@@ -233,7 +233,7 @@ export function autoRoute({
         ? nonImageOutputModels
         : models;
 
-  // 0) Explicit agent intent (e.g. from Gemini Decision 1) → Antigravity Sandbox Agent if eligible
+  // 0) Explicit agent intent (e.g. from Gemini Decision 2) → Antigravity Sandbox Agent if eligible
   // Skip cloud sandbox when user connected a local workspace or explicitly enabled read-only Plan Mode.
   if (
     intentOverride === "autonomous_agent" &&
@@ -250,7 +250,7 @@ export function autoRoute({
     if (agentModel) {
       return {
         modelId: agentModel.id,
-        reason: "Gemini Decision 1 → Antigravity cloud sandbox agent",
+        reason: "Gemini Decision 2 → Antigravity cloud sandbox agent",
       };
     }
   }
@@ -263,6 +263,7 @@ export function autoRoute({
   if (imageIntent) {
     const m = pick(models, [
       "gemini/gemini-3.8-flash",
+      "gemini/gemini-helium",
       "gemini/gemini-4-hydrogen",
       "openrouter/free",
     ]);
@@ -374,6 +375,7 @@ export function autoRoute({
             "openrouter/muse-ember-1.1",
             "openrouter/flint",
             "openrouter/deepseek-v3",
+            "gemini/gemini-helium",
             "gemini/gemini-4-hydrogen",
             "gemini/gemini-3.8-flash",
             "groq/qwen-3.8-27b",
@@ -394,6 +396,7 @@ export function autoRoute({
     const m = pick(workingModels, [
       "orcarouter/tencent-hy4-preview",
       "openrouter/deepseek-r1",
+      "gemini/gemini-helium",
       "gemini/gemini-4-hydrogen",
       "gemini/gemini-3.8-flash",
       "gemini/gemini-2.5-flash",
@@ -431,7 +434,7 @@ export function autoRoute({
 }
 
 /**
- * Enhanced async auto-router backed by `gemini-decision-1` (200 RPM / 10K RPD free).
+ * Enhanced async auto-router backed by `gemini-decision-2` (200 RPM / 50K TPM / 10K RPD free).
  * Falls back transparently to synchronous `autoRoute()` whenever offline, unkeyed,
  * or slower than the 1.2s classification budget.
  */
@@ -459,7 +462,7 @@ export async function smartAutoRoute(
         modelId: routed.modelId,
         reason: routed.reason.startsWith("Gemini Decision")
           ? routed.reason
-          : `Gemini Decision 1 (${decision.intent.replace("_", " ")}) → ${routed.reason}`,
+          : `Gemini Decision 2 (${decision.intent.replace("_", " ")}) → ${routed.reason}`,
         decisionUsed: true,
         needsFreshInfo: decision.needsFreshInfo,
       };

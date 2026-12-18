@@ -1,15 +1,15 @@
 /**
- * Client & shared helpers for Google's `gemini-decision-1` API
+ * Client & shared helpers for Google's `gemini-decision-2` API
  * (`POST https://generativelanguage.googleapis.com/v1beta/decisions`).
  *
- * Uses zero output tokens (logit probabilities in one forward pass, 200 RPM / 10K RPD free tier)
+ * Uses zero output tokens (logit probabilities in one forward pass, 200 RPM / 50K TPM / 10K RPD free tier)
  * to classify prompt intent cleanly before Auto-Routing selects the best model.
  */
 
 import { supabase } from "@/integrations/supabase/client";
 
 export const GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
-export const GEMINI_DECISION_MODEL_ID = "gemini-decision-1";
+export const GEMINI_DECISION_MODEL_ID = "gemini-decision-2";
 
 export type PromptIntentCategory =
   "quick_qa" | "coding" | "deep_reasoning" | "autonomous_agent" | "creative_writing";
@@ -65,23 +65,33 @@ export function parseDecisionRouteResponse(raw: unknown): DecisionRouteClassific
   const answers = (raw as { answers?: Record<string, unknown> }).answers;
   if (!answers || typeof answers !== "object") return null;
 
-  const intentAns = answers.intent as { selected?: unknown; confidence?: unknown } | undefined;
-  const selected = typeof intentAns?.selected === "string" ? intentAns.selected : "";
-  if (!VALID_INTENTS.has(selected as PromptIntentCategory)) return null;
+  // Support both Gemini Decision 2 (`choice`, `noul`) and Decision 1 (`selected`, `probability`) response keys.
+  const intentAns = answers.intent as
+    { choice?: unknown; selected?: unknown; confidence?: unknown } | undefined;
+  const rawSelected =
+    typeof intentAns?.choice === "string"
+      ? intentAns.choice
+      : typeof intentAns?.selected === "string"
+        ? intentAns.selected
+        : "";
+  if (!VALID_INTENTS.has(rawSelected as PromptIntentCategory)) return null;
 
   const confidence =
     typeof intentAns?.confidence === "number" && Number.isFinite(intentAns.confidence)
       ? intentAns.confidence
       : 0;
 
-  const freshAns = answers.needs_fresh_info as { probability?: unknown } | undefined;
+  const freshAns = answers.needs_fresh_info as
+    { noul?: unknown; probability?: unknown } | undefined;
   const freshInfoProb =
-    typeof freshAns?.probability === "number" && Number.isFinite(freshAns.probability)
-      ? freshAns.probability
-      : 0;
+    typeof freshAns?.noul === "number" && Number.isFinite(freshAns.noul)
+      ? freshAns.noul
+      : typeof freshAns?.probability === "number" && Number.isFinite(freshAns.probability)
+        ? freshAns.probability
+        : 0;
 
   return {
-    intent: selected as PromptIntentCategory,
+    intent: rawSelected as PromptIntentCategory,
     confidence,
     needsFreshInfo: freshInfoProb >= 0.7,
     freshInfoProb,
@@ -89,7 +99,7 @@ export function parseDecisionRouteResponse(raw: unknown): DecisionRouteClassific
 }
 
 /**
- * Queries `gemini-decision-1` within a tight latency budget (default 1200ms).
+ * Queries `gemini-decision-2` within a tight latency budget (default 1200ms).
  * Returns `null` on timeout, missing key, or network failure so Auto-Route falls
  * back instantly to deterministic local heuristics.
  */

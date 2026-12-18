@@ -29,6 +29,7 @@ const REQUEST_QUOTA_PROVIDERS: ReadonlySet<string> = new Set([
   "orcarouter",
 ]);
 
+import { extractPrimaryArtifact, useArtifactsStore } from "@/lib/artifactsStore";
 const ArtifactsCanvas = lazy(() =>
   import("./ArtifactsCanvas").then((m) => ({ default: m.ArtifactsCanvas })),
 );
@@ -369,7 +370,11 @@ export function ChatApp() {
     if (agent?.systemPrompt) parts.push(agent.systemPrompt);
     const baseSys = conv.systemPrompt ?? (defaultSystemPrompt || "");
     if (baseSys) parts.push(baseSys);
-    if (modeDef.systemPrompt) parts.push(modeDef.systemPrompt);
+    // Avoid duplicating mode instructions when the active agent already owns the same mode.
+    const shouldIncludeModePrompt =
+      Boolean(modeDef.systemPrompt) &&
+      (!agent?.systemPrompt || (resolvedMode !== undefined && resolvedMode !== agent.mode));
+    if (shouldIncludeModePrompt) parts.push(modeDef.systemPrompt);
     if (memoryEnabled) {
       const mem = buildMemoryPrompt(memoryFacts);
       if (mem) parts.push(mem);
@@ -857,6 +862,14 @@ export function ChatApp() {
         });
       }
 
+      // Auto-open live previewable UI/diagram artifacts when using Designer/Architect agents.
+      if (!ctrl.signal.aborted && agent?.autoOpenArtifact && finalMsg?.content) {
+        const extracted = extractPrimaryArtifact(finalMsg.content);
+        if (extracted) {
+          useArtifactsStore.getState().openArtifact(extracted);
+        }
+      }
+
       if (
         autoVerifyEnabled &&
         !activeModel.isImage &&
@@ -1026,7 +1039,7 @@ export function ChatApp() {
     if (chatCount >= 10) celebrateOnce("10-chats");
     if (chatCount >= 100) celebrateOnce("100-chats", { intense: true });
 
-    // Auto-route FIRST so Gemini Decision 1 `needsFreshInfo` can trigger automatic web grounding.
+    // Auto-route FIRST so Gemini Decision 2 `needsFreshInfo` can trigger automatic web grounding.
     let routedModelId: string | undefined;
     let autoNeedsSearch = false;
     if (opts.auto) {

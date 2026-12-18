@@ -94,7 +94,9 @@ export function ChatHeader({
               setAgent(active.id, agent?.id ?? null);
               if (agent) {
                 onModeChange(agent.mode);
-                if (agent.modelId) setModel(active.id, agent.modelId);
+                if (agent.modelId?.trim()) setModel(active.id, agent.modelId);
+              } else {
+                onModeChange("default");
               }
             }}
           />

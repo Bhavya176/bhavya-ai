@@ -6,12 +6,13 @@ import { useLocalWorkspaceStore } from "./localWorkspaceStore";
 import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
 import { affordableMaxTokens, defaultMaxTokensFor, retryDelayFor429 } from "./outputBudget";
 import { supabase } from "@/integrations/supabase/client";
-import { optimizeChatContext } from "./contextOptimizer";
+import { estimateMessageTokens, optimizeChatContext } from "./contextOptimizer";
 import { formatRAGContext, retrieveChunksWithinBudget } from "./documentRAG";
 import { loadDocumentChunks } from "./documentRAGStore";
 import {
   parseRetryAfterHeader,
   parseRetryAfterSeconds,
+  parseTpmLimit,
   useProviderQuotaStore,
 } from "./providerQuota";
 import { useSettingsStore } from "./settingsStore";
@@ -148,6 +149,27 @@ export async function gateToolCall(
 // Free NVIDIA/OpenRouter models can queue for a while before the first byte; aborting too early
 // wastes the request (it is still counted) and starts another one on a fallback model.
 export const DEFAULT_TTFB_TIMEOUT_MS = 30_000;
+
+/**
+ * Scales the first-byte timeout upward for large attachments/documents and heavy
+ * contexts so slow free-tier prefill doesn't prematurely abort with 504.
+ */
+export function computeAdaptiveTtfbTimeoutMs(
+  estimatedInputTokens: number,
+  hasAttachments: boolean,
+): number {
+  if (estimatedInputTokens >= 10_000) return 75_000;
+  if (hasAttachments || estimatedInputTokens >= 3_000) return 60_000;
+  return DEFAULT_TTFB_TIMEOUT_MS;
+}
+
+/** Picks a safe per-turn RAG character budget tailored to the target model's TPM ceiling. */
+export function computeRagBudgetChars(modelTpmLimit?: number): number {
+  if (modelTpmLimit && modelTpmLimit <= 20_000) return 6_000;
+  if (modelTpmLimit && modelTpmLimit <= 80_000) return 12_000;
+  if (modelTpmLimit && modelTpmLimit >= 200_000) return 24_000;
+  return 14_000;
+}
 
 /**
  * Combines a user AbortSignal with an optional wall-clock TTFB timer so hung upstreams
@@ -1195,7 +1217,10 @@ export function buildMessagesForRound(
  * using BM25 so follow-up questions can access any page of large PDFs/files
  * without bloating every older turn.
  */
-export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<ChatMessage[]> {
+export async function enrichMessagesWithRag(
+  messages: ChatMessage[],
+  totalBudgetChars = 14_000,
+): Promise<ChatMessage[]> {
   const hasIndexedFiles = messages.some((m) => m.files?.some((f) => Boolean(f.ragDocId)));
   if (!hasIndexedFiles) return messages;
 
@@ -1225,7 +1250,7 @@ export async function enrichMessagesWithRag(messages: ChatMessage[]): Promise<Ch
           const relevant = retrieveChunksWithinBudget(
             chunks,
             latestUserQuery,
-            Math.max(6_000, Math.floor(14_000 / ragFileCount)),
+            Math.max(4_000, Math.floor(totalBudgetChars / ragFileCount)),
           );
           return {
             ...f,
@@ -1313,21 +1338,41 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     }
   }
 
-  const ragMessages = await enrichMessagesWithRag(messages);
+  const targetModelDef = MODELS.find((m) => m.provider === provider && m.modelId === modelId);
+  const modelTpmLimit =
+    parseTpmLimit(targetModelDef?.tpm) ?? (provider === "groq" ? 8_000 : undefined);
+  const ragBudgetChars = computeRagBudgetChars(modelTpmLimit);
+  const ragMessages = await enrichMessagesWithRag(messages, ragBudgetChars);
   const inProgress: InProgressTurn[] = [];
   let totalUsage: StreamUsage | undefined;
   let lastMetrics: StreamMetrics | undefined;
 
+  const hasAttachments = ragMessages.some(
+    (m) => (m.images?.length ?? 0) > 0 || (m.files?.length ?? 0) > 0,
+  );
+  const estInputTokens = ragMessages.reduce(
+    (sum, m) => sum + estimateMessageTokens(m),
+    Math.ceil((systemPrompt?.length ?? 0) / 4),
+  );
   const isAgentModel = isGeminiAgentModel(provider, modelId);
   const effectiveTtfbMs = isAgentModel
     ? undefined
     : (ttfbTimeoutMs ??
-      (useSettingsStore.getState().autoModelFallback ? DEFAULT_TTFB_TIMEOUT_MS : undefined));
+      (useSettingsStore.getState().autoModelFallback
+        ? computeAdaptiveTtfbTimeoutMs(estInputTokens, hasAttachments)
+        : undefined));
   const compressionMode = useSettingsStore.getState().compressionMode;
   const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
+  const maxHistoryTokens =
+    modelTpmLimit && modelTpmLimit <= 20_000
+      ? 4_000
+      : modelTpmLimit && modelTpmLimit >= 200_000
+        ? 12_000
+        : 6_000;
   const optimizedHistory = optimizeChatContext(ragMessages, {
     compressionMode,
     rollingSummary,
+    maxHistoryTokens,
   });
 
   let activeApiKey = apiKey;

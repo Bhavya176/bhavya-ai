@@ -19,6 +19,7 @@ import {
   Stethoscope,
   Laptop,
   ClipboardList,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -36,7 +37,7 @@ import { useSettingsStore, type RoutingStrategy } from "@/lib/settingsStore";
 import { useSpeechRecognition } from "@/lib/voice";
 import { useResolveModel } from "@/lib/dynamicModels";
 import { enhancePrompt } from "@/lib/promptEnhancer";
-import { parseFileAttachment, UNSUPPORTED_FILE_TYPE } from "@/lib/fileParser";
+import { parseFileAttachment, PDF_UNREADABLE_LARGE, UNSUPPORTED_FILE_TYPE } from "@/lib/fileParser";
 import { detectStackTrace, buildPostMortemPrompt } from "@/lib/errorDetector";
 import {
   computeQuotaSnapshot,
@@ -129,6 +130,8 @@ export function ChatInput({
   const [tools, setTools] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
+  const [parsingCount, setParsingCount] = useState(0);
+  const isParsingFiles = parsingCount > 0;
   const [traceDismissed, setTraceDismissed] = useState(false);
   const [workspaceDialogOpen, setWorkspaceDialogOpen] = useState(false);
   const isWorkspaceConnected = useLocalWorkspaceStore((s) => s.isConnected);
@@ -325,7 +328,14 @@ export function ChatInput({
 
   const submit = () => {
     const v = value.trim();
-    if ((!v && images.length === 0 && files.length === 0) || isStreaming || disabled) return;
+    if (
+      (!v && images.length === 0 && files.length === 0) ||
+      isStreaming ||
+      disabled ||
+      isParsingFiles
+    ) {
+      return;
+    }
     if (v.length > MAX_MESSAGE_CHARS) {
       toast.error("This message is too long to send. Save it as a text file and attach it.");
       return;
@@ -349,7 +359,7 @@ export function ChatInput({
 
   // One-click debugger: sends the trace wrapped in a structured post-mortem request.
   const runPostMortem = () => {
-    if (!detectedError || isStreaming || disabled) return;
+    if (!detectedError || isStreaming || disabled || isParsingFiles) return;
     const raw = value;
     onSend(buildPostMortemPrompt(raw, detectedError), {
       images: images.length ? images : undefined,
@@ -370,43 +380,52 @@ export function ChatInput({
   };
 
   const handleUploadFiles = async (fileList: FileList | null) => {
-    if (!fileList) return;
+    if (!fileList || fileList.length === 0) return;
     const nextImages: MessageImage[] = [];
     const nextFiles: MessageFile[] = [];
 
-    for (const f of Array.from(fileList)) {
-      if (f.type.startsWith("image/")) {
-        if (f.size > MAX_RAW_IMAGE_BYTES) {
-          toast.error(`${f.name} is over 25 MB`);
-          continue;
-        }
-        try {
-          nextImages.push(await fileToImage(f));
-        } catch (err) {
-          if (err instanceof Error && err.message === "IMAGE_TOO_LARGE_AFTER_OPTIMIZE") {
-            toast.error(`${f.name} is still over 4 MB after compression`);
-          } else {
-            toast.error(`Could not read ${f.name}`);
+    setParsingCount((c) => c + 1);
+    try {
+      for (const f of Array.from(fileList)) {
+        if (f.type.startsWith("image/")) {
+          if (f.size > MAX_RAW_IMAGE_BYTES) {
+            toast.error(`${f.name} is over 25 MB`);
+            continue;
           }
-        }
-      } else {
-        if (f.size > MAX_FILE_BYTES) {
-          toast.error(`${f.name} is over 10 MB`);
-          continue;
-        }
-        try {
-          const mf = await fileToMessageFile(f);
-          nextFiles.push(mf);
-        } catch (err) {
-          if (err instanceof Error && err.message === UNSUPPORTED_FILE_TYPE) {
-            toast.error(
-              `${f.name} can't be read. Attach a PDF, text, code, CSV or JSON file instead.`,
-            );
-          } else {
-            toast.error(`Could not read ${f.name}`);
+          try {
+            nextImages.push(await fileToImage(f));
+          } catch (err) {
+            if (err instanceof Error && err.message === "IMAGE_TOO_LARGE_AFTER_OPTIMIZE") {
+              toast.error(`${f.name} is still over 4 MB after compression`);
+            } else {
+              toast.error(`Could not read ${f.name}`);
+            }
+          }
+        } else {
+          if (f.size > MAX_FILE_BYTES) {
+            toast.error(`${f.name} is over 10 MB`);
+            continue;
+          }
+          try {
+            const mf = await fileToMessageFile(f);
+            nextFiles.push(mf);
+          } catch (err) {
+            if (err instanceof Error && err.message === PDF_UNREADABLE_LARGE) {
+              toast.error(
+                `${f.name} is a scanned PDF over 4.5 MB (no selectable text). Compress it or attach page screenshots instead.`,
+              );
+            } else if (err instanceof Error && err.message === UNSUPPORTED_FILE_TYPE) {
+              toast.error(
+                `${f.name} can't be read. Attach a PDF, text, code, CSV or JSON file instead.`,
+              );
+            } else {
+              toast.error(`Could not read ${f.name}`);
+            }
           }
         }
       }
+    } finally {
+      setParsingCount((c) => Math.max(0, c - 1));
     }
 
     if (
@@ -448,12 +467,15 @@ export function ChatInput({
       e.preventDefault();
       const pasteCount = files.filter((f) => f.name?.startsWith("Pasted text")).length;
       const name = pasteCount === 0 ? "Pasted text.txt" : `Pasted text ${pasteCount + 1}.txt`;
+      setParsingCount((c) => c + 1);
       try {
         const mf = await parseFileAttachment(new File([pastedText], name, { type: "text/plain" }));
         setFiles((prev) => [...prev, mf].slice(0, MAX_ATTACHMENTS));
         toast.success("Large paste attached as a file");
       } catch {
         setValue((prev) => prev + pastedText);
+      } finally {
+        setParsingCount((c) => Math.max(0, c - 1));
       }
     }
   };
@@ -500,7 +522,7 @@ export function ChatInput({
             type="button"
             size="sm"
             onClick={runPostMortem}
-            disabled={isStreaming || disabled}
+            disabled={isStreaming || disabled || isParsingFiles}
             className="h-7 shrink-0 gap-1.5 rounded-full px-3 text-[11px] font-medium"
           >
             <Stethoscope className="h-3.5 w-3.5" />
@@ -545,6 +567,13 @@ export function ChatInput({
           isImageMode && "border-primary/40 focus-within:border-primary/60",
         )}
       >
+        {isParsingFiles && (
+          <div className="flex items-center gap-2 px-3 pt-2.5 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
+            <span>Reading &amp; indexing file…</span>
+          </div>
+        )}
+
         {images.length > 0 && (
           <div className="flex flex-wrap gap-2 p-3 pb-0">
             {images.map((img, i) => (
@@ -1094,14 +1123,18 @@ export function ChatInput({
                 size="icon"
                 className={cn(
                   "h-8 w-8 rounded-full transition-all duration-150 shadow-xs cursor-pointer",
-                  value.trim() || images.length > 0 || files.length > 0
+                  (value.trim() || images.length > 0 || files.length > 0) && !isParsingFiles
                     ? "bg-primary text-primary-foreground hover:scale-105 active:scale-95 shadow-sm"
                     : "bg-muted text-muted-foreground/40 hover:bg-muted",
                 )}
                 onClick={submit}
-                disabled={(!value.trim() && images.length === 0 && files.length === 0) || disabled}
-                title="Send message"
-                aria-label="Send message"
+                disabled={
+                  (!value.trim() && images.length === 0 && files.length === 0) ||
+                  disabled ||
+                  isParsingFiles
+                }
+                title={isParsingFiles ? "Waiting for file indexing…" : "Send message"}
+                aria-label={isParsingFiles ? "Waiting for file indexing…" : "Send message"}
               >
                 <ArrowUp className="h-4 w-4" />
               </Button>

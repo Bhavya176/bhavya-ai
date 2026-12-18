@@ -120,6 +120,12 @@ export function tableToMarkdown(headers: string[], rows: string[][], maxRows = 1
 
 /** Thrown for files the assistant cannot read (archives, Office files, media). */
 export const UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE";
+/** Thrown when a scanned PDF (no extractable text) exceeds the server's 6 MB base64 cap. */
+export const PDF_UNREADABLE_LARGE = "PDF_UNREADABLE_LARGE";
+
+const MAX_INDEXED_TEXT_CHARS = 250_000;
+// Base64 expands raw bytes by ~4/3; server caps `files[].dataUrl` at 6,000,000 chars.
+const MAX_INLINE_PDF_DATAURL_CHARS = 5_800_000;
 
 /** True when the first bytes look like text, for files with an unknown extension (.log, .php, .env). */
 export async function looksLikeText(file: Blob): Promise<boolean> {
@@ -213,10 +219,15 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     if (jsonFormatted.length > 8_000) {
       const { chunkDocument, formatRAGContext } = await import("./documentRAG");
       const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
-      const chunks = chunkDocument(jsonFormatted.slice(0, 120_000), name, 1_100, 150);
+      const capped = jsonFormatted.slice(0, MAX_INDEXED_TEXT_CHARS);
+      const chunks = chunkDocument(capped, name, 1_100, 150);
       ragDocId = createRagDocId(name, sizeBytes);
       await saveDocumentChunks(ragDocId, chunks);
-      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines);
+      const truncNote =
+        jsonFormatted.length > MAX_INDEXED_TEXT_CHARS
+          ? `\n\n[Note: Indexed first ${MAX_INDEXED_TEXT_CHARS.toLocaleString()} chars of ${jsonFormatted.length.toLocaleString()} total]`
+          : "";
+      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines) + truncNote;
     } else {
       extractedText = `\n\n[Attached JSON File: "${name}" (${lines} lines)]\n\`\`\`json\n${jsonFormatted}\n\`\`\``;
     }
@@ -244,10 +255,15 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     if (rawText.length > 8_000) {
       const { chunkDocument, formatRAGContext } = await import("./documentRAG");
       const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
-      const chunks = chunkDocument(rawText, name, 1_100, 150);
+      const capped = rawText.slice(0, MAX_INDEXED_TEXT_CHARS);
+      const chunks = chunkDocument(capped, name, 1_100, 150);
       ragDocId = createRagDocId(name, sizeBytes);
       await saveDocumentChunks(ragDocId, chunks);
-      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines);
+      const truncNote =
+        rawText.length > MAX_INDEXED_TEXT_CHARS
+          ? `\n\n[Note: Indexed first ${MAX_INDEXED_TEXT_CHARS.toLocaleString()} chars of ${rawText.length.toLocaleString()} total]`
+          : "";
+      extractedText = formatRAGContext(chunks.slice(0, 4), name, lines) + truncNote;
     } else {
       extractedText = `\n\n[Attached File: "${name}" (${lines} lines)]\n\`\`\`${lang}\n${rawText}\n\`\`\``;
     }
@@ -264,28 +280,43 @@ export async function parseFileAttachment(file: File): Promise<MessageFile> {
     };
   }
 
-  // 4. PDFs. Other binary files were never readable by any model, so say so up front
-  // instead of uploading megabytes the assistant silently ignores.
+  // 4. PDFs. Extract text in-browser first so we do NOT persist or upload multi-MB
+  // base64 payloads when text/RAG extraction already succeeded.
   if (!isPdf) throw new Error(UNSUPPORTED_FILE_TYPE);
-  const dataUrl: string = await new Promise((res, rej) => {
-    const fr = new FileReader();
-    fr.onload = () => res(fr.result as string);
-    fr.onerror = rej;
-    fr.readAsDataURL(file);
-  });
 
   const { extractTextFromPDF, chunkDocument, formatRAGContext } = await import("./documentRAG");
   const { createRagDocId, saveDocumentChunks } = await import("./documentRAGStore");
   const { text: pdfText, pageCount } = await extractTextFromPDF(file);
+  const isStubFallback = pdfText.startsWith('[PDF Document: "') && pdfText.endsWith(" KB)]");
+
+  let dataUrl = "";
+  if (isStubFallback) {
+    // Scanned/image-only PDF: only inline when it fits inside the server's base64 cap.
+    const rawDataUrl: string = await new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result as string);
+      fr.onerror = rej;
+      fr.readAsDataURL(file);
+    });
+    if (rawDataUrl.length > MAX_INLINE_PDF_DATAURL_CHARS) {
+      throw new Error(PDF_UNREADABLE_LARGE);
+    }
+    dataUrl = rawDataUrl;
+  }
 
   let extractedText = pdfText;
   let ragDocId: string | undefined;
   if (pdfText.length > 8_000) {
     // Index full document chunks for per-turn BM25 retrieval against user queries.
-    const chunks = chunkDocument(pdfText, name, 1_100, 150);
+    const capped = pdfText.slice(0, MAX_INDEXED_TEXT_CHARS);
+    const chunks = chunkDocument(capped, name, 1_100, 150);
     ragDocId = createRagDocId(name, sizeBytes);
     await saveDocumentChunks(ragDocId, chunks);
     extractedText = formatRAGContext(chunks.slice(0, 4), name, pageCount);
+  } else if (isStubFallback) {
+    // Keep extractedText empty when raw PDF binary is passed inline so OpenRouter can read it,
+    // while other providers receive a clear server-side fallback notice.
+    extractedText = "";
   } else {
     extractedText = `[📄 Attached PDF: "${name}" (${pageCount} pages, ${(sizeBytes / 1024).toFixed(1)} KB)]\n\n${pdfText}`;
   }

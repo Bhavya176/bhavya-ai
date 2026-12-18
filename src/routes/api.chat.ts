@@ -338,7 +338,7 @@ const PROVIDER_CONFIG: Record<
 };
 
 /** Build OpenAI-compatible content (string OR parts array if images/files present). */
-function buildContent(m: InboundMessage): string | ContentPart[] {
+function buildContent(m: InboundMessage, provider: Provider): string | ContentPart[] {
   if ((!m.images || m.images.length === 0) && (!m.files || m.files.length === 0)) {
     return m.content ?? "";
   }
@@ -353,11 +353,19 @@ function buildContent(m: InboundMessage): string | ContentPart[] {
           text: `\n\n--- ${f.name || "file"} ---\n${f.extractedText}\n--- End of ${f.name || "file"} ---`,
         });
       } else if (f?.dataUrl && f.mimeType === "application/pdf") {
-        // PDFs can be passed directly to models that support inline documents
-        parts.push({
-          type: "file",
-          file: { filename: f.name || "document.pdf", file_data: f.dataUrl },
-        });
+        // Only OpenRouter reliably accepts OpenAI-style inline `{ type: "file" }` PDF payloads.
+        // For other providers, emit a clear text notice instead of triggering a hard 400 error.
+        if (provider === "openrouter") {
+          parts.push({
+            type: "file",
+            file: { filename: f.name || "document.pdf", file_data: f.dataUrl },
+          });
+        } else {
+          parts.push({
+            type: "text",
+            text: `\n\n[Note: "${f.name || "document.pdf"}" appears to be a scanned/image-only PDF and ${provider} cannot read raw PDF binaries on this endpoint. Switch to OpenRouter Free or upload page screenshots/images instead.]`,
+          });
+        }
       }
     }
   }
@@ -667,7 +675,7 @@ export const Route = createFileRoute("/api/chat")({
             finalMessages.push({ role: "user", content: `[Context note]\n${m.content ?? ""}` });
             continue;
           }
-          finalMessages.push({ role: m.role, content: buildContent(m) });
+          finalMessages.push({ role: m.role, content: buildContent(m, provider) });
         }
 
         const upstreamBody: Record<string, unknown> = {

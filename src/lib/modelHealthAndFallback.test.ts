@@ -34,6 +34,15 @@ describe("isOutageOrRateLimitError", () => {
     expect(isOutageOrRateLimitError("Google Gemini requires an API key", 503)).toBe(false);
     expect(isOutageOrRateLimitError("Cancelled")).toBe(false);
   });
+
+  it("treats context-length, payload-size, and unsupported-modality errors as fallback-eligible", () => {
+    expect(
+      isOutageOrRateLimitError("This model's maximum context length is 8192 tokens", 400),
+    ).toBe(true);
+    expect(isOutageOrRateLimitError("unsupported content type: file", 400)).toBe(true);
+    expect(isOutageOrRateLimitError("This model does not support image input", 400)).toBe(true);
+    expect(isOutageOrRateLimitError("Payload too large for upstream model", 400)).toBe(true);
+  });
 });
 
 describe("getFallbackModel", () => {
@@ -192,5 +201,24 @@ describe("buildContextHandoffPrompt", () => {
       },
     );
     expect(picked?.id).toBe("openrouter/muse-ember-1.1");
+  });
+
+  it("rescues oversized requests to high-quota 1M-context Gemini models when user has a Gemini key", () => {
+    const picked = getFallbackModel(
+      "groq/gpt-oss-120b",
+      MODELS,
+      { gemini: "AIza-user-key" },
+      null,
+      new Set([
+        "groq/gpt-oss-20b",
+        "groq/qwen-3.8-27b",
+        "groq/llama-4-scout",
+        "groq/llama-3.3-70b",
+        "groq/llama-3.1-8b",
+      ]),
+      undefined,
+      { estimatedInputTokens: 20_000 },
+    );
+    expect(picked?.id).toBe("gemini/gemini-3.5-flash-lite");
   });
 });

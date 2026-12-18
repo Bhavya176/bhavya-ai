@@ -48,6 +48,70 @@ export function detectArtifactType(language: string, code: string): ArtifactType
   return "code";
 }
 
+const PREVIEWABLE_PRIORITY: Record<ArtifactType, number> = {
+  html: 4,
+  react: 3,
+  svg: 2,
+  mermaid: 1,
+  markdown: 0,
+  code: 0,
+};
+
+function inferArtifactTitle(type: ArtifactType, code: string, fallbackLang: string): string {
+  if (type === "html") {
+    const t = code.match(/<title[^>]*>([^<]{2,60})<\/title>/i)?.[1]?.trim();
+    if (t) return t;
+    return "UI Design Preview";
+  }
+  if (type === "react") {
+    const fn =
+      code.match(/export\s+default\s+function\s+([A-Z]\w*)/)?.[1] ??
+      code.match(/function\s+([A-Z]\w*)\s*\(/)?.[1];
+    if (fn) return fn;
+    return "React UI Component";
+  }
+  if (type === "svg") return "Vector Design (SVG)";
+  if (type === "mermaid") return "Architecture Diagram";
+  return `${fallbackLang ? fallbackLang.toUpperCase() : "Code"} Artifact`;
+}
+
+/**
+ * Extracts the highest-priority previewable fenced block (`html`, `tsx`/`jsx`/`react`,
+ * `svg`, or `mermaid`) from an assistant markdown response for auto-opening Canvas.
+ */
+export function extractPrimaryArtifact(
+  markdown: string,
+): (Omit<Artifact, "id"> & { title: string }) | null {
+  if (!markdown) return null;
+  const fenceRe = /```([\w-]*)\s*\n([\s\S]*?)```/g;
+  let best: { score: number; artifact: Omit<Artifact, "id"> & { title: string } } | null = null;
+  let m: RegExpExecArray | null;
+  while ((m = fenceRe.exec(markdown)) !== null) {
+    const lang = (m[1] || "").toLowerCase().trim();
+    const content = (m[2] || "").trim();
+    if (content.length < 30) continue;
+    const type = detectArtifactType(lang, content);
+    const score = PREVIEWABLE_PRIORITY[type];
+    if (score <= 0) continue;
+    if (
+      !best ||
+      score > best.score ||
+      (score === best.score && content.length > best.artifact.content.length)
+    ) {
+      best = {
+        score,
+        artifact: {
+          title: inferArtifactTitle(type, content, lang),
+          language: lang || (type === "react" ? "tsx" : type),
+          type,
+          content,
+        },
+      };
+    }
+  }
+  return best?.artifact ?? null;
+}
+
 export const useArtifactsStore = create<ArtifactsState>((set) => ({
   activeArtifact: null,
   isOpen: false,

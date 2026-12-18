@@ -68,13 +68,22 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   "groq/gpt-oss-20b": ["groq/gpt-oss-120b", "groq/qwen-3.8-27b", "openrouter/free"],
 
   // Google Gemini models (fall back from scarce 20-RPD models into high-quota 500-RPD / 14.4K-RPD models)
+  "gemini/gemini-helium": [
+    "gemini/gemini-4-hydrogen",
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemma-4-31b",
+    "openrouter/free",
+  ],
   "gemini/antigravity": [
+    "gemini/gemini-helium",
     "gemini/gemini-4-hydrogen",
     "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",
     "openrouter/free",
   ],
   "gemini/gemini-4-hydrogen": [
+    "gemini/gemini-helium",
     "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite",
     "gemini/gemini-3.1-flash-lite",
@@ -248,7 +257,23 @@ export function isOutageOrRateLimitError(rawError?: unknown, status?: number): b
     lower.includes("timeout") ||
     lower.includes("upstream") ||
     lower.includes("model not found") ||
-    lower.includes("temporarily unavailable")
+    lower.includes("temporarily unavailable") ||
+    // Context-window / payload-size / unsupported-modality rejections: automatically recover
+    // by falling back to a larger-context or multimodal model instead of dead-ending the user.
+    lower.includes("context length") ||
+    lower.includes("maximum context") ||
+    lower.includes("too many tokens") ||
+    lower.includes("token limit") ||
+    lower.includes("prompt is too long") ||
+    lower.includes("input is too long") ||
+    lower.includes("reduce the length") ||
+    lower.includes("request entity too large") ||
+    lower.includes("payload too large") ||
+    lower.includes("does not support image") ||
+    lower.includes("unsupported content type") ||
+    lower.includes("not a multimodal") ||
+    lower.includes("image input is not supported") ||
+    lower.includes("file input is not supported")
   );
 }
 
@@ -307,10 +332,19 @@ export function getFallbackModel(
         .map((m) => m.id)
     : [];
 
+  const now = options?.now ?? Date.now();
+  const estTokens = options?.estimatedInputTokens ?? 0;
+  const highContextGeminiRescues = [
+    "gemini/gemini-3.5-flash-lite",
+    "gemini/gemini-3.8-flash",
+    "gemini/gemini-3.1-flash-lite",
+  ];
   const candidateIds = [
     ...customCandidates,
+    ...(estTokens >= 12_000 && failedDef?.provider !== "gemini" ? highContextGeminiRescues : []),
     ...explicitCandidates,
     ...sameProviderCandidates,
+    ...highContextGeminiRescues,
     "openrouter/free",
     "openrouter/muse-ember-1.1",
     "openrouter/gemma-4-31b",
@@ -318,8 +352,6 @@ export function getFallbackModel(
     "openrouter/nemotron-3.5-super-vl",
   ];
 
-  const now = options?.now ?? Date.now();
-  const estTokens = options?.estimatedInputTokens ?? 0;
   let relaxedMatch: ModelDef | null = null;
 
   for (const cid of candidateIds) {

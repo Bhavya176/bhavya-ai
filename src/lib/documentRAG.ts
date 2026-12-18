@@ -50,8 +50,11 @@ export async function extractTextFromPDF(file: File): Promise<{ text: string; pa
 
     let fullText = "";
     const pageCount = pdf.numPages;
+    const MAX_PDF_PAGES = 120;
+    const MAX_PDF_CHARS = 250_000;
+    const pagesToRead = Math.min(pageCount, MAX_PDF_PAGES);
 
-    for (let i = 1; i <= pageCount; i++) {
+    for (let i = 1; i <= pagesToRead; i++) {
       const page = await pdf.getPage(i);
       const textContent = await page.getTextContent();
       const pageStrings = textContent.items
@@ -65,6 +68,10 @@ export async function extractTextFromPDF(file: File): Promise<{ text: string; pa
       const pageText = pageStrings.join(" ").trim();
       if (pageText) {
         fullText += `\n--- [Page ${i} of ${pageCount}] ---\n${pageText}\n`;
+      }
+      if (fullText.length >= MAX_PDF_CHARS) {
+        fullText += `\n\n[Truncated after page ${i} of ${pageCount} to keep browser responsive and stay within model limits.]`;
+        break;
       }
     }
 

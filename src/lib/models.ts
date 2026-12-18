@@ -358,6 +358,18 @@ export const MODELS: ModelDef[] = [
   // ---- Google Gemini direct (requires user GEMINI_API_KEY from AI Studio) ----
   // Strictly curated to active Free Tier text/multimodal models (0/0 paid-only models removed).
   {
+    id: "gemini/gemini-helium",
+    label: "Gemini Helium",
+    provider: "gemini",
+    modelId: "gemini-helium",
+    description:
+      "High-efficiency Gemini model for coding, reasoning & agentic workflows (1M ctx · 5 RPM · 250K TPM · 20 RPD)",
+    badge: "Helium · 20/d",
+    rpm: 5,
+    rpd: 20,
+    tpm: "250K",
+  },
+  {
     id: "gemini/gemini-4-hydrogen",
     label: "Gemini 4 Hydrogen",
     provider: "gemini",

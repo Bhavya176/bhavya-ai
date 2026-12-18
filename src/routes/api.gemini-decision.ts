@@ -1,5 +1,5 @@
 // Server route: /api/gemini-decision — proxies lightweight intent classification
-// to Google's `gemini-decision-1` endpoint (`/v1beta/decisions`, 200 RPM / 10K RPD free).
+// to Google's `gemini-decision-2` endpoint (`/v1beta/decisions`, 200 RPM / 50K TPM / 10K RPD free).
 
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";

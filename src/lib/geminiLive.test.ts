@@ -7,6 +7,7 @@ import {
   decodeBase64PcmToFloat32,
   downsampleFloat32ToInt16Pcm,
   encodeInt16PcmToBase64,
+  GEMINI_LIVE_MODELS,
   parseLiveServerMessage,
 } from "./geminiLive";
 
@@ -19,6 +20,10 @@ describe("geminiLive", () => {
     expect(buildLiveWebSocketUrl({ apiKey: "AIza-key" })).toContain(
       "BidiGenerateContent?key=AIza-key&alt=ws",
     );
+
+    expect(GEMINI_LIVE_MODELS.some((m) => m.id === "gemini-live-1")).toBe(true);
+    const live1Setup = buildLiveSetupMessage({ modelId: "gemini-live-1" });
+    expect(live1Setup).toMatchObject({ setup: { model: "models/gemini-live-1" } });
 
     const setup = buildLiveSetupMessage({
       modelId: "gemini-4-live",

@@ -33,7 +33,7 @@ export function buildReasoningUpstreamPatch(
   if (provider === "gemini") {
     const is25Pro = /gemini-2\.5-pro/i.test(modelId);
     const is25Flash = /gemini-2\.5-flash/i.test(modelId);
-    const is3Or4 = /gemini-[34]/i.test(modelId);
+    const is3Or4OrHelium = /gemini-(?:[34]|helium)/i.test(modelId);
 
     if (is25Pro) {
       // Gemini 2.5 Pro cannot disable thinking completely (min thinkingBudget = 128)
@@ -58,8 +58,8 @@ export function buildReasoningUpstreamPatch(
       };
     }
 
-    if (is3Or4) {
-      // Gemini 3/4 family uses effort tiers without numeric thinking budgets
+    if (is3Or4OrHelium) {
+      // Gemini 3/4 and Helium use effort tiers without numeric thinking budgets
       const apiEffort = effort === "off" ? (/pro/i.test(modelId) ? "low" : "none") : effort;
       return { reasoning_effort: apiEffort };
     }

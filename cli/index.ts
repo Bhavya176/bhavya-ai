@@ -983,7 +983,7 @@ ${c.bold}MCP JSON:${c.reset}  ${mcpCfg.servers.length > 0 ? mcpCfg.servers.map((
         console.log(`
 ${c.bold}Available Providers:${c.reset}
   - ${c.cyan}groq${c.reset}        (Llama 3.3 70B - Recommended, Ultra-fast)
-  - ${c.cyan}gemini${c.reset}      (Gemini 4 Hydrogen / 3.8 Flash / 3.5 Flash Lite)
+  - ${c.cyan}gemini${c.reset}      (Gemini Helium / 4 Hydrogen / 3.8 Flash / 3.5 Flash Lite)
   - ${c.cyan}openrouter${c.reset}  (Llama 3.3 70B / Free models)
   - ${c.cyan}nvidia${c.reset}      (Nemotron 3 Ultra 550B)
   - ${c.cyan}orcarouter${c.reset}  (Smart Router & Free models)

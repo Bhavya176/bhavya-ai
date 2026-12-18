@@ -31,6 +31,15 @@ export const GEMINI_LIVE_MODELS: GeminiLiveModelDef[] = [
     tpm: "65K",
   },
   {
+    id: "gemini-live-1",
+    label: "Gemini Live 1",
+    description:
+      "Production real-time audio/video with configurable thinking & 70+ languages (5 RPM · 65K TPM · 20 RPD)",
+    badge: "5 RPM · 20/d",
+    tpm: "65K",
+    isThinking: true,
+  },
+  {
     id: "gemini-3.8-live",
     label: "Gemini 3.8 Live",
     description: "Fast multimodal live audio conversation (65K TPM · Unlimited RPD)",

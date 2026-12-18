@@ -4,6 +4,8 @@ import {
   buildMessagesForRound,
   buildToolLoopCheckpointNote,
   compactInProgressTurns,
+  computeAdaptiveTtfbTimeoutMs,
+  computeRagBudgetChars,
   createLinkedTimeoutSignal,
   createThinkTagParser,
   errorTextFromBody,
@@ -265,5 +267,22 @@ describe("errorTextFromBody", () => {
     );
     expect(typeof errorTextFromBody({ error: { message: { detail: ["bad"] } } })).toBe("string");
     expect(errorTextFromBody({})).toBeNull();
+  });
+});
+
+describe("computeAdaptiveTtfbTimeoutMs and computeRagBudgetChars", () => {
+  it("scales TTFB timeout for attachments and large prompts", () => {
+    expect(computeAdaptiveTtfbTimeoutMs(500, false)).toBe(30_000);
+    expect(computeAdaptiveTtfbTimeoutMs(500, true)).toBe(60_000);
+    expect(computeAdaptiveTtfbTimeoutMs(3_500, false)).toBe(60_000);
+    expect(computeAdaptiveTtfbTimeoutMs(12_000, false)).toBe(75_000);
+  });
+
+  it("picks a safe RAG character budget based on model TPM ceiling", () => {
+    expect(computeRagBudgetChars(8_000)).toBe(6_000);
+    expect(computeRagBudgetChars(20_000)).toBe(6_000);
+    expect(computeRagBudgetChars(60_000)).toBe(12_000);
+    expect(computeRagBudgetChars(undefined)).toBe(14_000);
+    expect(computeRagBudgetChars(250_000)).toBe(24_000);
   });
 });

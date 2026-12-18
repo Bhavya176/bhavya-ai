@@ -2,7 +2,7 @@
 // Shown as a dropdown from the chat header.
 
 import { useState } from "react";
-import { Sparkles, Plus, Trash2, Bot, Plug } from "lucide-react";
+import { Sparkles, Plus, Trash2, Bot, Plug, Pencil, RotateCcw, Layers } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,19 +34,22 @@ interface AgentPickerProps {
   onSelect: (agent: Agent | null) => void;
 }
 
-const EMOJIS = ["🤖", "🔍", "✍️", "📚", "💡", "🎓", "🚀", "🎨", "🧪", "📊", "⚖️", "🩺"];
+const EMOJIS = ["🎨", "🔍", "🏗️", "🧪", "🛡️", "🗄️", "📚", "🎓", "🤖", "🚀", "📊", "⚡"];
 
 export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
-  const { agents, addAgent, deleteAgent, setActiveAgent } = useAgentsStore();
+  const { agents, addAgent, updateAgent, deleteAgent, setActiveAgent, resetDefaults } =
+    useAgentsStore();
   const mcpServers = useMcpStore((s) => s.servers);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
-  const [emoji, setEmoji] = useState("🤖");
+  const [emoji, setEmoji] = useState("🎨");
   const [description, setDescription] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [modelId, setModelId] = useState("");
   const [mode, setMode] = useState<ModeId>("default");
-  const [temperature, setTemperature] = useState(0.7);
+  const [temperature, setTemperature] = useState(0.5);
+  const [autoOpenArtifact, setAutoOpenArtifact] = useState(false);
   const [selectedMcpIds, setSelectedMcpIds] = useState<string[]>([]);
   const allModels = useAllModels();
 
@@ -56,7 +59,35 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
     setSelectedMcpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const handleCreate = () => {
+  const openCreateDialog = () => {
+    setEditingId(null);
+    setName("");
+    setEmoji("🎨");
+    setDescription("");
+    setSystemPrompt("");
+    setModelId("");
+    setMode("default");
+    setTemperature(0.5);
+    setAutoOpenArtifact(false);
+    setSelectedMcpIds([]);
+    setDialogOpen(true);
+  };
+
+  const openEditDialog = (agent: Agent) => {
+    setEditingId(agent.id);
+    setName(agent.name);
+    setEmoji(agent.emoji);
+    setDescription(agent.description);
+    setSystemPrompt(agent.systemPrompt);
+    setModelId(agent.modelId ?? "");
+    setMode(agent.mode);
+    setTemperature(agent.temperature);
+    setAutoOpenArtifact(Boolean(agent.autoOpenArtifact));
+    setSelectedMcpIds(agent.mcpServerIds ?? []);
+    setDialogOpen(true);
+  };
+
+  const handleSave = () => {
     if (!name.trim()) {
       toast.error("Give your agent a name");
       return;
@@ -65,25 +96,26 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
       toast.error("Add a system prompt for your agent");
       return;
     }
-    addAgent({
+    const payload = {
       name: name.trim(),
       emoji,
       description: description.trim() || name.trim(),
       systemPrompt: systemPrompt.trim(),
-      modelId: modelId || allModels[0]?.id || "openrouter/deepseek-v3",
+      modelId: modelId.trim() || undefined,
       mode,
       temperature,
-      ...(selectedMcpIds.length > 0 ? { mcpServerIds: selectedMcpIds } : {}),
-    });
-    toast.success(`Agent "${name.trim()}" created`);
-    setName("");
-    setEmoji("🤖");
-    setDescription("");
-    setSystemPrompt("");
-    setMode("default");
-    setTemperature(0.7);
-    setSelectedMcpIds([]);
-    setCreateOpen(false);
+      autoOpenArtifact,
+      mcpServerIds: selectedMcpIds.length > 0 ? selectedMcpIds : undefined,
+    };
+    if (editingId) {
+      updateAgent(editingId, payload);
+      toast.success(`Agent "${name.trim()}" updated`);
+    } else {
+      addAgent(payload);
+      toast.success(`Agent "${name.trim()}" created`);
+    }
+    setDialogOpen(false);
+    setEditingId(null);
   };
 
   return (
@@ -109,7 +141,7 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
             )}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-72 max-h-80 overflow-y-auto">
+        <DropdownMenuContent align="start" className="w-80 max-h-96 overflow-y-auto">
           <DropdownMenuLabel className="text-xs">AI Agents</DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem
@@ -135,6 +167,11 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
               <div className="flex min-w-0 flex-1 flex-col">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate text-sm font-medium">{a.name}</span>
+                  {a.autoOpenArtifact && (
+                    <span className="rounded bg-violet-500/15 px-1 py-0.2 text-[9px] font-semibold text-violet-600 dark:text-violet-400">
+                      Canvas
+                    </span>
+                  )}
                   {a.mcpServerIds && a.mcpServerIds.length > 0 && (
                     <span className="rounded bg-primary/10 px-1 py-0.2 text-[9px] font-semibold text-primary">
                       {a.mcpServerIds.length} MCP
@@ -144,30 +181,53 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                 <span className="truncate text-[11px] text-muted-foreground">{a.description}</span>
               </div>
               <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEditDialog(a);
+                }}
+                className="ml-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="Edit agent"
+                aria-label={`Edit ${a.name}`}
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   deleteAgent(a.id);
                   if (a.id === activeAgentId) onSelect(null);
                 }}
-                className="ml-1 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                className="ml-0.5 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 title="Delete agent"
+                aria-label={`Delete ${a.name}`}
               >
                 <Trash2 className="h-3 w-3" />
               </button>
             </DropdownMenuItem>
           ))}
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => setCreateOpen(true)}>
+          <DropdownMenuItem onClick={openCreateDialog}>
             <Plus className="mr-2 h-3.5 w-3.5" />
             <span>Create new agent…</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onClick={() => {
+              resetDefaults();
+              toast.success("Built-in agents restored (custom agents kept)");
+            }}
+          >
+            <RotateCcw className="mr-2 h-3.5 w-3.5" />
+            <span>Reset built-in agents</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-h-90vh max-w-md overflow-y-auto">
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="max-h-[90vh] max-w-md overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Create AI Agent</DialogTitle>
+            <DialogTitle>{editingId ? "Edit AI Agent" : "Create AI Agent"}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div>
@@ -257,10 +317,10 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                 onChange={(e) => setModelId(e.target.value)}
                 className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
               >
-                <option value="">Use default model</option>
+                <option value="">Keep current selected model</option>
                 {allModels
                   .filter((m) => !m.isImage)
-                  .slice(0, 30)
+                  .slice(0, 40)
                   .map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}
@@ -268,6 +328,16 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
                   ))}
               </select>
             </div>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs">
+              <input
+                type="checkbox"
+                checked={autoOpenArtifact}
+                onChange={(e) => setAutoOpenArtifact(e.target.checked)}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              <Layers className="h-3.5 w-3.5 text-violet-500" />
+              <span>Auto-open HTML / React / SVG / Mermaid output in Live Artifacts Canvas</span>
+            </label>
             {mcpServers.length > 0 && (
               <div>
                 <label className="mb-1 flex items-center gap-1.5 text-xs font-medium">
@@ -298,10 +368,10 @@ export function AgentPicker({ activeAgentId, onSelect }: AgentPickerProps) {
             )}
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
+            <Button variant="ghost" onClick={() => setDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleCreate}>Create agent</Button>
+            <Button onClick={handleSave}>{editingId ? "Save changes" : "Create agent"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
