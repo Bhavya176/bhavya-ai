@@ -885,6 +885,7 @@ function DefaultsPanel() {
     semanticCacheEnabled,
     quotaShieldEnabled,
     autoVerifyEnabled,
+    conciseMode,
     setDefaultSystemPrompt,
     setDefaultTemperature,
     setDefaultMaxTokens,
@@ -899,6 +900,7 @@ function DefaultsPanel() {
     setSemanticCacheEnabled,
     setQuotaShieldEnabled,
     setAutoVerifyEnabled,
+    setConciseMode,
   } = useSettingsStore();
   const cachedEntriesCount = useResponseCacheStore((s) => s.entries.length);
   const clearResponseCache = useResponseCacheStore((s) => s.clearAll);
@@ -959,17 +961,19 @@ function DefaultsPanel() {
         <div className="flex items-center justify-between">
           <Label className="text-sm">Default max output tokens</Label>
           <span className="text-xs text-muted-foreground tabular-nums">
-            {defaultMaxTokens === 0 ? "Unlimited" : defaultMaxTokens}
+            {defaultMaxTokens === 0 ? "Auto" : defaultMaxTokens}
           </span>
         </div>
         <Slider
           value={[defaultMaxTokens]}
           min={0}
-          max={8000}
-          step={100}
+          max={16000}
+          step={200}
           onValueChange={(v) => setDefaultMaxTokens(v[0])}
         />
-        <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
+        <p className="text-xs text-muted-foreground">
+          0 = smart per-model default (16K for Gemini, 8K for OpenRouter/NVIDIA/Gemma).
+        </p>
       </div>
 
       {/* Live Free Models Auto-Discovery & Refresh */}
@@ -1286,6 +1290,17 @@ function DefaultsPanel() {
             </p>
           </div>
           <Switch checked={autoVerifyEnabled} onCheckedChange={setAutoVerifyEnabled} />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 border-t border-border/40 pt-2.5">
+          <div className="space-y-0.5">
+            <p className="text-xs font-medium text-foreground">Concise Output Mode</p>
+            <p className="text-[11px] text-muted-foreground">
+              Skips intro/outro filler and asks for direct answers or diffs to save output tokens
+              and reply faster.
+            </p>
+          </div>
+          <Switch checked={conciseMode} onCheckedChange={setConciseMode} />
         </div>
       </div>
     </>

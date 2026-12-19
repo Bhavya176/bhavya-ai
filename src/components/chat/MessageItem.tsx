@@ -538,7 +538,7 @@ export const MessageItem = memo(function MessageItem({
             {!isUser && message.latencyStats && (
               <span
                 className="ml-1 inline-flex items-center gap-0.5 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
-                title={`Time to first token: ${message.latencyStats.ttftMs}ms · Throughput: ${message.latencyStats.tokensPerSec} tok/s`}
+                title={`Time to first token: ${message.latencyStats.ttftMs}ms · Throughput: ${message.latencyStats.tokensPerSec} tok/s${message.latencyStats.cachedTokens ? ` · Prompt cache hit: ${message.latencyStats.cachedTokens.toLocaleString()} tok` : ""}${message.latencyStats.savedTokens ? ` · Compressed: ~${message.latencyStats.savedTokens.toLocaleString()} tok saved` : ""}`}
               >
                 <Zap className="h-2.5 w-2.5" />
                 {(message.latencyStats.ttftMs / 1000).toFixed(2)}s
@@ -546,6 +546,12 @@ export const MessageItem = memo(function MessageItem({
                   ? ` · ${Math.round(message.latencyStats.tokensPerSec)} t/s`
                   : ""}
                 {message.latencyStats.racedFrom ? ` · won race` : ""}
+                {message.latencyStats.cachedTokens
+                  ? ` · ${message.latencyStats.cachedTokens >= 1000 ? `${(message.latencyStats.cachedTokens / 1000).toFixed(1)}K` : message.latencyStats.cachedTokens} cached`
+                  : ""}
+                {message.latencyStats.savedTokens
+                  ? ` · -${message.latencyStats.savedTokens >= 1000 ? `${(message.latencyStats.savedTokens / 1000).toFixed(1)}K` : message.latencyStats.savedTokens} tok`
+                  : ""}
               </span>
             )}
             {!isUser && message.cachedHit && (

@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { runJavaScriptSandboxed } from "@/lib/jsRunner";
-import { useArtifactsStore, detectArtifactType } from "@/lib/artifactsStore";
-import { withPreviewCsp } from "@/lib/artifactSandbox";
+import { useArtifactsStore, detectArtifactType, inferArtifactTitle } from "@/lib/artifactsStore";
+import { buildHtmlSandboxHtml, withPreviewCsp } from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -121,10 +121,12 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
   };
 
   const handleOpenCanvas = () => {
+    const type = detectArtifactType(lang, code);
+    const inferredTitle = inferArtifactTitle(type, code, lang);
     openArtifact({
-      title: `${displayLang} Snippet`,
+      title: type === "code" ? `${displayLang} Snippet` : inferredTitle,
       language: lang,
-      type: detectArtifactType(lang, code),
+      type,
       content: code,
     });
   };
@@ -222,10 +224,10 @@ export function CodeBlock({ language = "", code, children }: CodeBlockProps) {
             />
           ) : (
             <iframe
-              srcDoc={withPreviewCsp(code)}
+              srcDoc={buildHtmlSandboxHtml(code)}
               title="HTML Preview"
               sandbox="allow-scripts"
-              className="w-full min-h-[220px] rounded border border-border/40 bg-white dark:bg-zinc-950"
+              className="w-full min-h-[220px] rounded border border-border/40 bg-white"
             />
           )}
         </div>

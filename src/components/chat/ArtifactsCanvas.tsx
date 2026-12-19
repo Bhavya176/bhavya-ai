@@ -12,11 +12,17 @@ import {
   Smartphone,
   Sparkles,
   Layers,
+  AlertTriangle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useArtifactsStore } from "@/lib/artifactsStore";
-import { buildReactSandboxHtml, withPreviewCsp } from "@/lib/artifactSandbox";
+import {
+  buildHtmlSandboxHtml,
+  buildReactSandboxHtml,
+  detectIncompleteHtml,
+  withPreviewCsp,
+} from "@/lib/artifactSandbox";
 
 const MermaidRenderer = lazy(() =>
   import("./MermaidRenderer").then((m) => ({ default: m.MermaidRenderer })),
@@ -51,7 +57,7 @@ export function ArtifactsCanvas() {
 
   const [copied, setCopied] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
-  const [localCode, setLocalCode] = useState("");
+  const [localCode, setLocalCode] = useState(() => activeArtifact?.content ?? "");
 
   useEffect(() => {
     if (activeArtifact) {
@@ -105,6 +111,7 @@ export function ArtifactsCanvas() {
   const isMermaid = activeArtifact.type === "mermaid";
   const isMarkdown = activeArtifact.type === "markdown";
   const isPreviewable = isHtml || isSvg || isReact || isMermaid || isMarkdown;
+  const incompleteHtmlWarning = isHtml ? detectIncompleteHtml(localCode) : null;
 
   const deviceWidthClass =
     device === "mobile" ? "max-w-[375px]" : device === "tablet" ? "max-w-[768px]" : "w-full";
@@ -268,7 +275,7 @@ export function ArtifactsCanvas() {
                   )}
                 >
                   <iframe
-                    key={iframeKey}
+                    key={`${activeArtifact.id}-${iframeKey}`}
                     srcDoc={buildReactSandboxHtml(localCode)}
                     title="React Sandbox Live Preview"
                     sandbox="allow-scripts"
@@ -280,23 +287,36 @@ export function ArtifactsCanvas() {
               {isHtml && (
                 <div
                   className={cn(
-                    "h-full w-full transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md dark:bg-zinc-950",
+                    "flex h-full w-full flex-col transition-all duration-200 overflow-hidden rounded-xl border border-border/80 bg-white shadow-md",
                     deviceWidthClass,
                   )}
                 >
+                  {incompleteHtmlWarning && (
+                    <div className="flex shrink-0 items-center gap-2 border-b border-amber-500/30 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                      <span className="min-w-0 flex-1">{incompleteHtmlWarning}</span>
+                      <button
+                        type="button"
+                        onClick={() => setTab("code")}
+                        className="shrink-0 font-medium underline underline-offset-2 cursor-pointer"
+                      >
+                        Inspect Code
+                      </button>
+                    </div>
+                  )}
                   <iframe
-                    key={iframeKey}
-                    srcDoc={withPreviewCsp(localCode)}
+                    key={`${activeArtifact.id}-${iframeKey}`}
+                    srcDoc={buildHtmlSandboxHtml(localCode)}
                     title="Canvas Live Preview"
                     sandbox="allow-scripts"
-                    className="h-full w-full border-0"
+                    className="min-h-0 w-full flex-1 border-0 bg-white"
                   />
                 </div>
               )}
 
               {isSvg && (
                 <iframe
-                  key={iframeKey}
+                  key={`${activeArtifact.id}-${iframeKey}`}
                   srcDoc={withPreviewCsp(localCode)}
                   title="Canvas SVG Preview"
                   sandbox=""

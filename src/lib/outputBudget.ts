@@ -9,14 +9,19 @@
 // opencode always sends a capped max_tokens, which is why the same keys last longer there.
 
 /** Providers that need an explicit output cap to behave well. */
-const NEEDS_EXPLICIT_CAP = new Set(["openrouter", "nvidia", "orcarouter"]);
+const NEEDS_EXPLICIT_CAP = new Set(["openrouter", "nvidia", "orcarouter", "gemini"]);
 
 export const DEFAULT_OUTPUT_TOKENS = 8192;
+/** Gemini 2.5/3/4/Helium share max_tokens with thinking tokens and support large outputs. */
+export const GEMINI_OUTPUT_TOKENS = 16384;
 
 /** max_tokens to send when the user did not set one; undefined = let the provider decide. */
 export function defaultMaxTokensFor(provider: string, modelId = ""): number | undefined {
   if (!NEEDS_EXPLICIT_CAP.has(provider)) return undefined;
-  if (/image/i.test(modelId)) return undefined;
+  if (/image|tts|audio|embedding|live/i.test(modelId)) return undefined;
+  if (provider === "gemini" && /^gemini-(?:2\.5|[34]|helium)/i.test(modelId)) {
+    return GEMINI_OUTPUT_TOKENS;
+  }
   return DEFAULT_OUTPUT_TOKENS;
 }
 

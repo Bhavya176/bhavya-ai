@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReasoningUpstreamPatch } from "./reasoningControl";
+import { buildReasoningUpstreamPatch, resolveAdaptiveReasoningEffort } from "./reasoningControl";
 
 describe("buildReasoningUpstreamPatch", () => {
   it("returns empty patch for default effort or non-thinking models like Gemma 4", () => {
@@ -32,5 +32,27 @@ describe("buildReasoningUpstreamPatch", () => {
       reasoning_effort: "low",
     });
     expect(buildReasoningUpstreamPatch("groq", "llama-3.3-70b-versatile", "high")).toEqual({});
+  });
+});
+
+describe("resolveAdaptiveReasoningEffort", () => {
+  it("preserves explicit user-selected reasoning effort", () => {
+    expect(resolveAdaptiveReasoningEffort("high", { prompt: "hi" })).toBe("high");
+    expect(resolveAdaptiveReasoningEffort("off", { prompt: "debug race condition" })).toBe("off");
+  });
+
+  it("drops simple prompts to off/low and elevates complex prompts to medium/high", () => {
+    expect(resolveAdaptiveReasoningEffort("default", { prompt: "hi!" })).toBe("off");
+    expect(
+      resolveAdaptiveReasoningEffort("default", { prompt: "translate this sentence to Gujarati" }),
+    ).toBe("low");
+    expect(
+      resolveAdaptiveReasoningEffort("default", {
+        prompt: "Debug this race condition and explain root cause",
+      }),
+    ).toBe("high");
+    expect(
+      resolveAdaptiveReasoningEffort("default", { prompt: "review this file", hasFiles: true }),
+    ).toBe("medium");
   });
 });

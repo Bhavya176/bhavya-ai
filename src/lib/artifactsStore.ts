@@ -57,7 +57,7 @@ const PREVIEWABLE_PRIORITY: Record<ArtifactType, number> = {
   code: 0,
 };
 
-function inferArtifactTitle(type: ArtifactType, code: string, fallbackLang: string): string {
+export function inferArtifactTitle(type: ArtifactType, code: string, fallbackLang: string): string {
   if (type === "html") {
     const t = code.match(/<title[^>]*>([^<]{2,60})<\/title>/i)?.[1]?.trim();
     if (t) return t;

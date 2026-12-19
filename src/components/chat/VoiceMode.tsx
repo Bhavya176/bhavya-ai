@@ -37,7 +37,7 @@ import { useResolveModel } from "@/lib/dynamicModels";
 import { useSettingsStore } from "@/lib/settingsStore";
 import { useChatStore, newMessageId } from "@/lib/chatStore";
 import { useArtifactsStore } from "@/lib/artifactsStore";
-import { buildReactSandboxHtml, withPreviewCsp } from "@/lib/artifactSandbox";
+import { buildHtmlSandboxHtml, buildReactSandboxHtml, withPreviewCsp } from "@/lib/artifactSandbox";
 import { createVoiceCanvasFilter, type LiveVoiceCanvasArtifact } from "@/lib/voiceCanvasFilter";
 import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { ModelSelector } from "./ModelSelector";
@@ -1318,7 +1318,7 @@ export function VoiceMode({
                     srcDoc={
                       liveArtifact.type === "react"
                         ? buildReactSandboxHtml(liveArtifact.content)
-                        : withPreviewCsp(liveArtifact.content)
+                        : buildHtmlSandboxHtml(liveArtifact.content)
                     }
                     sandbox="allow-scripts"
                     title="Live Voice Canvas Preview"

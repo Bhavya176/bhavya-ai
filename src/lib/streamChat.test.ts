@@ -9,7 +9,10 @@ import {
   createLinkedTimeoutSignal,
   createThinkTagParser,
   errorTextFromBody,
+  hasTruncatedHtmlFence,
+  isLengthFinishReason,
   mergeToolCallDelta,
+  shouldAutoContinue,
   type AccumulatedToolCall,
 } from "./streamChat";
 import { selectToolsForTurn, TOOL_DEFS, WORKSPACE_TOOL_DEFS } from "./tools";
@@ -284,5 +287,67 @@ describe("computeAdaptiveTtfbTimeoutMs and computeRagBudgetChars", () => {
     expect(computeRagBudgetChars(60_000)).toBe(12_000);
     expect(computeRagBudgetChars(undefined)).toBe(14_000);
     expect(computeRagBudgetChars(250_000)).toBe(24_000);
+  });
+});
+
+describe("truncation detection and auto-continue", () => {
+  it("recognizes case-insensitive length and max_tokens finish reasons", () => {
+    expect(isLengthFinishReason("length")).toBe(true);
+    expect(isLengthFinishReason("MAX_TOKENS")).toBe(true);
+    expect(isLengthFinishReason("stop")).toBe(false);
+    expect(isLengthFinishReason(undefined)).toBe(false);
+  });
+
+  it("detects unclosed HTML/SVG code fences cut off mid-document", () => {
+    const partial =
+      'Here is your UI:\n```html\n<!DOCTYPE html>\n<html><head><title>Login</title><script src="https://cdn.tailwindcss.com"></script></head><body><div class="inline-flex';
+    expect(hasTruncatedHtmlFence(partial)).toBe(true);
+    expect(hasTruncatedHtmlFence(partial + "</div></body></html>\n```")).toBe(false);
+    expect(hasTruncatedHtmlFence("```ts\nconst x = 1;")).toBe(false);
+  });
+
+  it("auto-continues on max_tokens, abrupt stream drop, and cut-off HTML fences", () => {
+    const partial =
+      '```html\n<!DOCTYPE html><html><head><title>Login</title></head><body><div class="card">Welcome back, signing you in';
+    expect(
+      shouldAutoContinue({
+        finishReason: "MAX_TOKENS",
+        streamDone: true,
+        fullText: "hi",
+        roundText: "hi",
+        continuations: 0,
+        maxContinuations: 3,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoContinue({
+        finishReason: undefined,
+        streamDone: false,
+        fullText: "hi",
+        roundText: "hi",
+        continuations: 0,
+        maxContinuations: 3,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoContinue({
+        finishReason: "stop",
+        streamDone: true,
+        fullText: partial,
+        roundText: partial,
+        continuations: 0,
+        maxContinuations: 3,
+      }),
+    ).toBe(true);
+    expect(
+      shouldAutoContinue({
+        finishReason: "stop",
+        streamDone: true,
+        fullText: "All done!",
+        roundText: "All done!",
+        continuations: 0,
+        maxContinuations: 3,
+      }),
+    ).toBe(false);
   });
 });

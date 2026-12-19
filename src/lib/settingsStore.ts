@@ -59,6 +59,8 @@ export interface AppSettings {
   semanticCacheEnabled: boolean;
   quotaShieldEnabled: boolean;
   autoVerifyEnabled: boolean;
+  /** Appends a compact instruction to skip fluff/preambles and reduce output tokens. */
+  conciseMode: boolean;
 }
 
 interface SettingsState extends AppSettings {
@@ -92,6 +94,7 @@ interface SettingsState extends AppSettings {
   setSemanticCacheEnabled: (enabled: boolean) => void;
   setQuotaShieldEnabled: (enabled: boolean) => void;
   setAutoVerifyEnabled: (enabled: boolean) => void;
+  setConciseMode: (enabled: boolean) => void;
   hydrateCloudSettings: (patch: {
     apiKeys?: Partial<Record<Provider, string>>;
     syncApiKeys?: boolean;
@@ -143,6 +146,7 @@ export const useSettingsStore = create<SettingsState>()(
       semanticCacheEnabled: true,
       quotaShieldEnabled: true,
       autoVerifyEnabled: false,
+      conciseMode: false,
 
       setApiKey: (provider, key) => {
         const clean = key.trim();
@@ -290,6 +294,7 @@ export const useSettingsStore = create<SettingsState>()(
       setSemanticCacheEnabled: (semanticCacheEnabled) => set({ semanticCacheEnabled }),
       setQuotaShieldEnabled: (quotaShieldEnabled) => set({ quotaShieldEnabled }),
       setAutoVerifyEnabled: (autoVerifyEnabled) => set({ autoVerifyEnabled }),
+      setConciseMode: (conciseMode) => set({ conciseMode }),
       hydrateCloudSettings: (patch) =>
         set((s) => {
           const nextApiKeys = patch.apiKeys ?? s.apiKeys;

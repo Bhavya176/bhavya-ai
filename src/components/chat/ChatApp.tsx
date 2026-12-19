@@ -130,6 +130,7 @@ export function ChatApp() {
   const semanticCacheEnabled = useSettingsStore((s) => s.semanticCacheEnabled);
   const quotaShieldEnabled = useSettingsStore((s) => s.quotaShieldEnabled);
   const autoVerifyEnabled = useSettingsStore((s) => s.autoVerifyEnabled);
+  const conciseMode = useSettingsStore((s) => s.conciseMode);
   const { health: modelHealth } = useModelHealth();
   const memoryEnabled = useMemoryStore((s) => s.enabled);
   const memoryFacts = useMemoryStore((s) => s.facts);
@@ -362,7 +363,8 @@ export function ChatApp() {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
 
-    // Compose the effective system prompt: agent → user override → memory → mode preset
+    // Cache-friendly prompt ordering: keep byte-stable static instructions first so
+    // providers hit implicit KV/prefix caches, and append dynamic per-turn context last.
     const resolvedMode: ModeId | undefined =
       activeMode && activeMode !== "default" ? activeMode : mode !== "default" ? mode : agent?.mode;
     const modeDef = getMode(resolvedMode);
@@ -375,15 +377,23 @@ export function ChatApp() {
       Boolean(modeDef.systemPrompt) &&
       (!agent?.systemPrompt || (resolvedMode !== undefined && resolvedMode !== agent.mode));
     if (shouldIncludeModePrompt) parts.push(modeDef.systemPrompt);
-    if (memoryEnabled) {
-      const mem = buildMemoryPrompt(memoryFacts);
-      if (mem) parts.push(mem);
+    if (conciseMode) {
+      parts.push(
+        "Be concise: skip preamble, recap, and closing fluff. Give direct answers, code, or minimal diffs.",
+      );
     }
 
     const ws = useLocalWorkspaceStore.getState();
     const isWorkspaceActive = ws.isConnected && !!ws.folderName;
     const workspaceToolsOnly = isWorkspaceActive && !enableTools;
     if (isWorkspaceActive) {
+      if (ws.projectInstructions) {
+        parts.push(ws.projectInstructions);
+      } else if (ws.projectMemory) {
+        parts.push(
+          `Project instructions from ${ws.projectMemory.name}:\n${ws.projectMemory.content}`,
+        );
+      }
       const overviewBlock =
         ws.projectOverview ||
         `Project '${ws.folderName}' (${ws.files.length} files): ${ws.files.slice(0, 25).join(", ")}${ws.files.length > 25 ? "..." : ""}`;
@@ -393,18 +403,17 @@ export function ChatApp() {
           `Token-saving coding workflow (CRITICAL — follow strictly to avoid rate limits):\n` +
           `1. Use 'search_local_files' or 'find_local_files' FIRST to locate exact lines/symbols instead of reading full files.\n` +
           `2. Use 'read_local_file' with 'outline=true' first on big files, then narrow 'start_line'/'end_line' around matches.\n` +
-          `3. Prefer 'patch_local_file' for surgical edits (omit 'N | ' line-number prefixes in target/replacement).` +
+          `3. Batch independent read-only tool calls in parallel in a single turn to minimize latency and rounds.\n` +
+          `4. Prefer 'patch_local_file' for surgical diffs over full file rewrites (omit 'N | ' line-number prefixes in target/replacement).` +
           (ws.bridgeStatus === "connected"
-            ? `\n4. Verify with 'run_local_command' (narrowest test/typecheck) and fix failures.`
+            ? `\n5. Verify with 'run_local_command' (narrowest test/typecheck) and fix failures.`
             : ""),
       );
-      if (ws.projectInstructions) {
-        parts.push(ws.projectInstructions);
-      } else if (ws.projectMemory) {
-        parts.push(
-          `Project instructions from ${ws.projectMemory.name}:\n${ws.projectMemory.content}`,
-        );
-      }
+    }
+    // Dynamic per-turn context appended at the end to maximize prefix-cache hits.
+    if (memoryEnabled) {
+      const mem = buildMemoryPrompt(memoryFacts);
+      if (mem) parts.push(mem);
     }
     if (runtimeOpts?.skillsContext) {
       parts.push(runtimeOpts.skillsContext);
@@ -779,12 +788,21 @@ export function ChatApp() {
         return;
       }
 
+      if (result.truncated) {
+        toast.warning(
+          'Reply was cut off before finishing. Send "continue" or raise Max output tokens in Settings.',
+          { duration: 5000 },
+        );
+      }
+
       if (result.metrics) {
         updateMessage(conversationId, assistantId, {
           latencyStats: {
             ttftMs: result.metrics.ttftMs,
             tokensPerSec: result.metrics.tokensPerSec,
             ...(racedFromLabel ? { racedFrom: racedFromLabel } : {}),
+            ...(result.metrics.cachedTokens ? { cachedTokens: result.metrics.cachedTokens } : {}),
+            ...(result.metrics.savedTokens ? { savedTokens: result.metrics.savedTokens } : {}),
           },
         });
         recordBenchmarkTelemetry([

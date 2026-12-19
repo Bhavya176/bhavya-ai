@@ -56,6 +56,10 @@ export interface MessageLatencyStats {
   ttftMs: number;
   tokensPerSec: number;
   racedFrom?: string;
+  /** Prompt tokens served from provider KV/prefix cache when reported. */
+  cachedTokens?: number;
+  /** Approximate input tokens saved by prompt/context compression. */
+  savedTokens?: number;
 }
 
 export interface MessageVerification {

@@ -126,17 +126,19 @@ export function ConversationSettingsDialog({
             <div className="flex items-center justify-between">
               <Label className="text-sm">Max output tokens</Label>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {maxTok === 0 ? "Unlimited" : maxTok}
+                {maxTok === 0 ? "Auto" : maxTok}
               </span>
             </div>
             <Slider
               value={[maxTok]}
               min={0}
-              max={8000}
-              step={100}
+              max={16000}
+              step={200}
               onValueChange={(v) => setMaxTok(v[0])}
             />
-            <p className="text-xs text-muted-foreground">0 = let the model decide.</p>
+            <p className="text-xs text-muted-foreground">
+              0 = smart per-model default (16K for Gemini, 8K for OpenRouter/NVIDIA/Gemma).
+            </p>
           </div>
 
           <div className="space-y-2">

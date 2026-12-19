@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { estimateMessageTokens, estimateTokens, optimizeChatContext } from "./contextOptimizer";
+import {
+  estimateMessageTokens,
+  estimateTokens,
+  optimizeChatContext,
+  optimizeChatContextWithStats,
+  resolveEffectiveCompressionMode,
+} from "./contextOptimizer";
 import type { ChatMessage } from "./types";
 
 describe("contextOptimizer", () => {
@@ -104,5 +110,21 @@ describe("contextOptimizer", () => {
     const out = optimizeChatContext(msgs, { maxHistoryTokens: 50, keepRecentCount: 4 });
     expect(out[1]?.id).toBe("_context_summary_");
     expect(out[1]?.content).toContain("PostgreSQL connection pool");
+  });
+
+  it("auto-escalates lossless compression to standard above 3K tokens and reports savings", () => {
+    expect(resolveEffectiveCompressionMode("off", 10_000)).toBe("off");
+    expect(resolveEffectiveCompressionMode("lossless", 1_000)).toBe("lossless");
+    expect(resolveEffectiveCompressionMode("lossless", 3_500)).toBe("standard");
+
+    const repeatedLog = Array.from({ length: 80 }, () => "ERROR timeout connecting to db").join(
+      "\n",
+    );
+    const msgs: ChatMessage[] = [
+      { id: "big", role: "user", content: repeatedLog + "\n\n" + "x ".repeat(6500), createdAt: 1 },
+    ];
+    const res = optimizeChatContextWithStats(msgs, { compressionMode: "lossless" });
+    expect(res.effectiveMode).toBe("standard");
+    expect(res.savedTokensApprox).toBeGreaterThan(0);
   });
 });

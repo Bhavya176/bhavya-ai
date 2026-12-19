@@ -161,6 +161,50 @@ function selectRelevantMiddleTurns(
  *    earlier turns & pinned decisions via BM25 into a compact memory recap turn, and preserves
  *    the latest N turns intact.
  */
+export interface ContextOptimizationResult {
+  messages: ChatMessage[];
+  savedTokensApprox: number;
+  effectiveMode: CompressionMode;
+}
+
+/**
+ * Escalates compression from `"lossless"` to `"standard"` automatically on heavy inputs
+ * (`>= 3,000` estimated tokens) while keeping explicit `"off"` untouched.
+ */
+export function resolveEffectiveCompressionMode(
+  mode: CompressionMode,
+  estimatedInputTokens: number,
+): CompressionMode {
+  if (mode === "lossless" && estimatedInputTokens >= 3_000) return "standard";
+  return mode;
+}
+
+export function optimizeChatContextWithStats(
+  messages: ChatMessage[],
+  options: ContextOptimizationOptions = {},
+): ContextOptimizationResult {
+  if (!messages || messages.length === 0) {
+    return { messages, savedTokensApprox: 0, effectiveMode: options.compressionMode ?? "off" };
+  }
+
+  const baseMode = options.compressionMode ?? "off";
+  const preTokens = messages.reduce((sum, m) => sum + estimateMessageTokens(m), 0);
+  const effectiveMode = resolveEffectiveCompressionMode(baseMode, preTokens);
+  const compressedRes =
+    effectiveMode === "off"
+      ? { messages, stats: { savedChars: 0, savedTokensApprox: 0, fidelityOk: true } }
+      : compressChatMessages(messages, effectiveMode);
+  const optimized = optimizeChatContext(compressedRes.messages, {
+    ...options,
+    compressionMode: "off",
+  });
+  return {
+    messages: optimized,
+    savedTokensApprox: compressedRes.stats.savedTokensApprox,
+    effectiveMode,
+  };
+}
+
 export function optimizeChatContext(
   messages: ChatMessage[],
   options: ContextOptimizationOptions = {},

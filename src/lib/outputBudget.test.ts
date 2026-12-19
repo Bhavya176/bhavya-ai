@@ -8,10 +8,15 @@ import {
 import { buildDirectOpenAiPayload } from "./streamChat";
 
 describe("outputBudget", () => {
-  it("caps output for NVIDIA/OpenRouter only", () => {
+  it("caps output for NVIDIA/OpenRouter/OrcaRouter/Gemini with generous Gemini headroom", () => {
     expect(defaultMaxTokensFor("nvidia", "meta/llama-3.3-70b-instruct")).toBe(8192);
     expect(defaultMaxTokensFor("openrouter", "x:free")).toBe(8192);
+    expect(defaultMaxTokensFor("gemini", "gemini-3.5-flash-lite")).toBe(16384);
+    expect(defaultMaxTokensFor("gemini", "gemini-helium")).toBe(16384);
+    expect(defaultMaxTokensFor("gemini", "gemma-4-31b-it")).toBe(8192);
+    expect(defaultMaxTokensFor("gemini", "gemini-robotics-er-2-preview")).toBe(8192);
     expect(defaultMaxTokensFor("openrouter", "google/gemini-image")).toBeUndefined();
+    expect(defaultMaxTokensFor("gemini", "gemini-3.8-flash-tts")).toBeUndefined();
     expect(defaultMaxTokensFor("groq", "llama")).toBeUndefined();
   });
 

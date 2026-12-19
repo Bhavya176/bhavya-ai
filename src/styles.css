@@ -289,6 +289,50 @@
   }
 }
 
+/* Unlayered override so dark mode beats unlayered atom-one-light.css in Tailwind v4. */
+.dark .prose-chat pre code.hljs,
+.dark code.hljs {
+  background: transparent;
+  color: #e4e4e7;
+}
+.dark .hljs-comment,
+.dark .hljs-quote {
+  color: #71717a;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-subst {
+  color: #c084fc;
+}
+.dark .hljs-string,
+.dark .hljs-attr,
+.dark .hljs-regexp,
+.dark .hljs-addition {
+  color: #86efac;
+}
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-variable,
+.dark .hljs-template-variable,
+.dark .hljs-tag .hljs-attr {
+  color: #fdba74;
+}
+.dark .hljs-title,
+.dark .hljs-section,
+.dark .hljs-name,
+.dark .hljs-selector-id,
+.dark .hljs-selector-class {
+  color: #7dd3fc;
+}
+.dark .hljs-built_in,
+.dark .hljs-type,
+.dark .hljs-meta {
+  color: #fcd34d;
+}
+.dark .hljs-deletion {
+  color: #fca5a5;
+}
+
 /* Blinking cursor for streaming */
 @keyframes pulse-cursor {
   0%,

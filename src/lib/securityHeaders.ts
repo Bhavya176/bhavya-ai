@@ -48,9 +48,9 @@ const REPORT_ONLY_CSP = [
   // srcdoc preview iframes inherit this policy, so their CDNs (Tailwind, cdnjs,
   // esm.sh, jsDelivr incl. pdf.js, unpkg) must stay allowed here.
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://esm.sh https://cdn.jsdelivr.net https://unpkg.com https://cdn.tailwindcss.com https://cdnjs.cloudflare.com",
-  "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
+  "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com https://api.fontshare.com https://fonts.bunny.net",
   "img-src 'self' data: blob: https:",
-  "font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com",
+  "font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.gstatic.com https://cdn.fontshare.com https://fonts.bunny.net https://ka-f.fontawesome.com",
   `connect-src 'self' ${PROVIDER_CONNECT_SRC.join(" ")}`,
   "media-src 'self' blob: data:",
   "worker-src 'self' blob:",

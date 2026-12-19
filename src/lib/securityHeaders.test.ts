@@ -17,6 +17,14 @@ describe("withSecurityHeaders", () => {
     expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
+  it("allows Google Fonts and preview icon/font CDNs in the report-only CSP", () => {
+    const reportOnly = SECURITY_HEADERS["Content-Security-Policy-Report-Only"];
+    expect(reportOnly).toContain("https://fonts.googleapis.com");
+    expect(reportOnly).toContain("https://fonts.gstatic.com");
+    expect(reportOnly).toContain("https://cdn.fontshare.com");
+    expect(reportOnly).toContain("https://fonts.bunny.net");
+  });
+
   it("enforces frame-ancestors that still allow the Lovable editor", () => {
     const csp = SECURITY_HEADERS["Content-Security-Policy"];
     expect(csp).toContain("frame-ancestors 'self'");

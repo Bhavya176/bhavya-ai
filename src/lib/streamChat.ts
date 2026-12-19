@@ -6,7 +6,7 @@ import { useLocalWorkspaceStore } from "./localWorkspaceStore";
 import { ToolLoopGuard, compactToolHistory } from "./workspaceTools";
 import { affordableMaxTokens, defaultMaxTokensFor, retryDelayFor429 } from "./outputBudget";
 import { supabase } from "@/integrations/supabase/client";
-import { estimateMessageTokens, optimizeChatContext } from "./contextOptimizer";
+import { estimateMessageTokens, optimizeChatContextWithStats } from "./contextOptimizer";
 import { formatRAGContext, retrieveChunksWithinBudget } from "./documentRAG";
 import { loadDocumentChunks } from "./documentRAGStore";
 import {
@@ -18,12 +18,17 @@ import {
 import { useSettingsStore } from "./settingsStore";
 import { rescueInlineToolCalls, toRescueSpecs } from "./toolCallRescue";
 import {
+  READ_ONLY_TOOLS,
   requestToolApproval,
   toolProducesUntrustedContent,
   toolRequiresApproval,
 } from "./toolApproval";
 import { compressSystemPrompt } from "./promptCompression";
-import { buildReasoningUpstreamPatch, type ReasoningEffort } from "./reasoningControl";
+import {
+  buildReasoningUpstreamPatch,
+  resolveAdaptiveReasoningEffort,
+  type ReasoningEffort,
+} from "./reasoningControl";
 import { isLoopbackEndpointUrl } from "./ssrfGuard";
 import type { OpenAiToolDef } from "./mcpTypes";
 import {
@@ -238,12 +243,16 @@ export interface StreamUsage {
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
+  /** Prompt tokens served from provider prefix/KV cache when reported. */
+  cachedTokens?: number;
 }
 
 export interface StreamMetrics {
   ttftMs: number;
   tokensPerSec: number;
   durationMs: number;
+  cachedTokens?: number;
+  savedTokens?: number;
 }
 
 export interface StreamChatResult {
@@ -251,10 +260,64 @@ export interface StreamChatResult {
   error?: string;
   status?: number;
   retryAfterSec?: number;
+  /** True when the reply still ended truncated (hit max tokens, dropped early, or open HTML fence). */
+  truncated?: boolean;
   /** Compact summary of tool rounds already completed before a mid-loop 429/outage. */
   checkpointSummary?: string;
   usage?: StreamUsage;
   metrics?: StreamMetrics;
+}
+
+export function isLengthFinishReason(finishReason?: string | null): boolean {
+  const r = (finishReason ?? "").toLowerCase().trim();
+  return r === "length" || r === "max_tokens";
+}
+
+/**
+ * True when an assistant reply ends inside an unclosed ```html / ```htm / ```svg fence
+ * containing a partial document (catching abrupt closes and false finish_reason="stop").
+ */
+export function hasTruncatedHtmlFence(text: string): boolean {
+  if (!text) return false;
+  const lines = text.split("\n");
+  let openLang: string | null = null;
+  const bodyLines: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (openLang === null) {
+      const open = trimmed.match(/^```([\w-]*)/);
+      if (open) {
+        openLang = (open[1] || "").toLowerCase().trim();
+        bodyLines.length = 0;
+      }
+    } else if (/^```\s*$/.test(trimmed)) {
+      openLang = null;
+      bodyLines.length = 0;
+    } else {
+      bodyLines.push(line);
+    }
+  }
+  if (openLang === null || !["html", "htm", "svg"].includes(openLang)) return false;
+  const snippet = bodyLines.join("\n");
+  if (snippet.length < 80) return false;
+  if (openLang === "svg") return !/<\/svg\s*>/i.test(snippet);
+  return /^\s*(?:<!doctype\s+html|<html\b)/i.test(snippet) && !/<\/html\s*>/i.test(snippet);
+}
+
+/** Decides whether streamChat should issue an automatic continuation round. */
+export function shouldAutoContinue(opts: {
+  finishReason?: string;
+  streamDone?: boolean;
+  fullText: string;
+  roundText: string;
+  continuations: number;
+  maxContinuations: number;
+}): boolean {
+  if (opts.continuations >= opts.maxContinuations || !opts.roundText.trim()) return false;
+  if (isLengthFinishReason(opts.finishReason)) return true;
+  if (!opts.finishReason && !opts.streamDone) return true;
+  if (opts.continuations < 2 && hasTruncatedHtmlFence(opts.fullText)) return true;
+  return false;
 }
 
 const DIRECT_BYOK_URLS: Partial<Record<Provider, string>> = {
@@ -562,6 +625,7 @@ async function streamRoundWithSignal(
   status?: number;
   retryAfterSec?: number;
   finishReason?: string;
+  streamDone?: boolean;
   toolCalls: AccumulatedToolCall[];
   usage?: StreamUsage;
   metrics?: StreamMetrics;
@@ -946,11 +1010,19 @@ async function streamRoundWithSignal(
           const inp = Number(rawUsage.prompt_tokens ?? rawUsage.input_tokens ?? 0);
           const out = Number(rawUsage.completion_tokens ?? rawUsage.output_tokens ?? 0);
           const tot = Number(rawUsage.total_tokens ?? inp + out);
+          const cached = Number(
+            rawUsage.prompt_tokens_details?.cached_tokens ??
+              rawUsage.cached_tokens ??
+              rawUsage.cache_read_input_tokens ??
+              parsed?.usageMetadata?.cachedContentTokenCount ??
+              0,
+          );
           if (inp > 0 || out > 0 || tot > 0) {
             roundUsage = {
               inputTokens: Number.isFinite(inp) ? inp : 0,
               outputTokens: Number.isFinite(out) ? out : 0,
               totalTokens: Number.isFinite(tot) && tot > 0 ? tot : inp + out,
+              ...(Number.isFinite(cached) && cached > 0 ? { cachedTokens: cached } : {}),
             };
           }
         }
@@ -1094,6 +1166,7 @@ async function streamRoundWithSignal(
   return {
     ok: true,
     finishReason,
+    streamDone,
     toolCalls: toolAcc,
     usage: roundUsage,
     metrics: { ttftMs, tokensPerSec, durationMs },
@@ -1362,17 +1435,26 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
         ? computeAdaptiveTtfbTimeoutMs(estInputTokens, hasAttachments)
         : undefined));
   const compressionMode = useSettingsStore.getState().compressionMode;
-  const compressedSystemPrompt = compressSystemPrompt(systemPrompt, compressionMode).systemPrompt;
+  const sysCompRes = compressSystemPrompt(systemPrompt, compressionMode);
+  const compressedSystemPrompt = sysCompRes.systemPrompt;
   const maxHistoryTokens =
     modelTpmLimit && modelTpmLimit <= 20_000
       ? 4_000
       : modelTpmLimit && modelTpmLimit >= 200_000
         ? 12_000
         : 6_000;
-  const optimizedHistory = optimizeChatContext(ragMessages, {
+  const optimizedRes = optimizeChatContextWithStats(ragMessages, {
     compressionMode,
     rollingSummary,
     maxHistoryTokens,
+  });
+  const optimizedHistory = optimizedRes.messages;
+  const savedTokensApprox = sysCompRes.stats.savedTokensApprox + optimizedRes.savedTokensApprox;
+  const latestUserPrompt = [...ragMessages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const effectiveReasoningEffort = resolveAdaptiveReasoningEffort(reasoningEffort, {
+    prompt: latestUserPrompt,
+    hasImages: ragMessages.some((m) => (m.images?.length ?? 0) > 0),
+    hasFiles: ragMessages.some((m) => (m.files?.length ?? 0) > 0),
   });
 
   let activeApiKey = apiKey;
@@ -1382,6 +1464,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
   const MAX_ROUNDS = workspaceConnected ? 25 : 8;
   const MAX_CONTINUATIONS = 3;
   let continuations = 0;
+  let fullAssistantText = "";
   const loopGuard = new ToolLoopGuard();
   const mergedTools = selectToolsForTurn({
     enableTools,
@@ -1415,7 +1498,7 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       systemPrompt: compressedSystemPrompt,
       temperature,
       maxTokens: typeof maxTokens === "number" && maxTokens > 0 ? Math.floor(maxTokens) : undefined,
-      reasoningEffort,
+      reasoningEffort: effectiveReasoningEffort,
       responseFormatJson: responseFormatJson || undefined,
       customBaseUrl: customBaseUrl || undefined,
       searchContext,
@@ -1438,14 +1521,20 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
     );
 
     if (result.usage) {
+      const nextCached = (totalUsage?.cachedTokens ?? 0) + (result.usage.cachedTokens ?? 0);
       totalUsage = {
         inputTokens: (totalUsage?.inputTokens ?? 0) + result.usage.inputTokens,
         outputTokens: (totalUsage?.outputTokens ?? 0) + result.usage.outputTokens,
         totalTokens: (totalUsage?.totalTokens ?? 0) + result.usage.totalTokens,
+        ...(nextCached > 0 ? { cachedTokens: nextCached } : {}),
       };
     }
     if (result.metrics) {
-      lastMetrics = result.metrics;
+      lastMetrics = {
+        ...result.metrics,
+        ...(totalUsage?.cachedTokens ? { cachedTokens: totalUsage.cachedTokens } : {}),
+        ...(savedTokensApprox > 0 ? { savedTokens: savedTokensApprox } : {}),
+      };
     }
 
     if (result.ok || result.status === 429) {
@@ -1479,11 +1568,17 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       }
     }
     if (tcs.length === 0) {
-      // Auto-continue on truncation (finish_reason=length), preserving chronological order.
+      fullAssistantText += assistantTextThisRound;
+      // Auto-continue on truncation (length/max_tokens, abrupt stream drop, or cut-off HTML fence).
       if (
-        result.finishReason === "length" &&
-        continuations < MAX_CONTINUATIONS &&
-        assistantTextThisRound.trim().length > 0
+        shouldAutoContinue({
+          finishReason: result.finishReason,
+          streamDone: result.streamDone,
+          fullText: fullAssistantText,
+          roundText: assistantTextThisRound,
+          continuations,
+          maxContinuations: MAX_CONTINUATIONS,
+        })
       ) {
         continuations++;
         inProgress.push(
@@ -1494,12 +1589,21 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
           {
             role: "user",
             content:
-              "Continue exactly where you left off. Do NOT repeat any previous text and do not restart with a preface.",
+              "Continue exactly where you left off. Output the very next character with NO preface, NO repeated text, and do NOT restart the code fence.",
           },
         );
         continue;
       }
-      return { ok: true, usage: totalUsage, metrics: lastMetrics };
+      const stillTruncated =
+        isLengthFinishReason(result.finishReason) ||
+        (!result.finishReason && !result.streamDone && assistantTextThisRound.trim().length > 0) ||
+        hasTruncatedHtmlFence(fullAssistantText);
+      return {
+        ok: true,
+        ...(stillTruncated ? { truncated: true } : {}),
+        usage: totalUsage,
+        metrics: lastMetrics,
+      };
     }
 
     inProgress.push({
@@ -1507,6 +1611,62 @@ export async function streamChat(params: StreamChatParams): Promise<StreamChatRe
       content: assistantTextThisRound,
       tool_calls: tcs,
     });
+
+    // Run contiguous read-only batches concurrently for faster multi-file exploration.
+    const allReadOnly =
+      tcs.length > 1 &&
+      tcs.every(
+        (tc) =>
+          READ_ONLY_TOOLS.has(tc.name) &&
+          offeredToolNames.has(tc.name) &&
+          !toolRequiresApproval(tc.name, { untrustedContext }),
+      );
+
+    if (allReadOnly) {
+      if (signal?.aborted) {
+        return { ok: false, error: "Cancelled" };
+      }
+      for (const tc of tcs) {
+        onToolEvent?.({ id: tc.id, name: tc.name, argsJson: tc.argsJson, status: "running" });
+      }
+      const results = await Promise.all(
+        tcs.map(async (tc) => {
+          const extraExec = onExecuteExtraTool
+            ? await onExecuteExtraTool(tc.name, tc.argsJson, signal)
+            : null;
+          const exec = extraExec ?? (await executeTool(tc.name, tc.argsJson, signal, { planMode }));
+          return { tc, exec };
+        }),
+      );
+      if (signal?.aborted) {
+        return { ok: false, error: "Cancelled" };
+      }
+      for (const { tc, exec } of results) {
+        if (toolProducesUntrustedContent(tc.name)) untrustedContext = true;
+        if (exec.images && exec.images.length > 0 && onImage) {
+          for (const img of exec.images) onImage(img);
+        }
+        onToolEvent?.({
+          id: tc.id,
+          name: tc.name,
+          argsJson: tc.argsJson,
+          ok: exec.ok,
+          display: exec.display,
+          output: exec.output,
+          status: exec.ok ? "done" : "error",
+          ...(exec.diff !== undefined ? { diff: exec.diff } : {}),
+          ...(exec.checkpointId !== undefined ? { checkpointId: exec.checkpointId } : {}),
+          ...(exec.filePath !== undefined ? { filePath: exec.filePath } : {}),
+        });
+        inProgress.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          name: tc.name,
+          content: loopGuard.check(tc.name, tc.argsJson, exec.output) ?? exec.output,
+        });
+      }
+      continue;
+    }
 
     for (const tc of tcs) {
       if (signal?.aborted) {
