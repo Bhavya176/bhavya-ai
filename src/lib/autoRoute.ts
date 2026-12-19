@@ -274,7 +274,7 @@ export function autoRoute({
   if (images && images.length > 0) {
     if (strategy !== "balanced") {
       const visionPool = workingModels.filter((m) =>
-        /gemini|vision|vl|gemma-4|muse-ember|openrouter\/free/i.test(m.id),
+        /gemini|vision|vl|gemma-[34]|kimi-k3|qwen4|openrouter\/free/i.test(m.id),
       );
       const picked = pickByStrategy(visionPool, strategy, {
         codingIntent: false,
@@ -294,9 +294,10 @@ export function autoRoute({
       "gemini/gemini-3.6-flash",
       "gemini/gemini-2.5-flash",
       "gemini/gemini-3.5-flash-lite",
-      "nvidia/llama-3.2-11b-vision",
+      "nvidia/qwen4-35b-a3b",
+      "nvidia/kimi-k3.1-pro",
       "openrouter/gemma-4-31b",
-      "openrouter/muse-ember-1.1",
+      "openrouter/nemotron-3.5-super-vl",
       "openrouter/free",
     ]);
     if (m) return { modelId: m.id, reason: "image attached → multimodal vision" };
@@ -337,7 +338,8 @@ export function autoRoute({
     const m = pick(workingModels, [
       "orcarouter/tencent-hy4-preview",
       "openrouter/deepseek-r1",
-      "openrouter/muse-ember-1.1",
+      "openrouter/glm-5.3",
+      "openrouter/intellect-4",
       "gemini/gemma-4-31b",
       "gemini/gemini-3.8-flash",
       "orcarouter/deepseek-v4.1-flash",
@@ -360,19 +362,23 @@ export function autoRoute({
       isWorkspaceActive
         ? [
             "openrouter/qwen-2.5-coder-32b",
-            "openrouter/muse-ember-1.1",
+            "openrouter/glm-5.3",
+            "openrouter/intellect-4",
             "orcarouter/deepseek-v4.1-flash",
             "gemini/gemini-3.5-flash-lite",
             "gemini/gemma-4-31b",
             "openrouter/flint",
             "gemini/gemini-3.8-flash",
+            "nvidia/inkling-2-small",
+            "nvidia/kimi-k3.1-pro",
             "openrouter/free",
           ]
         : [
             "openrouter/qwen-2.5-coder-32b",
             "orcarouter/deepseek-v4.1-flash",
             "orcarouter/tencent-hy3",
-            "openrouter/muse-ember-1.1",
+            "openrouter/glm-5.3",
+            "openrouter/intellect-4",
             "openrouter/flint",
             "openrouter/deepseek-v3",
             "gemini/gemini-helium",

@@ -143,20 +143,40 @@ describe("buildContextHandoffPrompt", () => {
 
   it("includes updated active OpenRouter free models and excludes deprecated slugs", () => {
     const ids = new Set(MODELS.map((m) => m.id));
-    expect(ids.has("openrouter/muse-ember-1.1")).toBe(true);
+    expect(ids.has("openrouter/intellect-4")).toBe(true);
+    expect(ids.has("openrouter/glm-5.3")).toBe(true);
     expect(ids.has("openrouter/lfm-3-1.7b")).toBe(true);
-    expect(MODELS.find((m) => m.id === "openrouter/muse-ember-1.1")?.modelId).toBe(
-      "meta/muse-ember-1.1:free",
+    expect(MODELS.find((m) => m.id === "openrouter/intellect-4")?.modelId).toBe(
+      "prime-intellect/intellect-4:free",
     );
+    expect(MODELS.find((m) => m.id === "openrouter/glm-5.3")?.modelId).toBe("z-ai/glm-5.3:free");
     expect(MODELS.find((m) => m.id === "openrouter/flint")?.modelId).toBe(
       "recursive/flint-v1.1:free",
     );
+    expect(ids.has("openrouter/muse-ember-1.1")).toBe(false);
     expect(ids.has("openrouter/particle-1")).toBe(false);
     expect(ids.has("openrouter/tinsel-alpha")).toBe(false);
     expect(ids.has("openrouter/cohere-north-mini")).toBe(false);
     expect(ids.has("openrouter/inkling")).toBe(false);
     expect(ids.has("openrouter/xing-4")).toBe(false);
     expect(ids.has("openrouter/dots-3-note")).toBe(false);
+  });
+
+  it("includes live NVIDIA NIM models, fixes glm-5.3-flash slug, and removes dead NVIDIA slugs", () => {
+    const ids = new Set(MODELS.map((m) => m.id));
+    expect(ids.has("nvidia/kimi-k3.1-pro")).toBe(true);
+    expect(ids.has("nvidia/qwen4-35b-a3b")).toBe(true);
+    expect(ids.has("nvidia/inkling-2-small")).toBe(true);
+    expect(ids.has("nvidia/inkling-2-mini")).toBe(true);
+    expect(MODELS.find((m) => m.id === "nvidia/glm-5-3-flash")?.modelId).toBe("z-ai/glm-5.3-flash");
+    expect(ids.has("nvidia/mistral-large-4")).toBe(false);
+    expect(ids.has("nvidia/deepseek-v4.1-flash")).toBe(false);
+    expect(ids.has("nvidia/gpt-oss-20b")).toBe(false);
+    expect(ids.has("nvidia/gemma-4-31b")).toBe(false);
+    expect(ids.has("nvidia/diffusiongemma-26b")).toBe(false);
+    expect(ids.has("nvidia/llama-3.2-11b-vision")).toBe(false);
+    expect(ids.has("nvidia/llama-3.2-90b-vision")).toBe(false);
+    expect(ids.has("nvidia/muse-glimmer-30b")).toBe(false);
   });
 
   it("skips cooled-down models and low-TPM models during fallback selection", () => {
@@ -192,15 +212,15 @@ describe("buildContextHandoffPrompt", () => {
       {
         checkedAt: Date.now(),
         models: {
-          "openrouter/muse-ember-1.1": { ok: true, status: 200 },
+          "openrouter/glm-5.3": { ok: true, status: 200 },
         },
       },
       undefined,
       {
-        "openrouter/free": ["groq/gpt-oss-120b", "openrouter/muse-ember-1.1"],
+        "openrouter/free": ["groq/gpt-oss-120b", "openrouter/glm-5.3"],
       },
     );
-    expect(picked?.id).toBe("openrouter/muse-ember-1.1");
+    expect(picked?.id).toBe("openrouter/glm-5.3");
   });
 
   it("rescues oversized requests to high-quota 1M-context Gemini models when user has a Gemini key", () => {

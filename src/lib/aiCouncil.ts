@@ -50,7 +50,7 @@ export function selectDefaultCouncilConfig(
     },
     {
       provider: "nvidia",
-      ids: ["nvidia/nemotron-3-ultra-550b", "nvidia/deepseek-v4.1-flash"],
+      ids: ["nvidia/kimi-k3.1-pro", "nvidia/nemotron-3-ultra-550b", "nvidia/qwen4-35b-a3b"],
     },
   ];
 

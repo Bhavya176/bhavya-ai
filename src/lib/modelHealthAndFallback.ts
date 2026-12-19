@@ -9,21 +9,28 @@ import { isModelOnCooldown, parseTpmLimit, type ProviderCooldownEntry } from "./
 const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   // OpenRouter Free models
   "openrouter/free": [
-    "openrouter/muse-ember-1.1",
+    "openrouter/glm-5.3",
+    "openrouter/intellect-4",
     "openrouter/gemma-4-31b",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/flint",
     "openrouter/nemotron-3.5-lightning",
   ],
-  "openrouter/muse-ember-1.1": [
+  "openrouter/intellect-4": [
+    "openrouter/glm-5.3",
     "openrouter/flint",
     "openrouter/gemma-4-31b",
-    "openrouter/nemotron-3.5-super-vl",
+    "openrouter/free",
+  ],
+  "openrouter/glm-5.3": [
+    "openrouter/intellect-4",
+    "openrouter/flint",
+    "openrouter/gemma-4-31b",
     "openrouter/free",
   ],
   "openrouter/gemma-4-31b": [
     "openrouter/gemma-4-26b",
-    "openrouter/muse-ember-1.1",
+    "openrouter/glm-5.3",
     "openrouter/nemotron-3.5-super-vl",
     "openrouter/free",
   ],
@@ -34,14 +41,14 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
   "openrouter/nemotron-3-ultra": [
     "openrouter/nemotron-3.5-super-vl",
-    "openrouter/muse-ember-1.1",
+    "openrouter/intellect-4",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
   "openrouter/nemotron-3.5-super-vl": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-31b",
-    "openrouter/muse-ember-1.1",
+    "openrouter/glm-5.3",
     "openrouter/free",
   ],
   "openrouter/nemotron-3.5-lightning": [
@@ -55,7 +62,7 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
     "openrouter/nemotron-3.5-lightning",
     "openrouter/free",
   ],
-  "openrouter/flint": ["openrouter/muse-ember-1.1", "openrouter/gemma-4-31b", "openrouter/free"],
+  "openrouter/flint": ["openrouter/intellect-4", "openrouter/gemma-4-31b", "openrouter/free"],
   "openrouter/lfm-3-1.7b": [
     "openrouter/nemotron-3.5-lightning",
     "openrouter/gemma-4-26b",
@@ -141,17 +148,37 @@ const DEFAULT_FALLBACK_CHAINS: Record<string, string[]> = {
   ],
 
   // NVIDIA NIM models
-  "nvidia/mistral-large-4": [
+  "nvidia/kimi-k3.1-pro": [
+    "nvidia/qwen4-35b-a3b",
     "nvidia/nemotron-3-ultra-550b",
     "nvidia/nemotron-3.5-super-vl-120b",
     "openrouter/free",
   ],
+  "nvidia/qwen4-35b-a3b": [
+    "nvidia/kimi-k3.1-pro",
+    "nvidia/nemotron-3.5-super-vl-120b",
+    "nvidia/nemotron-3.5-lightning",
+    "openrouter/free",
+  ],
+  "nvidia/inkling-2-small": [
+    "nvidia/inkling-2-mini",
+    "nvidia/qwen4-35b-a3b",
+    "nvidia/nemotron-3-ultra-550b",
+    "openrouter/free",
+  ],
+  "nvidia/inkling-2-mini": [
+    "nvidia/inkling-2-small",
+    "nvidia/nemotron-3.5-lightning",
+    "openrouter/free",
+  ],
   "nvidia/nemotron-3-ultra-550b": [
+    "nvidia/kimi-k3.1-pro",
     "nvidia/nemotron-3.5-super-vl-120b",
     "nvidia/nemotron-3.5-lightning",
     "openrouter/free",
   ],
   "nvidia/nemotron-3.5-super-vl-120b": [
+    "nvidia/qwen4-35b-a3b",
     "nvidia/nemotron-3-ultra-550b",
     "nvidia/nemotron-3.5-lightning",
     "openrouter/free",
@@ -346,7 +373,8 @@ export function getFallbackModel(
     ...sameProviderCandidates,
     ...highContextGeminiRescues,
     "openrouter/free",
-    "openrouter/muse-ember-1.1",
+    "openrouter/glm-5.3",
+    "openrouter/intellect-4",
     "openrouter/gemma-4-31b",
     "openrouter/nemotron-3.5-lightning",
     "openrouter/nemotron-3.5-super-vl",
